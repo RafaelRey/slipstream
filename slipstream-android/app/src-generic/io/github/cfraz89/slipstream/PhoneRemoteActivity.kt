@@ -14,10 +14,13 @@ import android.os.Bundle
 import android.os.Handler
 import android.bluetooth.BluetoothDevice
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.util.Rational
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
@@ -42,9 +45,17 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import kotlin.math.sin
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -168,6 +179,8 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
 
         private const val HEAD_UNIT_MS = 2_000L
         private const val LOADING_MS = 300L
+        /** Longest the launch screen is held; the loading arc takes over after. */
+        private const val SPLASH_MS = 1_000L
         private const val UPDATE_POLL_MS = 100L
         private const val KEYCODE_HOME = 3
 
@@ -259,12 +272,28 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         listenedFor = listenedFor()
         ShortcutStore.listeners += shortcutsChanged
         setContent { PhoneRemote() }
+        if (!preview && !connected) holdSplash()
+    }
+
+    /** The launch screen's icon sits where the logo does, so it stands in for loading until the first poll. */
+    private fun holdSplash() {
+        val until = SystemClock.uptimeMillis() + SPLASH_MS
+        val content = findViewById<View>(android.R.id.content)
+        content.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                val ready = loaded || !listening || SystemClock.uptimeMillis() > until
+                if (ready) content.viewTreeObserver.removeOnPreDrawListener(this)
+                return ready
+            }
+        })
     }
 
     override fun onStart() {
         super.onStart()
         if (!preview) Bluetooth.scanWanted = true
-        main.post(pollHeadUnit)
+        // Run now so it's queued ahead of onResume's slower background work.
+        main.removeCallbacks(pollHeadUnit)
+        pollHeadUnit.run()
     }
 
     /** Settings opened from here may have changed things. */
@@ -888,9 +917,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 textAlign = TextAlign.Center,
             )
         }
-        if (wait == Wait.LOADING) {
-            CircularProgressIndicator(Modifier.size(28.dp), color = primary, strokeWidth = 3.dp)
-        }
         val hint = when {
             wait == Wait.WAITING && issues.isEmpty() -> listenedFor?.let { units ->
                 when (units.size) {
@@ -1122,6 +1148,11 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 }
             }
         }
+        // An arc circling the logo until the first state is read.
+        val loading by animateFloatAsState(if (wait == Wait.LOADING) 1f else 0f, tween(PULSE_EASE_MS), label = "loading")
+        val spin = rememberInfiniteTransition(label = "spin").animateFloat(
+            0f, 360f, infiniteRepeatable(tween(SPIN_MS, easing = LinearEasing)), label = "spin",
+        )
         val burst = remember { Animatable(1f) }
         var burstColor by remember { mutableStateOf(primary) }
         LaunchedEffect(toggles) {
@@ -1143,6 +1174,20 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                         style = Stroke(2.dp.toPx()),
                     )
                 }
+                if (loading > 0f) {
+                    val radius = inner + 14.dp.toPx()
+                    val sweep = 90f + 60f * sin(Math.toRadians(spin.value * 2.0)).toFloat()
+                    drawArc(
+                        primary,
+                        startAngle = spin.value,
+                        sweepAngle = sweep,
+                        useCenter = false,
+                        topLeft = Offset(center.x - radius, center.y - radius),
+                        size = Size(radius * 2, radius * 2),
+                        alpha = loading,
+                        style = Stroke(4.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
                 // Unclipped, so it reaches past the box to the screen's edges.
                 val b = burst.value
                 if (b < 1f) {
@@ -1153,7 +1198,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
             }
             Image(
                 painterResource(R.drawable.ic_sl_app), null,
-                Modifier.shared(shared, LOGO).size(PULSE_LOGO).alpha(if (wait == Wait.OFF) 0.5f else 1f),
+                Modifier.shared(shared, LOGO).size(PULSE_LOGO).alpha(if (wait == Wait.OFF || wait == Wait.LOADING) 0.5f else 1f),
             )
         }
     }
@@ -1344,6 +1389,8 @@ private const val STATUS = "status"
 
 private enum class Wait { OFF, LOADING, WAITING, CONNECTING, FAILED }
 
+/** One turn of the loading arc. */
+private const val SPIN_MS = 1100
 
 /** The media keys at full size: two 64 dp, one 80 dp, two 20 dp gaps. */
 private val MEDIA_WIDTH = 248.dp

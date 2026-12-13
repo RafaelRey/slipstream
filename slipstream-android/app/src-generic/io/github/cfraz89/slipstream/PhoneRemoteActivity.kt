@@ -1198,7 +1198,32 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 MediaKeys(64.dp * scale, 80.dp * scale, 20.dp * scale)
             }
             RemoteControl.REMOTE -> RemoteTile(width)
+            RemoteControl.DISCONNECT -> DisconnectButton()
         }
+    }
+
+    @Composable
+    private fun DisconnectButton() {
+        Box(
+            Modifier
+                .height(52.dp)
+                .widthIn(min = 160.dp)
+                .tappable(CircleShape, onClick = ::disconnect)
+                .border(2.dp, tertiary.copy(alpha = 0.6f), CircleShape)
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("DISCONNECT", style = hudText(16.sp, FontWeight.SemiBold, tertiary), maxLines = 1)
+        }
+    }
+
+    private fun disconnect() {
+        if (preview) {
+            finish()
+            return
+        }
+        shownRemote = false
+        startService(Intent(this, SlipstreamService::class.java).setAction(SlipstreamService.ACTION_DISCONNECT))
     }
 
     /** Cells as large as fit [width] and the height there is, up to [REMOTE_CELL_MAX]. */

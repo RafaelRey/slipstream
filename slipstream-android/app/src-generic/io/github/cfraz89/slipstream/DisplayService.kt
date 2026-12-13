@@ -58,6 +58,7 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         const val PRIMARY_POLL_MS = 500L
         const val WIFI_ON_MS = 5_000L
         const val ASSISTANT_WAIT_MS = 3_000L
+        const val REMOTE_NAME = "Slipstream remote"
         const val BUTTONS_NAME = "Slipstream remote buttons"
         const val BUTTONS_PORT = "slipstream-buttons"
         val MAC = Regex("MAC: ([0-9a-fA-F:]{17})")
@@ -107,6 +108,7 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     private var display: VirtualDisplay? = null
     private var closeDevice: (() -> Unit)? = null
     private var remote: VirtualDevices.Keys? = null
+    private var remoteDevice: Int? = null
     private var remoteButtons: UhidGamepad? = null
     /** Its input device id, found once Android has it. */
     private var buttonsDevice: Int? = null
@@ -186,7 +188,7 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
             fingers = Fingers()
             val id = created.display.displayId
             Log.i(TAG, "Display $id at ${width}x$height, ${density}dpi")
-            remote = device?.let { VirtualDevices.Keys.dpad(it.device, "Slipstream remote", id) }
+            remote = device?.let { VirtualDevices.Keys.dpad(it.device, REMOTE_NAME, id) }
             awake = StayAwake(shellContext()).also { it.start() }
             keyboardHere(id)
             id
@@ -246,57 +248,65 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         run("cmd", "notification", "allow_listener", component)
     }
 
-    @Synchronized
-    override fun key(code: Int, down: Boolean, meta: Int) {
-        val id = displayId ?: return
-        val now = SystemClock.uptimeMillis()
-        val event = KeyEvent(
-            now, now, if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, code, 0, meta,
-            KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD,
-        )
-        try {
-            inject(event, id)
-        } catch (e: ReflectiveOperationException) {
-            Log.w(TAG, "Could not inject key $code", e)
-        }
-    }
+    /** Down times by device and key, so a release spans its press. */
+    private val downAt = HashMap<Pair<Int, Int>, Long>()
 
-    @Synchronized
-    override fun remoteKey(code: Int, down: Boolean): Boolean {
-        val dpad = remote ?: return false
-        return try {
-            dpad.key(code, down)
-            true
-        } catch (e: ReflectiveOperationException) {
-            Log.w(TAG, "Remote key $code lost", e)
-            true
-        }
-    }
-
-    /**
-     * Injected onto the display as the controller's: its own reports, tied to the display, would
-     * move the phone's top focus there each press, stalling input on a transition timeout.
-     */
-    @Synchronized
-    override fun remoteButton(code: Int, down: Boolean): Boolean {
-        if (remoteButtons == null || code - KeyEvent.KEYCODE_BUTTON_1 !in 0 until UhidGamepad.BUTTONS) return false
-        val id = displayId ?: return false
-        val device = buttonsDevice ?: InputDevice.getDeviceIds().firstOrNull {
-            InputDevice.getDevice(it)?.name == BUTTONS_NAME
-        }?.also { buttonsDevice = it } ?: return false
+    private fun injectKey(id: Int, code: Int, down: Boolean, meta: Int, device: Int, source: Int): Boolean {
         val now = SystemClock.uptimeMillis()
+        val pressed = if (down) now.also { downAt[device to code] = it } else downAt.remove(device to code) ?: now
         val event = KeyEvent(
-            now, now, if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, code, 0, 0,
-            device, 0, 0, InputDevice.SOURCE_KEYBOARD,
+            pressed, now, if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, code, 0, meta,
+            device, 0, 0, source,
         )
         return try {
             inject(event, id)
             true
         } catch (e: ReflectiveOperationException) {
-            Log.w(TAG, "Remote button $code lost", e)
+            Log.w(TAG, "Key $code lost", e)
             false
         }
     }
+
+    @Synchronized
+    override fun key(code: Int, down: Boolean, meta: Int) {
+        val id = displayId ?: return
+        injectKey(id, code, down, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, InputDevice.SOURCE_KEYBOARD)
+    }
+
+    /*
+     * The remote's devices only lend their ids: events sent through a device tied to the display
+     * move the phone's top focus there each press, stalling input on a transition timeout.
+     */
+
+    @Synchronized
+    override fun remoteKey(code: Int, down: Boolean): Boolean {
+        val id = displayId ?: return false
+        val device = remoteDevice() ?: return false
+        injectKey(id, code, down, 0, device, InputDevice.SOURCE_KEYBOARD or InputDevice.SOURCE_DPAD)
+        return true
+    }
+
+    @Synchronized
+    override fun remoteButton(code: Int, down: Boolean): Boolean {
+        if (code - KeyEvent.KEYCODE_BUTTON_1 !in 0 until UhidGamepad.BUTTONS) return false
+        val id = displayId ?: return false
+        val device = buttonsDevice() ?: return false
+        return injectKey(id, code, down, 0, device, InputDevice.SOURCE_KEYBOARD)
+    }
+
+    /** Found once Android has it. */
+    private fun buttonsDevice(): Int? {
+        if (remoteButtons == null) return null
+        return buttonsDevice ?: deviceNamed(BUTTONS_NAME)?.also { buttonsDevice = it }
+    }
+
+    private fun remoteDevice(): Int? {
+        if (remote == null) return null
+        return remoteDevice ?: deviceNamed(REMOTE_NAME)?.also { remoteDevice = it }
+    }
+
+    private fun deviceNamed(name: String) =
+        InputDevice.getDeviceIds().firstOrNull { InputDevice.getDevice(it)?.name == name }
 
     @Synchronized
     override fun setRemoteButtons(on: Boolean) {
@@ -604,6 +614,8 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         display?.release()
         display = null
         remote = null
+        remoteDevice = null
+        downAt.clear()
         dropButtons()
         try {
             closeDevice?.invoke()

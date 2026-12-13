@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import io.github.cfraz89.slipstream.ui.R as UiR
 
 /** Where a dragged tile lands, in the rows without it. */
 private sealed interface Drop {
@@ -74,6 +76,7 @@ fun RemoteEditor(onChanged: () -> Unit) {
     val apps = SlipstreamMode.isOn(context)
     var rows by remember { mutableStateOf(RemoteControl.rows(context)) }
     var dragging by remember { mutableStateOf<RemoteControl?>(null) }
+    var layoutOpen by remember { mutableStateOf(false) }
     // Functions of state, as the drag handlers outlive the composition they were made in.
     // Without Slipstream mode, Apps stays where it is but out of sight.
     fun visible() = rows.map { row -> row.filter { apps || it != RemoteControl.APPS } }.filter { it.isNotEmpty() }
@@ -229,6 +232,11 @@ fun RemoteEditor(onChanged: () -> Unit) {
                                                 .weight(1f)
                                                 .padding(horizontal = TILE_GAP / 2)
                                                 .onGloballyPositioned { tileBounds[control] = it.boundsInRoot() },
+                                            onSettings = if (control == RemoteControl.REMOTE) {
+                                                { layoutOpen = true }
+                                            } else {
+                                                null
+                                            },
                                         )
                                     }
                                 }
@@ -283,6 +291,12 @@ fun RemoteEditor(onChanged: () -> Unit) {
             )
         }
     }
+    if (layoutOpen) {
+        RemoteLayoutScreen(context) {
+            layoutOpen = false
+            onChanged()
+        }
+    }
 }
 
 /** A row's worth of space between rows, open where the tile would land. */
@@ -310,29 +324,33 @@ private fun Space(modifier: Modifier) {
     Box(modifier.clip(RoundedCornerShape(16.dp)).border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(16.dp)))
 }
 
+/** [onSettings] adds a settings button at the end. */
 @Composable
-private fun Tile(control: RemoteControl, modifier: Modifier, lifted: Boolean = false) {
+private fun Tile(control: RemoteControl, modifier: Modifier, lifted: Boolean = false, onSettings: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
+    val tint = if (lifted) colors.onPrimaryContainer else colors.onSecondaryContainer
     Row(
         modifier
             .height(TILE_HEIGHT)
             .clip(RoundedCornerShape(16.dp))
             .background(if (lifted) colors.primaryContainer else colors.secondaryContainer)
-            .padding(horizontal = 12.dp),
+            .padding(start = 12.dp, end = if (onSettings != null) 0.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            painterResource(control.icon), null,
-            tint = if (lifted) colors.onPrimaryContainer else colors.onSecondaryContainer,
-            modifier = Modifier.size(20.dp),
-        )
+        Icon(painterResource(control.icon), null, tint = tint, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(10.dp))
         Text(
             control.title,
-            color = if (lifted) colors.onPrimaryContainer else colors.onSecondaryContainer,
+            Modifier.weight(1f),
+            color = tint,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (onSettings != null) {
+            IconButton(onClick = onSettings) {
+                Icon(painterResource(UiR.drawable.ic_sl_settings), "${control.title} settings", tint = tint, modifier = Modifier.size(20.dp))
+            }
+        }
     }
 }
 

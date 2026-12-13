@@ -401,10 +401,6 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
             Variant.syncRemoteButtons(context)
             revision++
         }
-        if (RemoteControl.BUTTONS.shown(context)) {
-            Spacer(Modifier.height(12.dp))
-            SectionCard(MaterialTheme.colorScheme.surfaceContainer) { RemoteButtonsRow(context) { revision++ } }
-        }
     }
 
     @Composable

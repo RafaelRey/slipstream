@@ -337,7 +337,7 @@ object Variant {
     fun syncRemoteButtons(context: Context) {
         val display = Shell.active ?: return
         try {
-            display.setRemoteButtons(RemoteControl.BUTTONS.shown(context))
+            display.setRemoteButtons(RemoteControl.REMOTE.shown(context) && RemoteLayout.load(context).usesButtons)
         } catch (e: RemoteException) {
             Log.w(TAG, "Couldn't update the remote buttons controller", e)
         }

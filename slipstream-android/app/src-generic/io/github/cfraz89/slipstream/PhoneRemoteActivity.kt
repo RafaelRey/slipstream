@@ -200,7 +200,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     private val background = Executors.newSingleThreadExecutor()
 
     private var rows by mutableStateOf(emptyList<List<RemoteControl>>())
-    private var buttons by mutableStateOf(RemoteButtons.Grid(0, 0, emptyList()))
+    private var layout by mutableStateOf(RemoteLayout(emptyList()))
     /** The head unit launcher's shortcut slots, null where empty. */
     private var slots by mutableStateOf(emptyList<AppEntry?>())
     private var columns by mutableStateOf(Prefs.DEFAULT_COLUMNS)
@@ -281,7 +281,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         profile = Profiles.current(this)
         profiles = Profiles.all(this)
         rows = RemoteControl.rows(this)
-        buttons = RemoteButtons.grid(this)
+        layout = RemoteLayout.load(this)
         if (!preview) background.execute { Variant.syncRemoteButtons(this) }
     }
 
@@ -330,8 +330,11 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         background.execute { Variant.remoteButton(code, down) }
     }
 
-    private fun press(code: Int, button: Boolean = false) {
-        val send = if (button) ::sendButton else ::send
+    private fun pressRemote(code: Int, button: Boolean, down: Boolean) {
+        if (button) sendButton(code, down) else send(code, down)
+    }
+
+    private fun press(code: Int) {
         send(code, true)
         send(code, false)
     }
@@ -1135,7 +1138,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     private fun Remote(modifier: Modifier, withApps: Boolean) {
         val shown = rows.map { row -> row.filter { it != RemoteControl.APPS || withApps } }.filter { it.isNotEmpty() }
         // Shrinks to the height that's left: the launcher, or without it the d-pad.
-        val flexes = if (shown.any { RemoteControl.APPS in it }) RemoteControl.APPS else RemoteControl.DPAD
+        val flexes = if (shown.any { RemoteControl.APPS in it }) RemoteControl.APPS else RemoteControl.REMOTE
         Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = EvenGaps(MODULE_GAP)) {
             for (row in shown) {
                 val flexible = flexes in row
@@ -1165,8 +1168,19 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 val scale = minOf(1f, width / MEDIA_WIDTH)
                 MediaKeys(64.dp * scale, 80.dp * scale, 20.dp * scale)
             }
-            RemoteControl.DPAD -> Box(Modifier.widthIn(max = 280.dp).aspectRatio(1f)) { DPad() }
-            RemoteControl.BUTTONS -> ButtonGrid(Modifier.fillMaxWidth(), if (width < 300.dp) 64.dp else 80.dp)
+            RemoteControl.REMOTE -> RemoteTile(width)
+        }
+    }
+
+    /** Cells as large as fit [width] and the height there is, up to [REMOTE_CELL_MAX]. */
+    @Composable
+    private fun RemoteTile(width: Dp) {
+        val grid = layout
+        if (grid.rows == 0) return
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val tall = if (constraints.hasBoundedHeight) maxHeight / grid.rows else REMOTE_CELL_MAX
+            val cell = minOf(width / RemoteLayout.COLUMNS, tall, REMOTE_CELL_MAX)
+            RemoteGrid(grid, cell, RemoteColours(neutral, onSurface, primaryContainer, onPrimaryContainer), ::pressRemote)
         }
     }
 
@@ -1190,22 +1204,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         }
     }
 
-    @Composable
-    private fun DPad() {
-        BoxWithConstraints(Modifier.fillMaxSize().clip(CircleShape).background(neutral)) {
-            val button = maxWidth * 0.3f
-            val arrow = R.drawable.ic_sl_chevron
-            KeyButton(KeyEvent.KEYCODE_DPAD_UP, arrow, "Up", button, neutral, rotation = -90f, modifier = Modifier.align(Alignment.TopCenter))
-            KeyButton(KeyEvent.KEYCODE_DPAD_DOWN, arrow, "Down", button, neutral, rotation = 90f, modifier = Modifier.align(Alignment.BottomCenter))
-            KeyButton(KeyEvent.KEYCODE_DPAD_LEFT, arrow, "Left", button, neutral, rotation = 180f, modifier = Modifier.align(Alignment.CenterStart))
-            KeyButton(KeyEvent.KEYCODE_DPAD_RIGHT, arrow, "Right", button, neutral, modifier = Modifier.align(Alignment.CenterEnd))
-            Box(
-                Modifier.align(Alignment.Center).size(button).clip(CircleShape).background(primaryContainer)
-                    .keyPress(KeyEvent.KEYCODE_DPAD_CENTER, "Select"),
-            )
-        }
-    }
-
     /** Held while the finger is down, so long presses work. */
     @Composable
     private fun KeyButton(
@@ -1226,20 +1224,18 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         }
     }
 
-    /** [button] sends from the remote buttons' keyboard. */
     @Composable
-    private fun Modifier.keyPress(code: Int, description: String, button: Boolean = false): Modifier {
+    private fun Modifier.keyPress(code: Int, description: String): Modifier {
         val view = LocalView.current
         var pressed by remember { mutableStateOf(false) }
-        val send = if (button) ::sendButton else ::send
         return this
             .background(if (pressed) onSurface.copy(alpha = 0.16f) else Color.Transparent)
             .semantics {
                 role = Role.Button
                 contentDescription = description
-                onClick { press(code, button); true }
+                onClick { press(code); true }
             }
-            .pointerInput(code, button) {
+            .pointerInput(code) {
                 awaitEachGesture {
                     awaitFirstDown().consume()
                     pressed = true
@@ -1250,34 +1246,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                     send(code, false)
                 }
             }
-    }
-
-    @Composable
-    private fun ButtonGrid(modifier: Modifier, height: Dp) {
-        val grid = buttons
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            for (r in 0 until grid.rows) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (c in 0 until grid.columns) {
-                        val index = r * grid.columns + c
-                        val label = grid.label(index)
-                        Box(
-                            Modifier.weight(1f).height(height).clip(RoundedCornerShape(16.dp)).background(neutral)
-                                .keyPress(RemoteButtons.code(index), label, button = true),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                label,
-                                style = hudText(16.sp, FontWeight.SemiBold, onSurface),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 
     @Composable
@@ -1328,6 +1296,7 @@ private const val ANY_OTHER = "Any other head unit"
 private val MEDIA_WIDTH = 248.dp
 /** As big as the media keys' play button. */
 private val NAV_MAX = 80.dp
+private val REMOTE_CELL_MAX = 96.dp
 
 /** Spare height split evenly around and between the items, the gaps between at least [min]. */
 private class EvenGaps(private val min: Dp) : Arrangement.Vertical {

@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -73,12 +74,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -100,6 +103,8 @@ class HomeActivity : ComponentActivity() {
         const val BROWSING = -1
         const val DRAWER_MS = 280
         const val DRAWER_START_SCALE = 1.12f
+        /** A label line's height over its font size. */
+        const val LABEL_LINE = 1.3f
     }
 
     /**
@@ -338,8 +343,19 @@ class HomeActivity : ComponentActivity() {
             Column(Modifier.fillMaxSize().systemBarsPadding()) {
                 if (HomePart.CLOCK in parts || HomePart.WEATHER in parts) Status()
                 if (HomePart.MEDIA in parts) NowPlayingPanel(nowPlaying)
-                Grid(Modifier.weight(1f))
-                AppsBar()
+                val fullBar = dimensionResource(R.dimen.taskbar_height) + dimensionResource(R.dimen.taskbar_margin)
+                val gridChrome = dimensionResource(R.dimen.grid_padding) * 2
+                val cellChrome = (dimensionResource(R.dimen.shortcut_margin) + dimensionResource(R.dimen.shortcut_padding)) * 2
+                val stack = stackHeight()
+                val rows = (slots.size + columns - 1) / columns.coerceAtLeast(1)
+                BoxWithConstraints(Modifier.weight(1f)) {
+                    // Squeezed even beside the full bar: a slim one.
+                    val slim = rows > 0 && (maxHeight - fullBar - gridChrome) / rows - cellChrome < stack
+                    Column {
+                        Grid(Modifier.weight(1f))
+                        AppsBar(slim)
+                    }
+                }
             }
         }
     }
@@ -418,13 +434,13 @@ class HomeActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun AppsBar() {
+    private fun AppsBar(slim: Boolean) {
         val margin = dimensionResource(R.dimen.taskbar_margin)
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(start = margin, end = margin, bottom = margin)
-                .height(dimensionResource(R.dimen.taskbar_height)),
+                .padding(start = margin, end = margin, bottom = if (slim) 0.dp else margin)
+                .height(dimensionResource(if (slim) R.dimen.taskbar_button_size else R.dimen.taskbar_height)),
             contentAlignment = Alignment.Center,
         ) { AppsButton() }
     }
@@ -545,50 +561,75 @@ class HomeActivity : ComponentActivity() {
         }
     }
 
+    /** The least a slot's content needs for its label under its icon. */
+    @Composable
+    private fun stackHeight(): Dp {
+        val labelHeight = with(LocalDensity.current) { (sp(R.dimen.shortcut_label_size) * LABEL_LINE).toDp() }
+        return dimensionResource(R.dimen.shortcut_icon_min) + dimensionResource(R.dimen.shortcut_label_top) + labelHeight
+    }
+
     @Composable
     private fun Slot(index: Int, entry: AppEntry?, modifier: Modifier) {
+        val labelStyle = hudText(sp(R.dimen.shortcut_label_size)).copy(letterSpacing = 0.04.em)
+        val labelTop = dimensionResource(R.dimen.shortcut_label_top)
+        val iconMax = dimensionResource(R.dimen.shortcut_icon_size)
+        val stack = stackHeight()
+        val pad = dimensionResource(R.dimen.shortcut_padding)
         if (entry == null) {
-            Box(
-                modifier.tappable(CardShape) { pickFor(index) }.alpha(0.75f),
+            BoxWithConstraints(
+                modifier.tappable(CardShape) { pickFor(index) }.padding(pad).alpha(0.75f),
                 contentAlignment = Alignment.Center,
             ) {
-                Image(
-                    painterResource(R.drawable.ic_add_slot),
-                    contentDescription = stringResource(R.string.empty_slot),
-                    modifier = Modifier.size(dimensionResource(R.dimen.add_slot_size)),
-                )
+                val stacks = maxHeight >= stack
+                // Where a short cell's app icon sits.
+                Box(
+                    if (stacks) Modifier else Modifier.align(Alignment.CenterStart).fillMaxHeight().aspectRatio(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        painterResource(R.drawable.ic_add_slot),
+                        contentDescription = stringResource(R.string.empty_slot),
+                        modifier = Modifier.size(dimensionResource(R.dimen.add_slot_size)),
+                    )
+                }
             }
             return
         }
-        Column(
+        BoxWithConstraints(
             modifier
                 .tappable(CardShape, onLongClick = { slotMenu = index to entry.label }) {
                     AppRepository.launch(this, entry.component)
                 }
-                .padding(dimensionResource(R.dimen.shortcut_padding)),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+                .padding(pad),
+            contentAlignment = Alignment.Center,
         ) {
-            // The icon shrinks first on a short cell.
-            DrawableImage(
-                entry.icon,
-                Modifier
-                    .weight(1f, fill = false)
-                    .heightIn(
-                        min = dimensionResource(R.dimen.shortcut_icon_min),
-                        max = dimensionResource(R.dimen.shortcut_icon_size),
+            if (maxHeight >= stack) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    DrawableImage(entry.icon, Modifier.weight(1f, fill = false).heightIn(max = iconMax).aspectRatio(1f))
+                    Spacer(Modifier.height(labelTop))
+                    Text(
+                        entry.label,
+                        style = labelStyle,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    .aspectRatio(1f),
-            )
-            Spacer(Modifier.height(dimensionResource(R.dimen.shortcut_label_top)))
-            Text(
-                entry.label,
-                style = hudText(sp(R.dimen.shortcut_label_size)).copy(letterSpacing = 0.04.em),
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-            )
+                }
+            } else {
+                // Too short to stack: the label beside the icon, icons lined up down the column.
+                Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+                    DrawableImage(entry.icon, Modifier.fillMaxHeight().aspectRatio(1f))
+                    Spacer(Modifier.width(labelTop))
+                    Text(
+                        entry.label,
+                        style = labelStyle,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+            }
         }
     }
 

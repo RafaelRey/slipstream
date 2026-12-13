@@ -14,6 +14,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import android.os.Handler
 import android.os.ParcelUuid
 import android.os.Parcelable
@@ -62,8 +63,13 @@ class Bluetooth(
         }
     }
 
+    /**
+     * Pinned to the phone's device: the app's own contexts follow it onto the head unit's virtual
+     * device, whose id Bluetooth refuses once that's closed.
+     */
     private val adapter: BluetoothAdapter =
-        context.getSystemService(BluetoothManager::class.java).adapter
+        (if (Build.VERSION.SDK_INT >= 34) context.createDeviceContext(Context.DEVICE_ID_DEFAULT) else context)
+            .getSystemService(BluetoothManager::class.java).adapter
     @Volatile private var lastLinked: BluetoothDevice? = null
     private var onUnitLinked: (BluetoothDevice) -> Unit = {}
 
@@ -406,9 +412,10 @@ class Bluetooth(
         }
 
         private fun handle(intent: Intent) {
+            // Re-made from the adapter, as one unparcelled from an intent carries the app's device.
             val device = intent.getParcelableExtra(
                 BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java,
-            )
+            )?.let { adapter.getRemoteDevice(it.address) }
             when (intent.action) {
                 // Dialling or cycling Bluetooth mid-pairing breaks it.
                 BluetoothDevice.ACTION_ACL_CONNECTED -> if (device != null && isTarget(device) &&

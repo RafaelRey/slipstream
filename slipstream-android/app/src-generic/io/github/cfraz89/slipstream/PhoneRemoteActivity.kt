@@ -352,6 +352,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     override fun onDestroy() {
         if (current.get() === this) current = WeakReference(null)
         ShortcutStore.listeners -= shortcutsChanged
+        main.removeCallbacks(pollHeadUnit)
         background.shutdown()
         super.onDestroy()
     }
@@ -410,6 +411,8 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
 
     private val pollHeadUnit = object : Runnable {
         override fun run() {
+            // A poll's reply can post the next after onDestroy.
+            if (background.isShutdown) return
             background.execute {
                 val on = SlipstreamMode.isListening(this@PhoneRemoteActivity)
                 val found = SetupActions.steps(this@PhoneRemoteActivity)

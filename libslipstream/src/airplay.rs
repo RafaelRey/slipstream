@@ -165,6 +165,14 @@ pub async fn connect_airplay(
         "Accessory display layout"
     );
 
+    // Whole, as the parsed fields drop keys catplay doesn't know; blobs (icons, EDID) as sizes only.
+    if let Some(raw) = &info.raw {
+        tracing::info!(
+            "Accessory /info: {}",
+            catplay_plist::pretty_plist_value_with_limit(raw, 0)
+        );
+    }
+
     // The accessory scales the stream to the whole panel; any reserved strip is left blank.
     let (width, height) = (disp.width_pixels, disp.height_pixels);
     let view = panel_view(&info, &disp_uuid);

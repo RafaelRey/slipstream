@@ -13,6 +13,7 @@ btuuid = "0.1.1"
 bytes = "1.12.1"
 catplay_carplay = { git = "https://github.com/cfraz89/catplay.git", branch = "master", default-features = false, features = ["tx"]}
 catplay_hap = { git = "https://github.com/cfraz89/catplay.git", branch = "master", default-features=false, features = ["std"] }
+catplay_plist = { git = "https://github.com/cfraz89/catplay.git", branch = "master" }
 catplay_util = { git = "https://github.com/cfraz89/catplay.git", branch = "master" }
 deku = "0.20.3"
 eyre = "0.6.12"

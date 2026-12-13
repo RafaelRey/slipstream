@@ -26,6 +26,8 @@ object Reports {
     private const val LOG_TAIL = 256 shl 10
     private const val PANIC_FLUSH_MS = 2000L
     private const val MAX_CACHE_ITEMS = 1000
+    /** Addresses and numbers, which differ between reports of one error. */
+    private val VARIABLE = Regex("""\[[^\]]*]:\d+|\d+""")
 
     fun apply(context: Context) {
         val app = context.applicationContext
@@ -91,7 +93,11 @@ object Reports {
         }
         Sentry.logger().log(logLevel, "[$target] $message")
         if (priority >= 6) {
-            Sentry.captureMessage(message, level) { scope -> scope.setTag("target", target) }
+            Sentry.captureMessage(message, level) { scope ->
+                scope.setTag("target", target)
+                // Every core error shares this stack, so it alone would group them all as one issue.
+                scope.fingerprint = listOf(target, message.replace(VARIABLE, "#"))
+            }
         }
         // The process aborts next.
         if (priority >= 7) Sentry.flush(PANIC_FLUSH_MS)

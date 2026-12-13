@@ -89,6 +89,13 @@ object Variant {
     /** Stays stopped until the next boot. */
     fun onStopRequested(context: Context) {}
 
+    /** Headless, so any head unit may connect. */
+    const val APPROVES_DEVICES = false
+
+    fun onDisconnectRequested(context: Context) {}
+
+    fun deviceWaiting(context: Context, address: String?, name: String?) {}
+
     fun openApp(context: Context): PendingIntent? = PendingIntent.getActivity(
         context, 0, Intent(context, SettingsActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
     )

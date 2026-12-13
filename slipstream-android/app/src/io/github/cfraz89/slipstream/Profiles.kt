@@ -48,6 +48,7 @@ object Profiles {
     private const val KEY_MIGRATED = "profile_devices_migrated"
     /** Written for screens to observe; [activeId] is the source of truth. */
     const val KEY_ACTIVE = "active_profile"
+    /** Unread, but listed in [GLOBAL_KEYS] so it isn't migrated into a profile. */
     private const val KEY_DISABLED = "disabled_profiles"
     /** Legacy per-profile device: an address, a name, "any" or blank. */
     private const val LEGACY_TARGET = "target"
@@ -56,7 +57,7 @@ object Profiles {
     /** Everything else in [GLOBAL] migrates into the first profile. */
     private val GLOBAL_KEYS = setOf(
         KEY_PROFILES, KEY_SELECTED, KEY_DEVICES, KEY_DEFAULT, KEY_MIGRATED, KEY_ACTIVE, KEY_DISABLED, "status", "retryable",
-        "linked", "bluetooth_address", "aa_server_found", "crash_reports", "profiles_custom", "listening",
+        "linked", "bluetooth_address", "aa_server_found", "crash_reports", "profiles_custom", "listening", "devices",
     )
 
     fun global(context: Context): SharedPreferences =
@@ -70,16 +71,7 @@ object Profiles {
     /** Cheap: read for every key. */
     fun currentId(context: Context): String = editorOf(context) ?: activeId ?: default(context).id
 
-    fun enabled(context: Context, id: String): Boolean =
-        id !in global(context).getStringSet(KEY_DISABLED, emptySet())!!
-
-    fun setEnabled(context: Context, id: String, enabled: Boolean) {
-        val disabled = global(context).getStringSet(KEY_DISABLED, emptySet())!!
-        global(context).edit().putStringSet(KEY_DISABLED, if (enabled) disabled - id else disabled + id).apply()
-    }
-
-    fun accepts(context: Context, address: String): Boolean =
-        enabled(context, (profileOf(context, address) ?: default(context)).id)
+    fun accepts(context: Context, address: String): Boolean = Devices.enabled(context, address)
 
     /** Passes [context]'s edited profile on to the next screen. */
     fun editing(context: Context, intent: Intent): Intent =

@@ -199,6 +199,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 PairCard()
             }
             ProfilesSection(this@SettingsActivity) { editing = it }
+            DevicesSection(this@SettingsActivity) { revision++ }
             Heading("Help")
             HelpCard()
         } }
@@ -212,9 +213,6 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         fun read() = Profiles.all(this).firstOrNull { it.id == id }
         // Outside the key, so typing doesn't rebuild under the text field.
         var title by remember(id) { mutableStateOf(read()?.name.orEmpty()) }
-        // Outside the key, so the dim animation survives the rebuild.
-        val enabled = revision.let { Profiles.enabled(this, id) }
-        val dim by animateFloatAsState(if (enabled) 1f else 0.38f, label = "dim")
         // Re-read each rebuild so a just-saved name or icon isn't overwritten.
         key(revision, id) { read()?.let { profile -> Page(scroll) {
             val isDefault = Profiles.default(this@SettingsActivity).id == profile.id
@@ -222,9 +220,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 Box(Modifier.weight(1f)) { TopBar(if (isDefault) profile.name else title.ifBlank { profile.name }, ::closeProfile) }
                 if (!isDefault) DeleteProfileButton(this@SettingsActivity, profile) { editing = null }
             }
-            val off = Modifier.alpha(dim).then(if (enabled) Modifier else Modifier.noTaps())
-            EnabledSwitch(profile.id, isDefault)
-            Column(off) {
+            Column {
                 PreviewButtons()
                 if (!isDefault) {
                     ProfileIdentity(
@@ -234,7 +230,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                     )
                 }
             }
-            Column(off) {
+            Column {
                 ModeCard()
                 if (!isDefault) {
                     Heading("Connection")
@@ -363,34 +359,6 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     private fun SettingsCard() {
         SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
             HeadUnitsRow { revision++ }
-        }
-    }
-
-    @Composable
-    private fun EnabledSwitch(id: String, isDefault: Boolean) {
-        val context = this
-        val enabled = Profiles.enabled(context, id)
-        val note = when {
-            isDefault && enabled -> "Connect to any device"
-            isDefault -> "Don't connect to devices without a profile"
-            enabled -> "Connect to devices in this profile"
-            else -> "Don't connect to devices in this profile"
-        }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable(role = Role.Switch) {
-                    Profiles.setEnabled(context, id, !enabled)
-                    revision++
-                }
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Enabled", style = MaterialTheme.typography.titleMedium)
-                Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            RowSwitch(enabled)
         }
     }
 

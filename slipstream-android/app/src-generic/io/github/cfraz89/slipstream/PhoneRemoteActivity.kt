@@ -158,6 +158,13 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         var discovered by mutableStateOf<BluetoothDevice?>(null)
         /** Set until pairing ends; the head unit may start it itself after an SDP lookup. */
         var pairing by mutableStateOf<BluetoothDevice?>(null)
+        /** A disabled head unit wanting to connect, as address and name. */
+        var waitingDevice by mutableStateOf<Pair<String, String>?>(null)
+
+        /** Shows the connection screen in place of the remote. */
+        fun home() {
+            current.get()?.let { it.runOnUiThread { it.shownRemote = false } }
+        }
 
         private const val HEAD_UNIT_MS = 2_000L
         private const val LOADING_MS = 300L
@@ -339,14 +346,19 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         send(code, false)
     }
 
-    /** Turns Slipstream off and returns to the connection screen. */
-    /** Names of the enabled profiles' units, plus [ANY_OTHER] if the default is enabled. Null until read. */
+    /** Names of the enabled head units. Null until read. */
     private var listenedFor by mutableStateOf<List<String>?>(null)
 
-    private fun listenedFor(): List<String> {
-        val default = Profiles.default(this).id
-        val units = Profiles.devices(this).filter { Profiles.enabled(this, it.profile) }.map { it.name }
-        return if (Profiles.enabled(this, default)) units + ANY_OTHER else units
+    private fun listenedFor(): List<String> = Devices.all(this).filter { it.enabled }.map { it.name }
+
+    private fun enableDevice(address: String) {
+        startService(
+            Intent(this, SlipstreamService::class.java)
+                .setAction(SlipstreamService.ACTION_ENABLE)
+                .putExtra(SlipstreamService.EXTRA_ADDRESS, address),
+        )
+        waitingDevice = null
+        repoll()
     }
 
     /** After a grant. */
@@ -881,10 +893,10 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         }
         val hint = when {
             wait == Wait.WAITING && issues.isEmpty() -> listenedFor?.let { units ->
-                when {
-                    units.isEmpty() -> "Every profile is disabled"
-                    units == listOf(ANY_OTHER) -> "Waiting for head unit"
-                    else -> "Waiting for one of the devices:\n" + units.joinToString("\n")
+                when (units.size) {
+                    0 -> "No devices enabled"
+                    1 -> "Waiting for ${units[0]}"
+                    else -> "Waiting for one of:\n" + units.joinToString("\n")
                 }
             }
             else -> null
@@ -899,12 +911,18 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         }
         val found = discovered?.takeIf { it.bondState == BluetoothDevice.BOND_NONE }
         val bonding = pairing
+        val asking = waitingDevice
         when {
             wait != Wait.WAITING -> {}
             bonding != null -> Notice("Pairing with ${deviceName(bonding)}. Check the code matches on both screens, then confirm.")
+            asking != null -> Notice("${asking.second} wants to connect", "Enable and connect") { enableDevice(asking.first) }
             found != null -> Notice("CarPlay device discovered: ${deviceName(found)}. Tap to pair.") {
                 try {
-                    if (found.createBond()) pairing = found
+                    if (found.createBond()) {
+                        pairing = found
+                        // Pairing from here is consent to connect.
+                        Devices.setEnabled(this@PhoneRemoteActivity, found.address, deviceName(found), true)
+                    }
                 } catch (e: SecurityException) {
                     Log.w("slipstream", "Can't pair with ${found.address}: ${e.message}")
                 }
@@ -992,12 +1010,13 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         device.address
     }
 
+    /** With [action], [onTap] is its button's; else the whole notice's. */
     @Composable
-    private fun Notice(text: String, onTap: (() -> Unit)? = null) {
+    private fun Notice(text: String, action: String? = null, onTap: (() -> Unit)? = null) {
         Spacer(Modifier.height(24.dp))
         Row(
             Modifier.widthIn(max = 420.dp).fillMaxWidth()
-                .then(if (onTap != null) Modifier.tappable(RoundedCornerShape(20.dp), onClick = onTap) else Modifier)
+                .then(if (onTap != null && action == null) Modifier.tappable(RoundedCornerShape(20.dp), onClick = onTap) else Modifier)
                 .clip(RoundedCornerShape(20.dp))
                 .background(primaryContainer)
                 .padding(16.dp),
@@ -1005,7 +1024,17 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         ) {
             Icon(painterResource(UiR.drawable.ic_sl_bluetooth), null, tint = onPrimaryContainer, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(12.dp))
-            Text(text, style = hudText(16.sp, FontWeight.Medium, onPrimaryContainer))
+            Text(text, style = hudText(16.sp, FontWeight.Medium, onPrimaryContainer), modifier = Modifier.weight(1f))
+            if (action != null && onTap != null) {
+                Spacer(Modifier.width(12.dp))
+                Box(
+                    Modifier.height(44.dp).tappable(CircleShape, onClick = onTap).background(onPrimaryContainer)
+                        .padding(horizontal = 18.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(action.uppercase(), style = hudText(14.sp, FontWeight.SemiBold, primaryContainer), maxLines = 1)
+                }
+            }
         }
     }
 
@@ -1290,7 +1319,6 @@ private const val STATUS = "status"
 
 private enum class Wait { OFF, LOADING, WAITING, CONNECTING, FAILED }
 
-private const val ANY_OTHER = "Any other head unit"
 
 /** The media keys at full size: two 64 dp, one 80 dp, two 20 dp gaps. */
 private val MEDIA_WIDTH = 248.dp

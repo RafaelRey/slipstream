@@ -1,6 +1,7 @@
 package io.github.cfraz89.slipstream
 
 import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,24 +41,54 @@ fun ProfilesSection(context: Context, onOpen: (String) -> Unit) {
                 Leading.Glyph(profile.icon.res),
                 profile.name,
                 headUnitsSummary(context, profile.id),
-                trailing = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val enabled = Profiles.enabled(context, profile.id)
-                        Icon(
-                            painterResource(if (enabled) UiR.drawable.ic_sl_check else UiR.drawable.ic_sl_close),
-                            if (enabled) "Enabled" else "Disabled",
-                            tint = if (enabled) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Chevron()
-                    }
-                },
+                trailing = { Chevron() },
                 supportingIcon = UiR.drawable.ic_sl_bluetooth,
             ) { onOpen(profile.id) }
         }
     }
     Row(Modifier.padding(start = 16.dp, top = 12.dp)) {
         FilledButton("Add profile") { onOpen(Profiles.add(context, "", ProfileIcon.SCREEN).id) }
+    }
+}
+
+/** Every head unit seen or paired, each switched on to let it connect. */
+@Composable
+fun DevicesSection(context: Context, onChange: () -> Unit) {
+    Heading("Devices")
+    HeadingNote("Head units Slipstream may connect to")
+    val paired = pairedDevices(context)
+    val known = Devices.all(context)
+    val devices = known + paired
+        .filter { (_, address) -> known.none { it.address.equals(address, ignoreCase = true) } }
+        .map { (name, address) -> KnownDevice(address, name, false) }
+    SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
+        if (devices.isEmpty()) {
+            Text(
+                "None yet. A head unit shows here once it tries to connect.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(16.dp),
+            )
+        }
+        for (device in devices) {
+            ListRow(
+                Leading.Glyph(UiR.drawable.ic_sl_bluetooth),
+                device.name,
+                (Profiles.profileOf(context, device.address) ?: Profiles.default(context)).name,
+                trailing = { RowSwitch(device.enabled) },
+            ) {
+                if (!device.enabled && SlipstreamMode.isListening(context)) {
+                    // The service enables it, and connects if it's linked.
+                    context.startService(
+                        Intent(context, SlipstreamService::class.java)
+                            .setAction(SlipstreamService.ACTION_ENABLE)
+                            .putExtra(SlipstreamService.EXTRA_ADDRESS, device.address),
+                    )
+                }
+                Devices.setEnabled(context, device.address, device.name, !device.enabled)
+                onChange()
+            }
+        }
     }
 }
 

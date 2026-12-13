@@ -73,6 +73,19 @@ object Variant {
         SlipstreamMode.setListening(context, false)
     }
 
+    /** Each head unit waits for the user to enable it. */
+    const val APPROVES_DEVICES = true
+
+    /** Back to the connection screen rather than closing it. */
+    fun onDisconnectRequested(context: Context) {
+        PhoneRemoteActivity.home()
+    }
+
+    /** A disabled head unit wants to connect; nulls when it's gone or enabled. */
+    fun deviceWaiting(context: Context, address: String?, name: String?) {
+        PhoneRemoteActivity.waitingDevice = address?.let { it to (name ?: it) }
+    }
+
     fun openApp(context: Context): PendingIntent? = PendingIntent.getActivity(
         context, 0, Intent(context, PhoneRemoteActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
     )

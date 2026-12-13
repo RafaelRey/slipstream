@@ -140,6 +140,15 @@ class Bluetooth(
         onUnitLinked = listener
     }
 
+    private var onUnitUnlinked: (BluetoothDevice) -> Unit = {}
+
+    fun setOnUnitUnlinked(listener: (BluetoothDevice) -> Unit) {
+        onUnitUnlinked = listener
+    }
+
+    /** The head unit on the link, enabled or not. */
+    fun linked(): BluetoothDevice? = lastLinked
+
     fun stop() {
         synchronized(dialLock) {
             running = false
@@ -416,8 +425,10 @@ class Bluetooth(
                     setLinked(device)
                     onUnitLinked(device)
                 }
-                BluetoothDevice.ACTION_ACL_DISCONNECTED ->
-                    if (device != null && device == lastLinked) setLinked(null)
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> if (device != null) {
+                    if (device == lastLinked) setLinked(null)
+                    onUnitUnlinked(device)
+                }
                 BluetoothAdapter.ACTION_STATE_CHANGED ->
                     if (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1) ==
                         BluetoothAdapter.STATE_ON

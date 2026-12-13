@@ -95,7 +95,8 @@ object Adb {
     }
 
     private fun ownAddresses(): Set<InetAddress> = try {
-        NetworkInterface.getNetworkInterfaces().toList()
+        // Null with no interfaces up.
+        (NetworkInterface.getNetworkInterfaces()?.toList() ?: emptyList())
             .flatMap { it.inetAddresses.toList() }
             .toSet()
     } catch (e: IOException) {

@@ -46,8 +46,9 @@ object Devices {
         write(context, stored.filterNot { it.address.equals(address, ignoreCase = true) } + new)
     }
 
+    @Synchronized
     private fun read(context: Context): List<KnownDevice> {
-        val json = Profiles.global(context).getString(KEY, null) ?: return emptyList()
+        val json = Profiles.global(context).getString(KEY, null) ?: return carriedOver(context)
         return try {
             val o = JSONObject(json)
             o.keys().asSequence().map { address ->
@@ -58,6 +59,22 @@ object Devices {
             Log.w(TAG, "Devices unreadable", e)
             emptyList()
         }
+    }
+
+    /**
+     * Updates start with the head units the app connected to before, enabled. Written once; waits
+     * while Bluetooth can't be read.
+     */
+    private fun carriedOver(context: Context): List<KnownDevice> {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        val devices = if (info.firstInstallTime != info.lastUpdateTime) {
+            Profiles.legacyAccepted(context) ?: return emptyList()
+        } else {
+            emptyList()
+        }
+        devices.forEach { Log.i(TAG, "${it.name} enabled, carried over") }
+        write(context, devices)
+        return devices
     }
 
     private fun write(context: Context, devices: List<KnownDevice>) {

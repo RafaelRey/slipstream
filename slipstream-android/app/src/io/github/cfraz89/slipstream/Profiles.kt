@@ -48,7 +48,7 @@ object Profiles {
     private const val KEY_MIGRATED = "profile_devices_migrated"
     /** Written for screens to observe; [activeId] is the source of truth. */
     const val KEY_ACTIVE = "active_profile"
-    /** Unread, but listed in [GLOBAL_KEYS] so it isn't migrated into a profile. */
+    /** Legacy; read by [legacyAccepted]. */
     private const val KEY_DISABLED = "disabled_profiles"
     /** Legacy per-profile device: an address, a name, "any" or blank. */
     private const val LEGACY_TARGET = "target"
@@ -282,6 +282,26 @@ object Profiles {
             default?.let { putString(KEY_DEFAULT, it) }
             putBoolean(KEY_MIGRATED, true)
         }.apply()
+    }
+
+    /**
+     * The head units accepted before [Devices]: bonded ones hosting iAP or in a profile, unless
+     * their profile was disabled. Null while Bluetooth can't be read.
+     */
+    fun legacyAccepted(context: Context): List<KnownDevice>? {
+        if (context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return null
+        val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter ?: return null
+        if (!adapter.isEnabled) return null
+        migrate(context)
+        val assigned = devices(context)
+        val bonded = adapter.bondedDevices
+            .filter { d -> Bluetooth.hostsIap(d.uuids) || assigned.any { it.address.equals(d.address, ignoreCase = true) } }
+            .map { it.address.uppercase() to (it.name ?: it.address) }
+        val disabled = global(context).getStringSet(KEY_DISABLED, emptySet())!!
+        return (bonded + assigned.map { it.address.uppercase() to it.name })
+            .distinctBy { it.first }
+            .filter { (address, _) -> (profileOf(context, address) ?: default(context)).id !in disabled }
+            .map { (address, name) -> KnownDevice(address, name, true) }
     }
 
     private fun write(context: Context, profiles: List<Profile>) {

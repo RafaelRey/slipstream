@@ -84,7 +84,6 @@
             android:launchMode="singleTask"
             android:taskAffinity=".remote"
             android:autoRemoveFromRecents="true"
-            android:screenOrientation="sensor"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -96,7 +95,6 @@
             android:name=".PhoneRemotePreviewActivity"
             android:exported="false"
             android:theme="@style/SlipstreamTheme"
-            android:screenOrientation="sensor"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
 
         <!-- For adb only: DUMP is held by the shell, never by a third-party app. -->

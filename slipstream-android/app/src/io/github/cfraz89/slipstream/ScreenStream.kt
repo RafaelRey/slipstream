@@ -36,6 +36,7 @@ class ScreenStream(
         const val SMALLEST_WIDTH_DP = 480
         const val REPEAT_FRAME_US = 100_000L
         const val DEFAULT_BITRATE = 8_000_000
+        const val QP_MIN = 26
         /** Matches what the Linux build sends the CFMOTO. */
         const val HEVC_BITRATE = 3_000_000
         const val STALL_MS = 10_000L
@@ -144,6 +145,9 @@ class ScreenStream(
             // A still screen still has to answer keyframe requests.
             setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, REPEAT_FRAME_US)
             setInteger(MediaFormat.KEY_PRIORITY, 0)
+            // Caps a frame's size, whose bursts back up the link.
+            setInteger(MediaFormat.KEY_VIDEO_QP_I_MIN, QP_MIN)
+            setInteger(MediaFormat.KEY_VIDEO_QP_P_MIN, QP_MIN)
         }
 
         thread.start()

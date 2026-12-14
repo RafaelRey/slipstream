@@ -246,7 +246,6 @@ object Variant {
             Log.e(TAG, "No display: the shell server isn't running")
             return null
         }
-        syncRemoteButtons(context)
         showRemote(context)
         return Runnable {
             hideRemote()
@@ -334,39 +333,6 @@ object Variant {
         val display = Shell.active ?: return
         try {
             display.key(code, down, meta)
-        } catch (e: RemoteException) {
-            Log.w(TAG, "Key $code lost", e)
-        }
-    }
-
-    /** From the remote's own input device where there is one. */
-    fun remoteKey(code: Int, down: Boolean) {
-        val display = Shell.active ?: return
-        try {
-            if (!display.remoteKey(code, down)) display.key(code, down, 0)
-        } catch (e: RemoteException) {
-            Log.w(TAG, "Key $code lost", e)
-        }
-    }
-
-    fun syncRemoteButtons(context: Context) {
-        val display = Shell.active ?: return
-        try {
-            display.setRemoteButtons(RemoteControl.REMOTE.shown(context) && RemoteLayout.load(context).usesButtons)
-        } catch (e: RemoteException) {
-            Log.w(TAG, "Couldn't update the remote buttons controller", e)
-        }
-    }
-
-    /** From the remote buttons' controller where there is one. */
-    fun remoteButton(code: Int, down: Boolean) {
-        if (AndroidAuto.active) {
-            AndroidAuto.remote(code, down)
-            return
-        }
-        val display = Shell.active ?: return
-        try {
-            if (!display.remoteButton(code, down)) display.key(code, down, 0)
         } catch (e: RemoteException) {
             Log.w(TAG, "Key $code lost", e)
         }

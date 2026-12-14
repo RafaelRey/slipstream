@@ -90,18 +90,6 @@ interface IDisplayService {
     /** [launch], asking the app to leave on back: Slipstream's launcher, previewed, does. */
     void launchExitingOnBack(String component) = 29;
 
-    /**
-     * A d-pad key or back from the phone remote, on an input device of its own; false where there's
-     * none, the display not being a VirtualDevice's.
-     */
-    boolean remoteKey(int code, boolean down) = 30;
-
-    /** KEYCODE_BUTTON_1 to 16 from the remote buttons, on a controller of their own; false without one. */
-    boolean remoteButton(int code, boolean down) = 31;
-
-    /** Adds or removes the remote buttons' controller. */
-    void setRemoteButtons(boolean on) = 32;
-
     /** Installs the APK without a prompt, then starts {@code reopen} ("pkg/class"); false if it can't start. */
     boolean install(in ParcelFileDescriptor apk, String reopen) = 33;
 

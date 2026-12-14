@@ -364,11 +364,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
 
     @Composable
     private fun RemoteCard() {
-        val context = this
-        RemoteEditor {
-            Variant.syncRemoteButtons(context)
-            revision++
-        }
+        RemoteEditor { revision++ }
     }
 
     @Composable

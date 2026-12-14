@@ -31,16 +31,9 @@ object Switchgear {
     /** Unmapped. The d-pad and back come from the remote's own input device. */
     fun remote(context: Context, code: Int, down: Boolean) {
         handler.post {
-            when (code) {
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT,
-                KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BACK,
-                -> {
-                    if (code == KeyEvent.KEYCODE_BACK && down) ScreenStream.current?.cue(true)
-                    if (code == KeyEvent.KEYCODE_DPAD_CENTER && !down) ScreenStream.current?.cue(false)
-                    Variant.remoteKey(code, down)
-                }
-                else -> Variant.key(context, code, down)
-            }
+            if (code == KeyEvent.KEYCODE_BACK && down) ScreenStream.current?.cue(true)
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER && !down) ScreenStream.current?.cue(false)
+            Variant.key(context, code, down)
         }
     }
 

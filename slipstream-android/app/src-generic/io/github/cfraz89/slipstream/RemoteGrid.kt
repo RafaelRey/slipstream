@@ -53,8 +53,8 @@ class RemoteColours(
     val onAccent: Color,
 )
 
-/** Down and up; [button] for a controller button, else a key. */
-typealias RemotePress = (code: Int, button: Boolean, down: Boolean) -> Unit
+/** A key's down and up. */
+typealias RemotePress = (code: Int, down: Boolean) -> Unit
 
 private val SWATCHES = mapOf(
     RemoteLayout.Colour.RED to Color(0xFFC62828),
@@ -99,7 +99,7 @@ fun RemotePiece(piece: RemoteLayout.Piece, cell: Dp, colours: RemoteColours, pre
             is RemoteLayout.Button -> {
                 val shape = if (piece.shape == RemoteLayout.Shape.CIRCLE) CircleShape else RoundedCornerShape(cell * 0.22f)
                 Key(
-                    piece.binding.code, true, piece.binding.shown(), shape,
+                    piece.binding.code, piece.binding.shown(), shape,
                     colours.fill(piece.colour), colours.on(piece.colour), press,
                     Modifier.matchParentSize(),
                 ) { Face(piece.binding, colours.on(piece.colour), cell) }
@@ -136,7 +136,7 @@ private fun BoxScope.Pad(pad: RemoteLayout.Pad, colours: RemoteColours, press: R
             }
             val shape = if (round) CircleShape else RoundedCornerShape(unit * 0.22f)
             Key(
-                code(d), buttons, label(d) ?: d.title, shape, colours.neutral, colours.onNeutral, press,
+                code(d), label(d) ?: d.title, shape, colours.neutral, colours.onNeutral, press,
                 Modifier.align(align).size(unit).padding(if (round) 0.dp else unit * 0.04f),
             ) {
                 val binding = face(d)
@@ -151,7 +151,7 @@ private fun BoxScope.Pad(pad: RemoteLayout.Pad, colours: RemoteColours, press: R
             }
         }
         Key(
-            code(Direction.CENTER), buttons, label(Direction.CENTER) ?: "Select",
+            code(Direction.CENTER), label(Direction.CENTER) ?: "Select",
             if (round) CircleShape else RoundedCornerShape(unit * 0.22f), colours.accent, colours.onAccent, press,
             Modifier.align(Alignment.Center).size(unit).padding(if (round) 0.dp else unit * 0.04f),
         ) { face(Direction.CENTER)?.let { Face(it, colours.onAccent, cell) } }
@@ -185,7 +185,6 @@ private fun Label(text: String, colour: Color, cell: Dp) {
 @Composable
 private fun Key(
     code: Int,
-    button: Boolean,
     description: String,
     shape: Shape,
     fill: Color,
@@ -201,20 +200,24 @@ private fun Key(
             role = Role.Button
             contentDescription = description
             onClick {
-                press(code, button, true)
-                press(code, button, false)
+                press(code, true)
+                press(code, false)
                 true
             }
         }
-        .pointerInput(code, button) {
+        .pointerInput(code) {
             awaitEachGesture {
                 awaitFirstDown().consume()
                 pressed = true
                 view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                press(code, button, true)
-                waitForUpOrCancellation()
-                pressed = false
-                press(code, button, false)
+                press(code, true)
+                // Released even if the gesture is cancelled, or the key repeats on.
+                try {
+                    waitForUpOrCancellation()
+                } finally {
+                    pressed = false
+                    press(code, false)
+                }
             }
         }
     Box(

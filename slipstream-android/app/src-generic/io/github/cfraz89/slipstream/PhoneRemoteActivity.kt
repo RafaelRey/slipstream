@@ -318,7 +318,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         profiles = Profiles.all(this)
         rows = RemoteControl.rows(this)
         layout = RemoteLayout.load(this)
-        if (!preview) background.execute { Variant.syncRemoteButtons(this) }
     }
 
     /** Background thread. */
@@ -360,15 +359,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     private fun send(code: Int, down: Boolean) {
         if (preview) return
         background.execute { Variant.remote(this, code, down) }
-    }
-
-    private fun sendButton(code: Int, down: Boolean) {
-        if (preview) return
-        background.execute { Variant.remoteButton(code, down) }
-    }
-
-    private fun pressRemote(code: Int, button: Boolean, down: Boolean) {
-        if (button) sendButton(code, down) else send(code, down)
     }
 
     private fun press(code: Int) {
@@ -448,6 +438,15 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
             run {
                 LaunchedEffect(connected) {
                     if (connected) shownRemote = true
+                }
+                // Taps must not take focus from the head unit; the drawer needs it for back.
+                val unfocusable = connected && !preview && !drawerOpen
+                LaunchedEffect(unfocusable) {
+                    if (unfocusable) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+                    }
                 }
                 SharedTransitionLayout {
                     AnimatedContent(

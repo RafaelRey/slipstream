@@ -234,6 +234,7 @@ class SlipstreamService : Service() {
     /** A Live Update while streaming: top of the shade, with a status bar chip. */
     private fun promote(on: Boolean) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return
+        if (Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.BAKLAVA_1) return
         synchronized(notification) {
             notification.setRequestPromotedOngoing(on)
             getSystemService(NotificationManager::class.java)

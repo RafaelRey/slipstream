@@ -107,7 +107,7 @@ class SlipstreamService : Service() {
         Variant.prepare(this)
         Profiles.migrate(this)
         createChannel(this)
-        stopAction = action("Turn off", ACTION_STOP, 0)
+        stopAction = action("Disable", ACTION_STOP, 0)
         retryAction = action("Retry", ACTION_RETRY, 1)
         disconnectAction = action("Disconnect", ACTION_DISCONNECT, 2)
         notification = Notification.Builder(this, CHANNEL)

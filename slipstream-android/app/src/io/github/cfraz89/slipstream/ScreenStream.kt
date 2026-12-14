@@ -127,6 +127,7 @@ class ScreenStream(
         viewHeight: Int, barHeight: Int, hevc: Boolean,
     ) {
         val density = density(context, viewWidth, viewHeight)
+        barPadding = SystemBar.padding(context, viewWidth, viewHeight + barHeight)
 
         val mime = if (hevc) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
         val format = MediaFormat.createVideoFormat(mime, width, height).apply {
@@ -167,7 +168,9 @@ class ScreenStream(
         // The relay also keeps a still screen sending.
         val r = Relay(
             input, width, height, viewX, viewY, viewWidth, viewHeight,
-            if (barHeight == 0) null else SystemBar.render(viewWidth, barHeight, SystemBar.parts(context), SystemBar.status(context)),
+            if (barHeight == 0) null else SystemBar.render(
+                viewWidth, barHeight, barPadding, SystemBar.parts(context), SystemBar.status(context),
+            ),
         )
         relay = r
         this.barWidth = viewWidth
@@ -215,6 +218,7 @@ class ScreenStream(
     private var labelHeight = 0
     private var barWidth = 0
     private var barHeight = 0
+    private var barPadding = 0
     private var barLitAt = 0L
     /** Main thread. */
     private var barPressed = SystemBar.NONE
@@ -223,7 +227,7 @@ class ScreenStream(
     private fun drawBar() {
         if (barHeight == 0) return
         val status = barStatus ?: SystemBar.status(context).also { barStatus = it }
-        relay?.bar(SystemBar.render(barWidth, barHeight, SystemBar.parts(context), status, barPressed))
+        relay?.bar(SystemBar.render(barWidth, barHeight, barPadding, SystemBar.parts(context), status, barPressed))
     }
 
     private val unlightBar = Runnable {

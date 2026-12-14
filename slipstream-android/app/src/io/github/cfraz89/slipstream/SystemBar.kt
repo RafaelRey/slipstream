@@ -24,10 +24,8 @@ import kotlin.math.roundToInt
 object SystemBar {
     private const val TAG = "SlipstreamBar"
     const val KEYCODE_BACK = 4
-    /** When the unit reports its panel size. */
-    private const val HEIGHT_MM = 10f
-    /** When it doesn't. */
-    private const val HEIGHT_FRACTION = 1 / 14f
+    /** In the display's dp, so it scales with what it sits under. */
+    private const val HEIGHT_DP = 40
     private const val MIN_HEIGHT = 32
     /** Percent. */
     const val KEY_SIZE = "system_bar_size"
@@ -60,13 +58,21 @@ object SystemBar {
 
     fun parts(context: Context) = Part.entries.filter { it.shown(context) }.toSet()
 
-    /** Panel pixels; 0 when hidden. [dpi] is 0 when unknown. */
-    fun height(context: Context, viewHeight: Int, dpi: Float): Int {
+    /** Panel pixels for a [viewWidth] by [viewHeight] view, [padding] included; 0 when hidden. */
+    fun height(context: Context, viewWidth: Int, viewHeight: Int): Int {
         if (!Variant.showsAndroid(context) || !isOn(context) || parts(context).isEmpty()) return 0
         val size = Variant.setting(context, KEY_SIZE, "100").toIntOrNull() ?: 100
-        val usual = if (dpi > 0) HEIGHT_MM / 25.4f * dpi else viewHeight * HEIGHT_FRACTION
-        return maxOf(MIN_HEIGHT, (usual * size / 100).roundToInt())
+        val content = HEIGHT_DP * ScreenStream.density(context, viewWidth, viewHeight) / 160f * size / 100
+        return maxOf(MIN_HEIGHT, content.roundToInt() + 2 * padding(context, viewWidth, viewHeight))
     }
+
+    /** Above and below the contents, in panel pixels. */
+    fun padding(context: Context, viewWidth: Int, viewHeight: Int): Int =
+        (PADDING_DP * ScreenStream.density(context, viewWidth, viewHeight) / 160f).roundToInt()
+
+    private const val PADDING_DP = 2
+
+    private fun contentHeight(barHeight: Int, padding: Int) = maxOf(1, barHeight - 2 * padding)
 
     /** [signal] is 0-4, null without service. */
     data class Status(
@@ -162,8 +168,9 @@ object SystemBar {
     private const val BUTTONS_SPLIT = 2.2f
     private const val BUTTONS_END = 4.2f
 
-    fun render(width: Int, height: Int, parts: Set<Part>, status: Status, pressed: Int = NONE): Bitmap {
-        val bar = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    fun render(width: Int, barHeight: Int, padding: Int, parts: Set<Part>, status: Status, pressed: Int = NONE): Bitmap {
+        val bar = Bitmap.createBitmap(width, barHeight, Bitmap.Config.ARGB_8888)
+        val height = contentHeight(barHeight, padding)
         val canvas = Canvas(bar)
         canvas.drawColor(Color.rgb(0x12, 0x14, 0x18))
         val fg = Color.rgb(0xe2, 0xe2, 0xe9)
@@ -173,7 +180,7 @@ object SystemBar {
             textSize = height * 0.36f
         }
         val size = height * 0.36f
-        val y = height / 2f
+        val y = barHeight / 2f
         val margin = height * 0.5f
         val baseline = y - (text.descent() + text.ascent()) / 2
 
@@ -185,49 +192,68 @@ object SystemBar {
                 val lit = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0x3a, 0x3f, 0x4a) }
                 canvas.drawRoundRect(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight, halfHeight, halfHeight, lit)
             }
+            val glyph = height * 0.35f
             val backX = height * BACK_X
             val back = Path().apply {
-                moveTo(backX - size * 0.6f, y)
-                lineTo(backX + size * 0.5f, y - size * 0.6f)
-                lineTo(backX + size * 0.5f, y + size * 0.6f)
+                moveTo(backX - glyph * 0.6f, y)
+                lineTo(backX + glyph * 0.5f, y - glyph * 0.6f)
+                lineTo(backX + glyph * 0.5f, y + glyph * 0.6f)
                 close()
             }
             canvas.drawPath(back, icon)
             val ring = Paint(icon).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = height * 0.07f
+                strokeWidth = height * 0.06f
             }
-            canvas.drawCircle(height * HOME_X, y, size * 0.6f, ring)
+            canvas.drawCircle(height * HOME_X, y, glyph * 0.6f, ring)
         }
 
-        // Laid out right to left.
+        // Laid out right to left; what reaches the buttons is left out.
         val gap = height * 0.4f
+        val left = if (Part.BUTTONS in parts) height * BUTTONS_END else margin
         var right = width - margin
+        fun place(itemWidth: Float, draw: (Float) -> Unit) {
+            if (right - itemWidth < left) return
+            draw(right)
+            right -= itemWidth + gap
+        }
         if (Part.TEMPERATURE in parts) {
             val temp = status.temperature ?: "-"
             val w = text.measureText(temp)
-            canvas.drawText(temp, right - w, baseline, text)
-            right -= w + gap
+            place(w) { canvas.drawText(temp, it - w, baseline, text) }
         }
 
         if (Part.BATTERY in parts && status.battery != null) {
             val label = "${status.battery}%"
             val labelWidth = text.measureText(label)
-            canvas.drawText(label, right - labelWidth, baseline, text)
-            right -= labelWidth + height * 0.15f
-            right -= drawBattery(canvas, right, y, height, status, fg) + gap
+            val labelGap = height * 0.15f
+            place(labelWidth + labelGap + batteryWidth(height)) {
+                canvas.drawText(label, it - labelWidth, baseline, text)
+                drawBattery(canvas, it - labelWidth - labelGap, y, height, status, fg)
+            }
         }
 
         if (Part.SIGNAL in parts) {
-            right -= drawSignal(canvas, right, y, height, status.signal, fg)
-            status.network?.takeIf { status.signal != null }?.let {
-                val small = Paint(text).apply { textSize = height * 0.28f }
-                val w = small.measureText(it)
-                right -= height * 0.12f
-                canvas.drawText(it, right - w, y - (small.descent() + small.ascent()) / 2, small)
+            val small = Paint(text).apply { textSize = height * 0.28f }
+            val network = status.network?.takeIf { status.signal != null }
+            val networkGap = height * 0.12f
+            val networkWidth = network?.let { small.measureText(it) + networkGap } ?: 0f
+            place(signalWidth(height) + networkWidth) {
+                val signalLeft = it - signalWidth(height)
+                drawSignal(canvas, it, y, height, status.signal, fg)
+                network?.let { label ->
+                    canvas.drawText(label, signalLeft - networkWidth, y - (small.descent() + small.ascent()) / 2, small)
+                }
             }
         }
         return bar
+    }
+
+    private fun signalWidth(height: Int) = 4 * height * 0.075f + 3 * height * 0.045f
+
+    private fun batteryWidth(height: Int): Float {
+        val bodyHeight = height * 0.32f
+        return bodyHeight * 1.9f + bodyHeight * 0.14f + height * 0.04f / 2
     }
 
     /** Returns its width. */
@@ -293,7 +319,7 @@ object SystemBar {
      * A pointer stays with whichever it went down on.
      */
     fun touch(
-        display: Touch, barX: Int, barY: Int, barWidth: Int, barHeight: Int, buttons: Boolean,
+        display: Touch, barX: Int, barY: Int, barWidth: Int, barHeight: Int, padding: Int, buttons: Boolean,
         back: Runnable, home: Runnable, shown: (Int) -> Unit = {},
     ): Touch = object : Touch {
         /** Per pointer; [OFF] for the bar outside the buttons. */
@@ -305,7 +331,7 @@ object SystemBar {
             val slot = Math.floorMod(pointer, pressed.size)
             val onBar = panelY >= barY && panelY < barY + barHeight &&
                 panelX >= barX && panelX < barX + barWidth
-            val x = (panelX - barX) / barHeight
+            val x = (panelX - barX) / contentHeight(barHeight, padding)
             val button = when {
                 !onBar -> NONE
                 !buttons -> OFF

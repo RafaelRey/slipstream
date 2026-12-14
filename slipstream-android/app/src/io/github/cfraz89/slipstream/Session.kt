@@ -168,7 +168,7 @@ class Session(
         }
         opened = v
         // The bar takes the bottom of the view from the display.
-        bar = SystemBar.height(context, v.viewHeight, v.dpi)
+        bar = SystemBar.height(context, v.viewWidth, v.viewHeight)
         val displayHeight = v.viewHeight - bar
         touch = touchFor(v, displayHeight)
         val s = ScreenStream(context, handle) { stop() }
@@ -189,6 +189,7 @@ class Session(
         if (bar == 0) return display
         return SystemBar.touch(
             display, v.viewX, v.viewY + displayHeight, v.viewWidth, bar,
+            SystemBar.padding(context, v.viewWidth, v.viewHeight),
             SystemBar.Part.BUTTONS in SystemBar.parts(context),
             { Variant.key(context, SystemBar.KEYCODE_BACK) },
             { Variant.goHome(context) },
@@ -201,7 +202,7 @@ class Session(
         handler.post {
             val raw = video ?: return@post
             val v = overridden(raw)
-            if (v == opened && SystemBar.height(context, v.viewHeight, v.dpi) == bar) {
+            if (v == opened && SystemBar.height(context, v.viewWidth, v.viewHeight) == bar) {
                 touch = touchFor(v, v.viewHeight - bar)
                 stream?.redrawBar()
                 stream?.reopen()
@@ -217,7 +218,7 @@ class Session(
         handler.post {
             val raw = video ?: return@post
             val v = overridden(raw)
-            if (v == opened && SystemBar.height(context, v.viewHeight, v.dpi) == bar) {
+            if (v == opened && SystemBar.height(context, v.viewWidth, v.viewHeight) == bar) {
                 touch = touchFor(v, v.viewHeight - bar)
                 stream?.redrawBar()
                 return@post

@@ -9,6 +9,7 @@ import android.graphics.Point
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.hardware.input.InputManager
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -22,6 +23,7 @@ import android.view.Surface
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.lang.reflect.Method
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -86,13 +88,25 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
             }
         }
 
-        fun inject(event: InputEvent, displayId: Int) {
+        private val setDisplayId by lazy {
             InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
-                .invoke(event, displayId)
-            val global = Class.forName("android.hardware.input.InputManagerGlobal")
-            val input = global.getMethod("getInstance").invoke(null)
-            global.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
-                .invoke(input, event, 0 /* INJECT_INPUT_EVENT_MODE_ASYNC */)
+        }
+
+        /** InputManagerGlobal from Android 14; InputManager before. */
+        private val injector: Pair<Any, Method> by lazy {
+            val manager = try {
+                Class.forName("android.hardware.input.InputManagerGlobal")
+            } catch (e: ClassNotFoundException) {
+                InputManager::class.java
+            }
+            val instance = manager.getMethod("getInstance").invoke(null)!!
+            instance to manager.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
+        }
+
+        fun inject(event: InputEvent, displayId: Int) {
+            setDisplayId.invoke(event, displayId)
+            val (instance, injectInputEvent) = injector
+            injectInputEvent.invoke(instance, event, 0 /* INJECT_INPUT_EVENT_MODE_ASYNC */)
         }
 
         fun run(vararg command: String): String {

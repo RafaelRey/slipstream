@@ -2,6 +2,7 @@ package io.github.cfraz89.slipstream
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
@@ -11,6 +12,7 @@ import android.util.Log
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -18,6 +20,12 @@ import java.util.concurrent.TimeUnit
 class ServerProvider : ContentProvider() {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         if (method != ShellServer.METHOD || Binder.getCallingUid() != ShellServer.SHELL_UID) return null
+        // A server with no token predates them, and is kept.
+        val token = extras?.getString(ShellServer.EXTRA_TOKEN)
+        if (token != null && token != Server.token(context!!)) {
+            Log.i("slipstream", "Refused a server from an earlier install")
+            return Bundle().apply { putBoolean(ShellServer.EXTRA_REFUSED, true) }
+        }
         extras?.getBinder(ShellServer.EXTRA_BINDER)?.let(Server::received)
         return Bundle()
     }
@@ -40,6 +48,14 @@ object Server {
     @Volatile private var service: IDisplayService? = null
     @Volatile private var arrived = CountDownLatch(1)
     @Volatile private var askedAt = 0L
+
+    /** This install's, lost with its data, so a server an earlier one started is refused. */
+    @Synchronized
+    fun token(context: Context): String {
+        val prefs = context.getSharedPreferences("server", 0)
+        return prefs.getString("token", null)
+            ?: UUID.randomUUID().toString().also { prefs.edit().putString("token", it).commit() }
+    }
 
     fun received(binder: IBinder) {
         service = IDisplayService.Stub.asInterface(binder)

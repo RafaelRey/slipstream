@@ -25,6 +25,8 @@ object ShellServer {
     const val AUTHORITY = "io.github.cfraz89.slipstream.server"
     const val METHOD = "binder"
     const val EXTRA_BINDER = "binder"
+    const val EXTRA_TOKEN = "token"
+    const val EXTRA_REFUSED = "refused"
     const val SHELL_UID = 2000
 
     /** Explicit, so the shell's check and the app agree on it. */
@@ -32,16 +34,18 @@ object ShellServer {
 
     /**
      * For adb's shell: detached, so it outlives the adb connection. adbd kills the shell's process
-     * group as soon as it exits, so the shell stays until the server listens, up to 5 s.
+     * group as soon as it exits, so the shell stays until the server listens, up to 5 s. [token] is
+     * the starting install's, which a later install refuses.
      */
-    fun command(apk: String) =
+    fun command(apk: String, token: String?) =
         "CLASSPATH='$apk' setsid /system/bin/app_process /system/bin --nice-name=slipstream-server " +
-            "${ShellServer::class.java.name} '$apk' </dev/null >/dev/null 2>&1 & " +
+            "${ShellServer::class.java.name} '$apk' ${token?.let { "'$it'" } ?: ""} </dev/null >/dev/null 2>&1 & " +
             "i=0; while [ \$i -lt 50 ] && ! nc -z 127.0.0.1 $PORT 2>/dev/null; do sleep 0.1; i=\$((i+1)); done"
 
     @JvmStatic
     fun main(args: Array<String>) {
         val apk = args[0]
+        val token = args.getOrNull(1)
         // Also keeps to one server: a second can't bind.
         val socket = try {
             ServerSocket(PORT, 4, LOOPBACK)
@@ -53,7 +57,7 @@ object ShellServer {
         val context = context()
         val service = DisplayService(context)
         val deliveries = Executors.newSingleThreadExecutor()
-        val deliver = Runnable { deliver(context, apk, service, socket) }
+        val deliver = Runnable { deliver(context, apk, token, service, socket) }
         deliveries.execute(deliver)
         Thread({
             while (true) {
@@ -78,7 +82,7 @@ object ShellServer {
         )
     }
 
-    private fun deliver(context: Context, apk: String, service: DisplayService, socket: ServerSocket) {
+    private fun deliver(context: Context, apk: String, token: String?, service: DisplayService, socket: ServerSocket) {
         val current = try {
             context.packageManager.getApplicationInfo(Variant.APP_ID, 0).sourceDir
         } catch (e: PackageManager.NameNotFoundException) {
@@ -89,12 +93,16 @@ object ShellServer {
         if (current != apk) {
             Log.i(TAG, "Slipstream updated; server restarting from $current")
             socket.close()
-            Runtime.getRuntime().exec(arrayOf("sh", "-c", command(current)))
+            Runtime.getRuntime().exec(arrayOf("sh", "-c", command(current, token)))
             service.destroy()
             return
         }
         try {
-            send(service.asBinder())
+            if (send(service.asBinder(), token)?.getBoolean(EXTRA_REFUSED) == true) {
+                Log.i(TAG, "Slipstream was reinstalled since this server started; exiting")
+                socket.close()
+                service.destroy()
+            }
         } catch (e: ReflectiveOperationException) {
             Log.w(TAG, "Couldn't hand Slipstream the server", e)
         } catch (e: RuntimeException) {
@@ -103,22 +111,25 @@ object ShellServer {
     }
 
     /** Through the provider, which also starts Slipstream's process where it isn't running. */
-    private fun send(binder: IBinder) {
+    private fun send(binder: IBinder, token: String?): Bundle? {
         val am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null)!!
         val amClass = Class.forName("android.app.IActivityManager")
         val holder = amClass.getMethod(
             "getContentProviderExternal",
             String::class.java, Int::class.javaPrimitiveType, IBinder::class.java, String::class.java,
         ).invoke(am, AUTHORITY, 0, null, AUTHORITY) ?: throw IllegalStateException("No provider")
-        try {
+        return try {
             val provider = holder.javaClass.getField("provider").get(holder)
             val attribution = AttributionSource.Builder(Process.myUid()).setPackageName("com.android.shell").build()
-            val extras = Bundle().apply { putBinder(EXTRA_BINDER, binder) }
+            val extras = Bundle().apply {
+                putBinder(EXTRA_BINDER, binder)
+                putString(EXTRA_TOKEN, token)
+            }
             Class.forName("android.content.IContentProvider").getMethod(
                 "call",
                 AttributionSource::class.java, String::class.java, String::class.java, String::class.java,
                 Bundle::class.java,
-            ).invoke(provider, attribution, AUTHORITY, METHOD, null, extras)
+            ).invoke(provider, attribution, AUTHORITY, METHOD, null, extras) as Bundle?
         } finally {
             amClass.getMethod(
                 "removeContentProviderExternalAsUser",

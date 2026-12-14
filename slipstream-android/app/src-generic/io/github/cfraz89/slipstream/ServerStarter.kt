@@ -112,7 +112,7 @@ object ServerStarter {
         if (Server.get() != null) return true
         if (!paired(context)) return false
         keepAdb(context)
-        val command = ShellServer.command(context.applicationInfo.sourceDir)
+        val command = ShellServer.command(context.applicationInfo.sourceDir, Server.token(context))
         // The classic port may not know the key, where it was paired only for wireless debugging.
         val viaClassic = listening(CLASSIC_PORT) && try {
             Adb.shell(Adb.key(context), CLASSIC_PORT, command)

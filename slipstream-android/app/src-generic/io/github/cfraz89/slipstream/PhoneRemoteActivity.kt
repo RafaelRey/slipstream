@@ -55,6 +55,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
+import kotlin.math.PI
 import kotlin.math.sin
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -114,6 +115,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.ui.input.pointer.pointerInput
@@ -234,32 +238,22 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         if (!background.isShutdown) background.execute { refreshLauncher() }
     }
     private var profile by mutableStateOf<Profile?>(null)
-    private var profiles by mutableStateOf(emptyList<Profile>())
-    private var pickingProfile by mutableStateOf(false)
     private var unitName by mutableStateOf<String?>(null)
     /** Opened from settings outside a session. */
     private var preview = false
 
-    /** Always dark (res/values-night). */
-    private val night by lazy {
-        createConfigurationContext(
-            Configuration(resources.configuration).apply {
-                uiMode = Configuration.UI_MODE_NIGHT_YES or (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv())
-            },
-        )
-    }
-    private fun tone(id: Int) = Color(night.getColor(id))
-    private val surface by lazy { tone(R.color.sl_surface) }
-    private val onSurface by lazy { tone(R.color.sl_on_surface) }
-    private val onSurfaceVariant by lazy { tone(R.color.sl_on_surface_variant) }
-    private val neutral by lazy { tone(R.color.sl_surface_container_highest) }
-    private val primaryContainer by lazy { tone(R.color.sl_primary_container) }
-    private val onPrimaryContainer by lazy { tone(R.color.sl_on_primary_container) }
-    private val tertiary by lazy { tone(R.color.sl_tertiary) }
-    private val tertiaryContainer by lazy { tone(R.color.sl_tertiary_container) }
-    private val onTertiaryContainer by lazy { tone(R.color.sl_on_tertiary_container) }
-    private val primary by lazy { tone(R.color.sl_primary) }
-    private val sheet by lazy { tone(R.color.sl_surface_container_high) }
+    private val tones by lazy { RemoteTones(this) }
+    private val surface get() = tones.surface
+    private val onSurface get() = tones.onSurface
+    private val onSurfaceVariant get() = tones.onSurfaceVariant
+    private val neutral get() = tones.neutral
+    private val primaryContainer get() = tones.primaryContainer
+    private val onPrimaryContainer get() = tones.onPrimaryContainer
+    private val tertiary get() = tones.tertiary
+    private val tertiaryContainer get() = tones.tertiaryContainer
+    private val onTertiaryContainer get() = tones.onTertiaryContainer
+    private val primary get() = tones.primary
+    private val sheet get() = tones.sheet
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -315,7 +309,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     private fun refreshProfile() {
         unitName = Profiles.activeUnitName()
         profile = Profiles.current(this)
-        profiles = Profiles.all(this)
         rows = RemoteControl.rows(this)
         layout = RemoteLayout.load(this)
     }
@@ -472,76 +465,9 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         }
     }
 
-    /** Mirrors the head unit launcher's grid and taskbar. */
-    @Composable
-    private fun Launcher(modifier: Modifier) {
-        BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
-            val width = columns.coerceAtLeast(1)
-            val rows = slots.chunked(width)
-            val rowCount = rows.size.coerceAtLeast(1)
-            val gridHeight = maxHeight - TASKBAR - TASKBAR_GAP - ROW_GAP * (rowCount - 1)
-            val cellHeight = gridHeight / rowCount
-            val icon = minOf(maxWidth / width * 0.6f, cellHeight - 40.dp, 72.dp).coerceAtLeast(28.dp)
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ROW_GAP)) {
-                    rows.forEachIndexed { r, row ->
-                        Row(Modifier.fillMaxWidth()) {
-                            row.forEachIndexed { c, entry ->
-                                val index = r * width + c
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    if (entry == null) {
-                                        EmptySlot(icon) { pick(index) }
-                                    } else {
-                                        AppCell(
-                                            entry.icon, entry.label, icon, Modifier.fillMaxWidth(),
-                                            onLongClick = { slotMenu = index to entry.label },
-                                        ) { open(entry) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(TASKBAR_GAP))
-                Taskbar()
-            }
-        }
-    }
-
-    @Composable
-    private fun Taskbar() {
-        val view = LocalView.current
-        Row(
-            Modifier.height(TASKBAR).clip(CircleShape).background(neutral).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                Modifier.fillMaxHeight().padding(vertical = 8.dp).tappable(CircleShape) {
-                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    drawerOpen = true
-                }.padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(painterResource(R.drawable.ic_sl_apps), null, tint = onSurface, modifier = Modifier.size(24.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("All apps", style = hudText(16.sp, FontWeight.SemiBold, onSurface))
-            }
-        }
-    }
-
     private fun pick(index: Int) {
         pickingSlot = index
         drawerOpen = true
-    }
-
-    @Composable
-    private fun EmptySlot(size: Dp, onTap: () -> Unit) {
-        Box(
-            Modifier.size(size).tappable(CircleShape, onClick = onTap).alpha(0.75f),
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(painterResource(LauncherR.drawable.ic_add_slot), "Empty slot", Modifier.fillMaxSize(0.8f))
-        }
     }
 
     /** Matches the launcher's long-press menu. */
@@ -586,45 +512,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         )
     }
 
-    @Composable
-    private fun AppCell(
-        icon: Drawable,
-        label: String,
-        size: Dp,
-        modifier: Modifier = Modifier,
-        onLongClick: (() -> Unit)? = null,
-        onTap: () -> Unit,
-    ) {
-        val view = LocalView.current
-        Column(
-            modifier
-                .tappable(
-                    RoundedCornerShape(16.dp),
-                    onLongClick = onLongClick?.let { long ->
-                        {
-                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                            long()
-                        }
-                    },
-                ) {
-                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    onTap()
-                }
-                .padding(vertical = 8.dp, horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            DrawableImage(icon, Modifier.size(size))
-            Spacer(Modifier.height(6.dp))
-            Text(
-                label,
-                style = hudCaption().copy(color = onSurfaceVariant),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
-
     private fun closeDrawer() {
         drawerOpen = false
         pickingSlot = null
@@ -667,7 +554,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
                 items(allApps, key = { it.component.flattenToString() }) { entry ->
-                    AppCell(entry.icon, entry.label, APP_ICON) { choose(entry) }
+                    AppCell(tones, entry.icon, entry.label, APP_ICON) { choose(entry) }
                 }
             }
         }
@@ -676,134 +563,41 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     /** The remote, with the launcher beside or above it when apps are shown. */
     @Composable
     private fun Controls(shared: Shared) {
-        val launcher = showsApps
-        BoxWithConstraints(
-            Modifier.fillMaxSize().background(surface).safeDrawingPadding().padding(24.dp),
-        ) {
-            if (maxWidth > maxHeight) {
-                Column(Modifier.fillMaxSize()) {
-                    Header(shared, Modifier.fillMaxWidth().padding(bottom = MODULE_GAP))
-                    // The launcher beside the other rows, which are too many to stack under it.
-                    Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        if (launcher) {
-                            Launcher(Modifier.weight(2f).fillMaxHeight())
-                            Spacer(Modifier.width(MODULE_GAP))
-                        }
-                        Remote(Modifier.weight(1f).fillMaxHeight(), withApps = false)
-                    }
-                }
-            } else {
-                Column(Modifier.fillMaxSize()) {
-                    Header(shared, Modifier.fillMaxWidth().padding(bottom = MODULE_GAP))
-                    Remote(Modifier.weight(1f).fillMaxWidth(), withApps = launcher)
-                }
-            }
+        val scene = RemoteScene(
+            tones, rows, layout, slots, columns, showsApps,
+            press = if (preview) null else ::send,
+            openApp = ::open,
+            appMenu = { index, entry -> slotMenu = index to entry.label },
+            pickSlot = ::pick,
+            allApps = { drawerOpen = true },
+        )
+        RemoteControls(scene, Modifier.fillMaxSize().background(surface).safeDrawingPadding()) {
+            Header(shared, it)
         }
     }
 
     @Composable
     private fun Header(shared: Shared, modifier: Modifier) {
-        Column(modifier) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Image(painterResource(R.drawable.ic_sl_app), null, Modifier.shared(shared, LOGO).size(44.dp))
-                Spacer(Modifier.width(14.dp))
-                Text(
-                    unitName ?: "Connected",
-                    style = hudText(20.sp, FontWeight.SemiBold, onSurface),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).shared(shared, STATUS),
-                )
-                if (!preview) SettingsButton()
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ProfileSelector(Modifier.weight(1f, fill = false))
-                if (!preview) EditProfileButton()
-            }
-        }
-        LaunchedEffect(connected) { refreshProfile() }
-        if (pickingProfile) ProfilePicker()
-    }
-
-    @Composable
-    private fun ProfileSelector(modifier: Modifier) {
-        val shown = profile ?: return
-        val shape = RoundedCornerShape(12.dp)
-        Row(
-            modifier
-                .heightIn(min = 44.dp)
-                .then(if (preview) Modifier else Modifier.tappable(shape) { pickingProfile = true })
-                .border(1.dp, onSurfaceVariant, shape)
-                .padding(start = 12.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(painterResource(shown.icon.res), null, tint = onSurface, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(10.dp))
-            Text(
-                shown.name,
-                style = hudText(16.sp, FontWeight.Medium, onSurface),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Spacer(Modifier.width(6.dp))
-            Icon(painterResource(UiR.drawable.ic_sl_expand), "Change profile", tint = onSurface, modifier = Modifier.size(22.dp))
-        }
-    }
-
-    @Composable
-    private fun EditProfileButton() {
-        val id = profile?.id ?: return
-        Box(
-            Modifier.size(44.dp).tappable(CircleShape) {
-                startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_PROFILE, id))
+        RemoteHeader(
+            tones, unitName ?: "Connected", modifier,
+            logo = Modifier.shared(shared, LOGO),
+            titled = Modifier.shared(shared, STATUS),
+            onEditProfile = profile?.id?.takeUnless { preview }?.let { id ->
+                { startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_PROFILE, id)) }
             },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(painterResource(UiR.drawable.ic_sl_profiles), "Edit profile", tint = onSurface, modifier = Modifier.size(22.dp))
-        }
-    }
-
-    @Composable
-    private fun ProfilePicker() {
-        Dialog(onDismissRequest = { pickingProfile = false }) {
-            Column(
-                Modifier
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(sheet)
-                    .padding(vertical = 16.dp),
-            ) {
-                Text(
-                    Profiles.activeUnitName()?.let { "Profile for $it" } ?: "Profile",
-                    style = hudText(20.sp, FontWeight.SemiBold, onSurface),
-                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
-                )
-                for (p in profiles) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .tappable(RoundedCornerShape(0.dp)) {
-                                Profiles.activate(this@PhoneRemoteActivity, p.id)
-                                pickingProfile = false
-                                refreshProfile()
-                            }
-                            .padding(horizontal = 24.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(painterResource(p.icon.res), null, tint = onSurface, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(16.dp))
-                        Text(p.name, style = hudText(18.sp, FontWeight.Medium, onSurface), modifier = Modifier.weight(1f))
-                        if (p.id == profile?.id) {
-                            Icon(painterResource(UiR.drawable.ic_sl_check), "In use", tint = primary, modifier = Modifier.size(22.dp))
-                        }
-                    }
+            onSettings = if (preview) null else ::openSettings,
+            onDisconnect = {
+                if (preview) {
+                    finish()
+                } else {
+                    ask = Ask(
+                        "Disconnect?", "Ends the session with ${unitName ?: "the head unit"}.",
+                        "Disconnect", ::disconnect, "Cancel", {},
+                    )
                 }
-            }
-        }
+            },
+        )
+        LaunchedEffect(connected) { refreshProfile() }
     }
 
     @Composable
@@ -830,16 +624,25 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
             status == SlipstreamService.WAITING || status.startsWith("Session ended") -> Wait.WAITING
             else -> Wait.CONNECTING
         }
-        Column(Modifier.fillMaxSize().background(surface).safeDrawingPadding().padding(24.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                // The script sits low in its line, so it's raised to look centred.
-                Box(Modifier.offset(y = (-4).dp)) { Title(shared) }
-                Spacer(Modifier.width(16.dp))
-                EnabledSwitch()
-                Spacer(Modifier.weight(1f))
-                SettingsButton()
+        Column(Modifier.fillMaxSize().background(surface).safeDrawingPadding()) {
+            HudAppBar(
+                tones,
+                Modifier.fillMaxWidth(),
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // The script sits low in its line, so it's raised to look centred.
+                        Box(Modifier.offset(y = (-4).dp)) { Title(shared) }
+                        Spacer(Modifier.width(16.dp))
+                        EnabledSwitch()
+                    }
+                },
+            ) {
+                HeaderButton(tones, UiR.drawable.ic_sl_settings, "Settings", ::openSettings)
             }
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            BoxWithConstraints(
+                Modifier.weight(1f).fillMaxWidth().padding(start = SCREEN_PADDING, end = SCREEN_PADDING, bottom = SCREEN_PADDING),
+                contentAlignment = Alignment.Center,
+            ) {
                 if (maxWidth > maxHeight) {
                     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                         Column(
@@ -1133,7 +936,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         )
         val strength by animateFloatAsState(
             when (wait) {
-                Wait.WAITING -> 0.5f
+                Wait.WAITING -> LISTENING_STRENGTH
                 Wait.CONNECTING -> 1f
                 else -> 0f
             },
@@ -1145,7 +948,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
             var last = 0L
             while (true) {
                 withFrameNanos { now ->
-                    if (last != 0L) phase = (phase + (now - last) / 1e9f * speed / RING_PERIOD_S) % 1f
+                    if (last != 0L) phase = (phase + (now - last) / 1e9f * speed / WAVE_PERIOD_S) % 1f
                     last = now
                 }
             }
@@ -1156,25 +959,42 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
             0f, 360f, infiniteRepeatable(tween(SPIN_MS, easing = LinearEasing)), label = "spin",
         )
         val burst = remember { Animatable(1f) }
-        var burstColor by remember { mutableStateOf(primary) }
+        var enabling by remember { mutableStateOf(true) }
         LaunchedEffect(toggles) {
             if (toggles == 0) return@LaunchedEffect
-            burstColor = if (listening) primary else tertiary
+            enabling = listening
             burst.snapTo(0f)
             burst.animateTo(1f, tween(BURST_MS, easing = LinearOutSlowInEasing))
         }
         Box(modifier, contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
                 val inner = PULSE_LOGO.toPx() / 2
-                val outer = size.minDimension / 2
-                for (i in 0 until RINGS) {
-                    val t = (phase + i.toFloat() / RINGS) % 1f
-                    drawCircle(
-                        primary,
-                        radius = inner + (outer - inner) * t,
-                        alpha = (1f - t) * strength * 0.6f,
-                        style = Stroke(2.dp.toPx()),
-                    )
+                // Switching off, the waves shrink into the logo in the off colour; switching on, they grow back out.
+                val b = burst.value
+                val away = if (b >= 1f) 0f else if (enabling) 1f - b else b
+                val level = if (b >= 1f) strength else (1f - away) * LISTENING_STRENGTH
+                if (level > 0f) {
+                    val amplitude = AMPLITUDE.toPx()
+                    val color = lerp(Color.White, tertiary, away)
+                    val fade = Brush.radialGradient(listOf(color, color.copy(alpha = 0f)), center, size.maxDimension / 2)
+                    val wavelength = WAVELENGTH.toPx()
+                    val shift = phase * wavelength
+                    scale(1f - away, center) {
+                        for (wave in WAVES) {
+                            val y = center.y + wave.offset.toPx()
+                            val path = Path()
+                            var x = 0f
+                            while (x <= size.width) {
+                                val point = y - amplitude * sin(2 * PI.toFloat() * (x - shift) / wavelength)
+                                if (x == 0f) path.moveTo(x, point) else path.lineTo(x, point)
+                                x += 2f
+                            }
+                            drawPath(
+                                path, fade, alpha = wave.alpha * level,
+                                style = Stroke(wave.width.toPx(), cap = StrokeCap.Round),
+                            )
+                        }
+                    }
                 }
                 if (loading > 0f) {
                     val radius = inner + 14.dp.toPx()
@@ -1190,13 +1010,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                         style = Stroke(4.dp.toPx(), cap = StrokeCap.Round),
                     )
                 }
-                // Unclipped, so it reaches past the box to the screen's edges.
-                val b = burst.value
-                if (b < 1f) {
-                    val radius = inner + (size.maxDimension * 1.6f - inner) * b
-                    drawCircle(burstColor, radius = radius, alpha = (1f - b) * 0.25f)
-                    drawCircle(burstColor, radius = radius, alpha = 1f - b, style = Stroke(4.dp.toPx()))
-                }
             }
             Image(
                 painterResource(R.drawable.ic_sl_app), null,
@@ -1209,61 +1022,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         startActivity(Intent(this, SettingsActivity::class.java))
     }
 
-    /** The rows set in settings, spare height split evenly between them; a row's tiles share its width. */
-    @Composable
-    private fun Remote(modifier: Modifier, withApps: Boolean) {
-        val shown = rows.map { row -> row.filter { it != RemoteControl.APPS || withApps } }.filter { it.isNotEmpty() }
-        // Shrinks to the height that's left: the launcher, or without it the d-pad.
-        val flexes = if (shown.any { RemoteControl.APPS in it }) RemoteControl.APPS else RemoteControl.REMOTE
-        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = EvenGaps(MODULE_GAP)) {
-            for (row in shown) {
-                val flexible = flexes in row
-                Row(
-                    (if (flexible) Modifier.weight(1f, fill = false) else Modifier).fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(MODULE_GAP),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    for (control in row) {
-                        BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.Center) { Tile(control, maxWidth) }
-                    }
-                }
-            }
-        }
-    }
-
-    /** Scaled down to [width] where its full size doesn't fit. */
-    @Composable
-    private fun Tile(control: RemoteControl, width: Dp) {
-        when (control) {
-            RemoteControl.APPS -> Launcher(Modifier.fillMaxWidth())
-            RemoteControl.NAV -> {
-                val size = minOf(NAV_MAX, (width - 20.dp) / 2)
-                NavButtons(size, size * 0.18f)
-            }
-            RemoteControl.MEDIA -> {
-                val scale = minOf(1f, width / MEDIA_WIDTH)
-                MediaKeys(64.dp * scale, 80.dp * scale, 20.dp * scale)
-            }
-            RemoteControl.REMOTE -> RemoteTile(width)
-            RemoteControl.DISCONNECT -> DisconnectButton()
-        }
-    }
-
-    @Composable
-    private fun DisconnectButton() {
-        Box(
-            Modifier
-                .height(52.dp)
-                .widthIn(min = 160.dp)
-                .tappable(CircleShape, onClick = ::disconnect)
-                .border(2.dp, tertiary.copy(alpha = 0.6f), CircleShape)
-                .padding(horizontal = 24.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("DISCONNECT", style = hudText(16.sp, FontWeight.SemiBold, tertiary), maxLines = 1)
-        }
-    }
-
     private fun disconnect() {
         if (preview) {
             finish()
@@ -1273,91 +1031,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         startService(Intent(this, SlipstreamService::class.java).setAction(SlipstreamService.ACTION_DISCONNECT))
     }
 
-    /** Cells as large as fit [width] and the height there is, up to [REMOTE_CELL_MAX]. */
-    @Composable
-    private fun RemoteTile(width: Dp) {
-        val grid = layout
-        if (grid.rows == 0) return
-        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val tall = if (constraints.hasBoundedHeight) maxHeight / grid.rows else REMOTE_CELL_MAX
-            val cell = minOf(width / RemoteLayout.COLUMNS, tall, REMOTE_CELL_MAX)
-            RemoteGrid(grid, cell, RemoteColours(neutral, onSurface, primaryContainer, onPrimaryContainer), ::pressRemote)
-        }
-    }
-
-    @Composable
-    private fun MediaKeys(size: Dp, playSize: Dp, gap: Dp) {
-        Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
-            KeyButton(KeyEvent.KEYCODE_MEDIA_PREVIOUS, R.drawable.ic_sl_skip_previous, "Previous track", size)
-            KeyButton(
-                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, R.drawable.ic_sl_play_pause, "Play or pause", playSize,
-                primaryContainer, onPrimaryContainer,
-            )
-            KeyButton(KeyEvent.KEYCODE_MEDIA_NEXT, R.drawable.ic_sl_skip_next, "Next track", size)
-        }
-    }
-
-    @Composable
-    private fun NavButtons(size: Dp, gap: Dp) {
-        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-            KeyButton(KeyEvent.KEYCODE_BACK, R.drawable.ic_sl_nav_back, "Back", size, tertiaryContainer, onTertiaryContainer)
-            KeyButton(KEYCODE_HOME, R.drawable.ic_sl_nav_home, "Home", size, tertiaryContainer, onTertiaryContainer)
-        }
-    }
-
-    /** Held while the finger is down, so long presses work. */
-    @Composable
-    private fun KeyButton(
-        code: Int,
-        icon: Int,
-        description: String,
-        size: Dp,
-        fill: Color = neutral,
-        tint: Color = onSurface,
-        rotation: Float = 0f,
-        modifier: Modifier = Modifier,
-    ) {
-        Box(
-            modifier.size(size).clip(CircleShape).background(fill).keyPress(code, description),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(painterResource(icon), null, tint = tint, modifier = Modifier.size(size * 0.44f).rotate(rotation))
-        }
-    }
-
-    @Composable
-    private fun Modifier.keyPress(code: Int, description: String): Modifier {
-        val view = LocalView.current
-        var pressed by remember { mutableStateOf(false) }
-        return this
-            .background(if (pressed) onSurface.copy(alpha = 0.16f) else Color.Transparent)
-            .semantics {
-                role = Role.Button
-                contentDescription = description
-                onClick { press(code); true }
-            }
-            .pointerInput(code) {
-                awaitEachGesture {
-                    awaitFirstDown().consume()
-                    pressed = true
-                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    send(code, true)
-                    waitForUpOrCancellation()
-                    pressed = false
-                    send(code, false)
-                }
-            }
-    }
-
-    @Composable
-    private fun SettingsButton() {
-        Box(
-            Modifier.size(48.dp).tappable(CircleShape, onClick = ::openSettings),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(painterResource(UiR.drawable.ic_sl_settings), "Settings", tint = onSurface, modifier = Modifier.size(24.dp))
-        }
-    }
 }
 
 /** Separate so a preview opens fresh over settings. */
@@ -1365,20 +1038,22 @@ class PhoneRemotePreviewActivity : PhoneRemoteActivity()
 
 private val APP_CELL = 80.dp
 private val APP_ICON = 48.dp
-private val TASKBAR = 64.dp
-private val ROW_GAP = 12.dp
-private val TASKBAR_GAP = 24.dp
-
-private val MODULE_GAP = 32.dp
 
 private val PULSE = 280.dp
 private val PULSE_LOGO = 96.dp
-private const val RINGS = 3
 /** At the listening pace. */
-private const val RING_PERIOD_S = 3.6f
+private const val WAVE_PERIOD_S = 3.6f
+
+/** Weighted as ic_sl_app's streaks are. */
+private class Wave(val offset: Dp, val width: Dp, val alpha: Float)
+
+private val WAVELENGTH = 180.dp
+private val AMPLITUDE = 16.dp
+private val WAVES = listOf(Wave((-56).dp, 2.5.dp, 0.6f), Wave(0.dp, 3.dp, 0.8f), Wave(56.dp, 2.5.dp, 1f))
 private const val PULSE_EASE_MS = 800
 private const val SCREEN_MS = 500
 private const val BURST_MS = 900
+private const val LISTENING_STRENGTH = 0.5f
 private const val LABEL_FADE_MS = 250
 
 /** The old label out, then the new one in. */
@@ -1393,29 +1068,6 @@ private enum class Wait { OFF, LOADING, WAITING, CONNECTING, FAILED }
 
 /** One turn of the loading arc. */
 private const val SPIN_MS = 1100
-
-/** The media keys at full size: two 64 dp, one 80 dp, two 20 dp gaps. */
-private val MEDIA_WIDTH = 248.dp
-/** As big as the media keys' play button. */
-private val NAV_MAX = 80.dp
-private val REMOTE_CELL_MAX = 96.dp
-
-/** Spare height split evenly around and between the items, the gaps between at least [min]. */
-private class EvenGaps(private val min: Dp) : Arrangement.Vertical {
-    override val spacing = min
-
-    override fun Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) {
-        if (sizes.isEmpty()) return
-        val spare = totalSize - sizes.sum()
-        val between = sizes.size - 1
-        val gap = maxOf(min.roundToPx(), spare / (between + 2))
-        var y = maxOf(0, (spare - gap * between) / 2)
-        sizes.forEachIndexed { i, size ->
-            outPositions[i] = y
-            y += size + gap
-        }
-    }
-}
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 private class Shared(val scope: SharedTransitionScope, val visibility: AnimatedVisibilityScope)

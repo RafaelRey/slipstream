@@ -9,9 +9,7 @@ enum class RemoteControl(private val legacyPrefs: List<String>, val title: Strin
     /** D-pads and buttons; see [RemoteLayout]. */
     REMOTE(listOf("remote_dpad", "remote_buttons_shown"), "Remote", R.drawable.ic_sl_remote, false),
     MEDIA(listOf("remote_media"), "Media buttons", R.drawable.ic_sl_music, false),
-    NAV(listOf("remote_nav"), "System navigation", R.drawable.ic_sl_home, true),
-    /** Ends the session and disables the head unit. */
-    DISCONNECT(emptyList(), "Disconnect", R.drawable.ic_sl_power, false);
+    NAV(listOf("remote_nav"), "System navigation", R.drawable.ic_sl_home, true);
 
     fun shown(context: Context) = rows(context).any { this in it }
 

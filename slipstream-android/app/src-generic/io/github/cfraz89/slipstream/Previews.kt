@@ -107,6 +107,7 @@ object PreviewDisplay {
         val relay = Relay(
             out, width, height, 0, 0, width, displayHeight,
             if (bar == 0) null else SystemBar.render(width, bar, padding, parts, SystemBar.status(context)),
+            60,
         )
         LauncherPreview.profile = Profiles.currentId(context)
         val density = ScreenStream.density(context, width, displayHeight)

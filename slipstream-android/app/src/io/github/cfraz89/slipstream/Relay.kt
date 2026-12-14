@@ -35,7 +35,10 @@ class Relay(
     private val viewHeight: Int,
     /** Drawn under the view. */
     private val bar: Bitmap?,
+    fps: Int,
 ) {
+    private val frameNs = 1_000_000_000L / fps
+
     private companion object {
         const val VERTEX = """
 attribute vec2 pos;
@@ -350,8 +353,14 @@ void main() { gl_FragColor = texture2D(cue, uv) * alpha; }
     }
 
     private fun render(timestamp: Long) {
+        // The encoder drops frames closer than an interval: snap jitter under half one forward.
         // Must strictly increase across display and clock timestamps.
-        val timestampNs = maxOf(timestamp, lastTimestampNs + 1)
+        val earliest = lastTimestampNs + frameNs
+        val timestampNs = when {
+            timestamp >= earliest -> timestamp
+            earliest - timestamp <= frameNs / 2 -> earliest
+            else -> maxOf(timestamp, lastTimestampNs + 1)
+        }
         lastTimestampNs = timestampNs
         lastDrawMs = SystemClock.uptimeMillis()
         GLES20.glViewport(0, 0, width, height)

@@ -171,6 +171,7 @@ class ScreenStream(
             if (barHeight == 0) null else SystemBar.render(
                 viewWidth, barHeight, barPadding, SystemBar.parts(context), SystemBar.status(context),
             ),
+            fps,
         )
         relay = r
         this.barWidth = viewWidth

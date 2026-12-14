@@ -90,6 +90,7 @@ fun RemoteLayoutScreen(context: Context, onClose: () -> Unit) {
     // The grid's top-left in the dialog and its cell, for drops.
     var gridAt by remember { mutableStateOf(Offset.Zero) }
     var cellPx by remember { mutableStateOf(1f) }
+    var space by remember { mutableStateOf(RemoteLayout.BASE_COLUMNS) }
     // A new control under the finger, centred on it.
     var adding by remember { mutableStateOf<RemoteLayout.Piece?>(null) }
     var finger by remember { mutableStateOf(Offset.Zero) }
@@ -117,13 +118,16 @@ fun RemoteLayoutScreen(context: Context, onClose: () -> Unit) {
                 LayoutCanvas(
                     layout, ::write, { editing = it }, adding?.let(::dropped),
                     Modifier.onGloballyPositioned { gridAt = it.positionInRoot() },
-                ) { cellPx = it }
+                ) { px, columns ->
+                    cellPx = px
+                    space = columns
+                }
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     val pad = remember(layout) { RemoteLayout.Pad(RemoteLayout.newId(), 0, 0) }
                     val spare = layout.freeButton()
                     val button = remember(layout) {
-                        RemoteLayout.Button(RemoteLayout.newId(), 0, 0, RemoteLayout.Binding(spare ?: 0))
+                        RemoteLayout.Button(RemoteLayout.newId(), 0, 0, RemoteLayout.Binding.of(spare ?: 0))
                     }
                     for (piece in listOf(pad, button)) {
                         val free = if (piece is RemoteLayout.Button && spare == null) null else layout.placed(piece)
@@ -144,7 +148,7 @@ fun RemoteLayoutScreen(context: Context, onClose: () -> Unit) {
                                             adding = piece
                                         },
                                         onDragEnd = {
-                                            dropped(piece).takeIf(layout::fits)?.let(::add)
+                                            dropped(piece).takeIf { layout.fits(it) && it.column + it.width <= space }?.let(::add)
                                             adding = null
                                         },
                                         onDragCancel = { adding = null },
@@ -209,7 +213,7 @@ private fun LayoutCanvas(
     edit: (Long) -> Unit,
     incoming: RemoteLayout.Piece?,
     modifier: Modifier,
-    measured: (cellPx: Float) -> Unit,
+    measured: (cellPx: Float, space: Int) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val colours = RemoteColours(colors.surfaceContainerHighest, colors.onSurface, colors.primaryContainer, colors.onPrimaryContainer)
@@ -218,31 +222,38 @@ private fun LayoutCanvas(
     var resizing by remember { mutableStateOf<Long?>(null) }
     var stretched by remember { mutableStateOf(Offset.Zero) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val cell = maxWidth / RemoteLayout.COLUMNS
+        // Room for a column beyond those used; fixed through a gesture, as the layout only changes on drops.
+        val space = (maxOf(layout.columns, RemoteLayout.BASE_COLUMNS - 1) + 1).coerceAtMost(RemoteLayout.MAX_COLUMNS)
+        val cell = maxWidth / space
         val cellPx = with(LocalDensity.current) { cell.toPx() }
-        SideEffect { measured(cellPx) }
-        val rows = (layout.rows + 1).coerceIn(MIN_ROWS, RemoteLayout.MAX_ROWS)
+        SideEffect { measured(cellPx, space) }
+        fun fits(piece: RemoteLayout.Piece) = layout.fits(piece) && piece.column + piece.width <= space
         fun target(piece: RemoteLayout.Piece) =
             piece.at(piece.column + (moved.x / cellPx).roundToInt(), piece.row + (moved.y / cellPx).roundToInt())
+        // Where a move or resize would land, and whether it can.
+        val landing = layout.pieces.firstOrNull { it.id == dragging }?.let(::target)?.let { it to fits(it) }
+            ?: resizing?.let { id ->
+                layout.pieces.firstOrNull { it.id == id }?.let { piece ->
+                    val to = stretch(piece, stretched, cellPx)
+                    (to ?: piece) to (to != null && fits(to))
+                }
+            }
+            ?: incoming?.let { it to fits(it) }
+        // The cells in use, and any a landing would add.
+        val grown = landing?.takeIf { it.second }?.first
+        val columns = maxOf(layout.columns, grown?.let { it.column + it.width } ?: 0)
+        val rows = maxOf(layout.rows, grown?.let { it.row + it.height } ?: 0)
+        val roomRows = (rows + 1).coerceIn(MIN_ROWS, RemoteLayout.MAX_ROWS)
 
         Box(
-            Modifier.size(maxWidth, cell * rows).clip(RoundedCornerShape(16.dp)).background(colors.surfaceContainer),
+            Modifier.size(maxWidth, cell * roomRows).clip(RoundedCornerShape(16.dp)).background(colors.surfaceContainer),
         ) {
-            for (r in 0 until rows) for (c in 0 until RemoteLayout.COLUMNS) {
+            for (r in 0 until rows) for (c in 0 until columns) {
                 Box(
                     Modifier.offset(cell * c, cell * r).size(cell).padding(FRAME_INSET)
                         .border(1.dp, colors.outlineVariant, RoundedCornerShape(FRAME_RADIUS)),
                 )
             }
-            // Where a move or resize would land, and whether it can.
-            val landing = layout.pieces.firstOrNull { it.id == dragging }?.let(::target)?.let { it to layout.fits(it) }
-                ?: resizing?.let { id ->
-                    layout.pieces.firstOrNull { it.id == id }?.let { piece ->
-                        val to = stretch(piece, stretched, cellPx)
-                        (to ?: piece) to (to != null && layout.fits(to))
-                    }
-                }
-                ?: incoming?.let { it to layout.fits(it) }
             landing?.let { (to, ok) ->
                 Box(
                     Modifier.zIndex(3f).offset(cell * to.column, cell * to.row).size(cell * to.width, cell * to.height).padding(2.dp)
@@ -263,7 +274,7 @@ private fun LayoutCanvas(
                                     stretched = Offset.Zero
                                 },
                                 onDragEnd = {
-                                    stretch(piece, stretched, cellPx)?.takeIf(layout::fits)?.let { write(layout.with(it)) }
+                                    stretch(piece, stretched, cellPx)?.takeIf(::fits)?.let { write(layout.with(it)) }
                                     resizing = null
                                 },
                                 onDragCancel = { resizing = null },
@@ -295,7 +306,7 @@ private fun LayoutCanvas(
                                 },
                                 onDragEnd = {
                                     val to = target(piece)
-                                    if (layout.fits(to)) write(layout.with(to))
+                                    if (fits(to)) write(layout.with(to))
                                     dragging = null
                                     moved = Offset.Zero
                                 },
@@ -358,9 +369,6 @@ private fun PieceDialog(
             }
             when (piece) {
                 is RemoteLayout.Pad -> {
-                    Section("Look") {
-                        Segmented("Style", RemoteLayout.PadStyle.entries, piece.style, { it.title }) { onChange(piece.copy(style = it)) }
-                    }
                     Section("Sends") {
                         val buttons = layout.buttonMode(piece)
                         Segmented(
@@ -376,11 +384,11 @@ private fun PieceDialog(
                     if (piece.mode == RemoteLayout.Mode.BUTTONS) {
                         Section("Directions") {
                             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                                Direction.entries.forEachIndexed { i, d ->
+                                CLOCKWISE.forEachIndexed { i, d ->
                                     SegmentedButton(
                                         selected = d == direction,
                                         onClick = { direction = d },
-                                        shape = SegmentedButtonDefaults.itemShape(i, Direction.entries.size),
+                                        shape = SegmentedButtonDefaults.itemShape(i, CLOCKWISE.size),
                                         icon = {},
                                         label = { DirectionGlyph(d) },
                                     )
@@ -490,7 +498,8 @@ private fun BindingOptions(binding: RemoteLayout.Binding, taken: Set<Int>, onCha
                                         .then(
                                             if (free) {
                                                 Modifier.clickable {
-                                                    onChange(binding.copy(button = button))
+                                                    val numbered = binding.label == "${binding.button + 1}"
+                                                    onChange(binding.copy(button = button, label = if (numbered) "${button + 1}" else binding.label))
                                                     choosing = false
                                                 }
                                             } else {
@@ -518,7 +527,9 @@ private fun BindingOptions(binding: RemoteLayout.Binding, taken: Set<Int>, onCha
         )
     }
     Segmented("Label", listOf(false, true), iconed, { if (it) "Icon" else "Text" }) { icon ->
-        if (icon != iconed) onChange(binding.copy(icon = if (icon) RemoteIcons.names.first() else ""))
+        if (icon != iconed) {
+            onChange(if (icon) binding.copy(icon = RemoteIcons.names.first()) else binding.copy(icon = "", label = binding.shown()))
+        }
     }
     if (iconed) {
         FlowRow(
@@ -579,7 +590,8 @@ private fun <T> Segmented(
     }
 }
 
-private const val MIN_ROWS = 3
+private const val MIN_ROWS = 5
+private val CLOCKWISE = listOf(Direction.UP, Direction.RIGHT, Direction.DOWN, Direction.LEFT, Direction.CENTER)
 private val SWATCH: Dp = 40.dp
 private val ICON_CHOICE = 44.dp
 /** Touch area at each corner, and the dot drawn in it. */

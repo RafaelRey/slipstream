@@ -80,7 +80,7 @@ fun RemoteColours.on(colour: RemoteLayout.Colour) = when (colour) {
 /** [layout]'s pieces on cells of [cell]; [press] null draws them inert. */
 @Composable
 fun RemoteGrid(layout: RemoteLayout, cell: Dp, colours: RemoteColours, press: RemotePress?, modifier: Modifier = Modifier) {
-    Box(modifier.size(cell * RemoteLayout.COLUMNS, cell * layout.rows)) {
+    Box(modifier.size(cell * layout.columns, cell * layout.rows)) {
         for (piece in layout.pieces) {
             RemotePiece(
                 piece, cell, colours, press,
@@ -97,12 +97,14 @@ fun RemotePiece(piece: RemoteLayout.Piece, cell: Dp, colours: RemoteColours, pre
         when (piece) {
             is RemoteLayout.Pad -> Pad(piece, colours, press)
             is RemoteLayout.Button -> {
-                val shape = if (piece.shape == RemoteLayout.Shape.CIRCLE) CircleShape else RoundedCornerShape(cell * 0.22f)
+                // Faces and corners keep the size of a default button's on larger ones.
+                val scale = cell * minOf(1.5f, piece.width.toFloat(), piece.height.toFloat())
+                val shape = if (piece.shape == RemoteLayout.Shape.CIRCLE) CircleShape else RoundedCornerShape(scale * 0.22f)
                 Key(
                     piece.binding.code, piece.binding.shown(), shape,
                     colours.fill(piece.colour), colours.on(piece.colour), press,
                     Modifier.matchParentSize(),
-                ) { Face(piece.binding, colours.on(piece.colour), cell) }
+                ) { Face(piece.binding, colours.on(piece.colour), scale) }
             }
         }
     }
@@ -114,12 +116,12 @@ private fun BoxScope.Pad(pad: RemoteLayout.Pad, colours: RemoteColours, press: R
     fun code(d: Direction) = if (buttons) pad.binding(d).code else d.key
     // What a direction shows in place of its arrow, if anything.
     fun face(d: Direction) = if (buttons) pad.binding(d).takeIf { it.label.isNotBlank() || RemoteIcons.get(it.icon) != null } else null
-    fun label(d: Direction) = face(d)?.let { it.label.ifBlank { it.icon } }
+    fun label(d: Direction) = face(d)?.let { it.label.ifBlank { if (it.icon == d.icon) d.title else it.icon } }
     BoxWithConstraints(Modifier.matchParentSize()) {
         // A third of the pad each way: arms and centre.
         val unit = maxWidth / 3
-        val cell = maxWidth / pad.size
-        val round = pad.style == RemoteLayout.PadStyle.ROUND
+        val cell = unit * 1.5f
+        val round = !buttons
         if (round) Box(Modifier.matchParentSize().clip(CircleShape).background(colours.neutral))
         for (d in listOf(Direction.UP, Direction.DOWN, Direction.LEFT, Direction.RIGHT)) {
             val align = when (d) {
@@ -230,4 +232,4 @@ private fun Key(
 }
 
 /** Of a cell, around each piece. */
-private const val GAP = 0.05f
+private const val GAP = 0.075f

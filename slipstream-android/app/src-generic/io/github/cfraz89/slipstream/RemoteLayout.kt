@@ -9,24 +9,29 @@ import org.json.JSONObject
 /** The phone remote's Remote tile: d-pads and buttons placed on a grid. Per profile. */
 data class RemoteLayout(val pieces: List<Piece>) {
     enum class Mode(val title: String) { DPAD("D-pad"), BUTTONS("Buttons") }
-    enum class PadStyle(val title: String) { ROUND("Round"), CROSS("Cross") }
     enum class Shape(val title: String) { ROUNDED("Rounded"), CIRCLE("Circle") }
     enum class Colour(val title: String) {
         NEUTRAL("Grey"), ACCENT("Accent"), RED("Red"), ORANGE("Orange"), YELLOW("Yellow"),
         GREEN("Green"), BLUE("Blue"), PURPLE("Purple"),
     }
-    enum class Direction(val title: String, val key: Int) {
-        UP("Up", KeyEvent.KEYCODE_DPAD_UP),
-        DOWN("Down", KeyEvent.KEYCODE_DPAD_DOWN),
-        LEFT("Left", KeyEvent.KEYCODE_DPAD_LEFT),
-        RIGHT("Right", KeyEvent.KEYCODE_DPAD_RIGHT),
-        CENTER("Centre", KeyEvent.KEYCODE_DPAD_CENTER),
+    /** [icon] is the [RemoteIcons] arrow it shows. */
+    enum class Direction(val title: String, val key: Int, val icon: String) {
+        UP("Up", KeyEvent.KEYCODE_DPAD_UP, "chevron_up"),
+        DOWN("Down", KeyEvent.KEYCODE_DPAD_DOWN, "chevron_down"),
+        LEFT("Left", KeyEvent.KEYCODE_DPAD_LEFT, "chevron_left"),
+        RIGHT("Right", KeyEvent.KEYCODE_DPAD_RIGHT, "chevron_right"),
+        CENTER("Centre", KeyEvent.KEYCODE_DPAD_CENTER, ""),
     }
 
     /** A controller button, 0 for button 1, and what it shows: [icon] from [RemoteIcons] over [label]. */
     data class Binding(val button: Int, val label: String = "", val icon: String = "") {
         val code get() = KeyEvent.KEYCODE_BUTTON_1 + button
         fun shown() = label.ifBlank { "${button + 1}" }
+
+        companion object {
+            fun of(button: Int) = Binding(button, "${button + 1}")
+            fun of(direction: Direction) = Binding(direction.ordinal, icon = direction.icon)
+        }
     }
 
     sealed interface Piece {
@@ -40,22 +45,21 @@ data class RemoteLayout(val pieces: List<Piece>) {
         fun resized(column: Int, row: Int, width: Int, height: Int): Piece?
     }
 
-    /** Square; [Mode.BUTTONS] presses [bindings] in place of d-pad keys. */
+    /** Square; [Mode.BUTTONS] presses [bindings] in place of d-pad keys, drawn as a cross where a d-pad is round. */
     data class Pad(
         override val id: Long,
         override val column: Int,
         override val row: Int,
-        val size: Int = 2,
+        val size: Int = 3,
         val mode: Mode = Mode.DPAD,
-        val style: PadStyle = PadStyle.ROUND,
-        val bindings: Map<Direction, Binding> = Direction.entries.associateWith { Binding(it.ordinal) },
+        val bindings: Map<Direction, Binding> = Direction.entries.associateWith { Binding.of(it) },
     ) : Piece {
         override val width get() = size
         override val height get() = size
         override fun at(column: Int, row: Int) = copy(column = column, row = row)
         override fun resized(column: Int, row: Int, width: Int, height: Int) =
             if (width == height && width in PAD_SIZES) copy(column = column, row = row, size = width) else null
-        fun binding(direction: Direction) = bindings[direction] ?: Binding(direction.ordinal)
+        fun binding(direction: Direction) = bindings[direction] ?: Binding.of(direction)
     }
 
     data class Button(
@@ -63,8 +67,8 @@ data class RemoteLayout(val pieces: List<Piece>) {
         override val column: Int,
         override val row: Int,
         val binding: Binding,
-        override val width: Int = 1,
-        override val height: Int = 1,
+        override val width: Int = 2,
+        override val height: Int = 2,
         val colour: Colour = Colour.NEUTRAL,
         val shape: Shape = Shape.ROUNDED,
     ) : Piece {
@@ -74,13 +78,14 @@ data class RemoteLayout(val pieces: List<Piece>) {
     }
 
     val rows get() = pieces.maxOfOrNull { it.row + it.height } ?: 0
+    val columns get() = pieces.maxOfOrNull { it.column + it.width } ?: 0
 
     /** Whether any piece presses controller buttons, so the controller is wanted. */
     val usesButtons get() = pieces.any { it is Button || (it is Pad && it.mode == Mode.BUTTONS) }
 
     /** On the grid and clear of the others. */
     fun fits(piece: Piece): Boolean {
-        if (piece.column < 0 || piece.row < 0 || piece.column + piece.width > COLUMNS || piece.row + piece.height > MAX_ROWS) {
+        if (piece.column < 0 || piece.row < 0 || piece.column + piece.width > MAX_COLUMNS || piece.row + piece.height > MAX_ROWS) {
             return false
         }
         return pieces.none { other ->
@@ -90,11 +95,13 @@ data class RemoteLayout(val pieces: List<Piece>) {
         }
     }
 
-    /** [piece] at the first free place in reading order, or null where there's none. */
+    /** [piece] at the first free place in reading order, within the current width if it can be; null where there's none. */
     fun placed(piece: Piece): Piece? {
-        for (r in 0 until MAX_ROWS) for (c in 0 until COLUMNS) {
-            val moved = piece.at(c, r)
-            if (fits(moved)) return moved
+        for (width in listOf(maxOf(columns, BASE_COLUMNS), MAX_COLUMNS)) {
+            for (r in 0 until MAX_ROWS) for (c in 0..width - piece.width) {
+                val moved = piece.at(c, r)
+                if (fits(moved)) return moved
+            }
         }
         return null
     }
@@ -130,19 +137,20 @@ data class RemoteLayout(val pieces: List<Piece>) {
     }
 
     companion object {
-        const val COLUMNS = 4
-        const val MAX_ROWS = 8
-        const val BUTTONS = UhidGamepad.BUTTONS
-        val PAD_SIZES = 2..COLUMNS
-        val BUTTON_SIZES = 1..COLUMNS
+        /** The editor's narrowest grid. */
+        const val BASE_COLUMNS = 6
+        const val MAX_COLUMNS = 12
+        const val MAX_ROWS = 12
+        /** KEYCODE_BUTTON_1 to 16. */
+        const val BUTTONS = 16
+        val PAD_SIZES = 2..MAX_COLUMNS
+        val BUTTON_SIZES = 1..MAX_COLUMNS
         private const val PREF = "remote_layout"
-        private const val LEGACY_BUTTONS = "remote_buttons"
 
         fun newId() = System.nanoTime()
 
         fun load(context: Context): RemoteLayout {
-            val prefs = Variant.prefs(context)
-            val saved = prefs.getString(PREF, null) ?: return legacy(context)
+            val saved = Variant.prefs(context).getString(PREF, null) ?: return RemoteLayout(listOf(Pad(newId(), 0, 0)))
             return try {
                 val list = JSONObject(saved).getJSONArray("pieces")
                 RemoteLayout((0 until list.length()).mapNotNull { piece(list.getJSONObject(it)) })
@@ -156,29 +164,10 @@ data class RemoteLayout(val pieces: List<Piece>) {
             Variant.prefs(context).edit().putString(PREF, json.toString()).apply()
         }
 
-        /** A d-pad over the old labelled button grid. */
-        private fun legacy(context: Context): RemoteLayout {
-            var layout = RemoteLayout(listOf(Pad(newId(), 1, 0)))
-            val old = Variant.prefs(context).getString(LEGACY_BUTTONS, null) ?: return layout
-            try {
-                val json = JSONObject(old)
-                val columns = json.optInt("columns", 3).coerceIn(1, COLUMNS)
-                val rows = json.optInt("rows", 2).coerceIn(1, MAX_ROWS - 2)
-                val labels = json.optJSONArray("labels") ?: JSONArray()
-                for (index in 0 until columns * rows) {
-                    val button = Button(newId() + index, index % columns, 2 + index / columns, Binding(index, labels.optString(index)))
-                    if (layout.fits(button)) layout = layout.with(button)
-                }
-            } catch (e: JSONException) {
-                // Just the d-pad.
-            }
-            return layout
-        }
-
-        private fun binding(json: JSONObject?) = Binding(
-            json?.optInt("button", 0)?.coerceIn(0, BUTTONS - 1) ?: 0,
-            json?.optString("label", "") ?: "",
-            json?.optString("icon", "") ?: "",
+        private fun binding(json: JSONObject?, default: Binding) = if (json == null) default else Binding(
+            json.optInt("button", 0).coerceIn(0, BUTTONS - 1),
+            json.optString("label", ""),
+            json.optString("icon", ""),
         )
 
         private fun piece(json: JSONObject): Piece? {
@@ -190,18 +179,15 @@ data class RemoteLayout(val pieces: List<Piece>) {
                     val bindings = json.optJSONObject("bindings")
                     Pad(
                         id, column, row,
-                        json.optInt("size", 2).coerceIn(PAD_SIZES.first, PAD_SIZES.last),
+                        json.optInt("size", 3).coerceIn(PAD_SIZES.first, PAD_SIZES.last),
                         enumOr(json.optString("mode"), Mode.DPAD),
-                        enumOr(json.optString("style"), PadStyle.ROUND),
-                        Direction.entries.associateWith { d ->
-                            bindings?.optJSONObject(d.name)?.let(::binding) ?: Binding(d.ordinal)
-                        },
+                        Direction.entries.associateWith { d -> binding(bindings?.optJSONObject(d.name), Binding.of(d)) },
                     )
                 }
                 "button" -> Button(
-                    id, column, row, binding(json.optJSONObject("binding")),
-                    json.optInt("width", 1).coerceIn(BUTTON_SIZES.first, BUTTON_SIZES.last),
-                    json.optInt("height", 1).coerceIn(BUTTON_SIZES.first, BUTTON_SIZES.last),
+                    id, column, row, binding(json.optJSONObject("binding"), Binding.of(0)),
+                    json.optInt("width", 2).coerceIn(BUTTON_SIZES.first, BUTTON_SIZES.last),
+                    json.optInt("height", 2).coerceIn(BUTTON_SIZES.first, BUTTON_SIZES.last),
                     enumOr(json.optString("colour"), Colour.NEUTRAL),
                     enumOr(json.optString("shape"), Shape.ROUNDED),
                 )
@@ -216,7 +202,6 @@ data class RemoteLayout(val pieces: List<Piece>) {
             val json = JSONObject().put("id", piece.id).put("column", piece.column).put("row", piece.row)
             when (piece) {
                 is Pad -> json.put("type", "pad").put("size", piece.size).put("mode", piece.mode.name)
-                    .put("style", piece.style.name)
                     .put("bindings", JSONObject().apply { piece.bindings.forEach { (d, b) -> put(d.name, json(b)) } })
                 is Button -> json.put("type", "button").put("binding", json(piece.binding))
                     .put("width", piece.width).put("height", piece.height)

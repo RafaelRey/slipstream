@@ -98,10 +98,11 @@ object Pairing {
         busy = true
         show(context, "Pairing…", "Looking for wireless debugging", false)
         val port = Adb.discover(context, Adb.PAIRING, FIND_MS)
-        val error = if (port == null) {
-            "Couldn't find the pairing dialog: keep it open while entering the code"
-        } else {
-            Adb.pair(Adb.key(context), port, code, "Slipstream")
+        val error = when {
+            port != null -> Adb.pair(Adb.key(context), port, code, "Slipstream")
+            !ServerStarter.wirelessDebugging(context) -> "Wireless debugging is off"
+            else -> "Couldn't find wireless debugging's pairing service. Keep the pairing dialog open " +
+                "while entering the code, stay on Wi-Fi, and turn off any VPN."
         }
         if (error != null) {
             busy = false

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -59,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -131,6 +133,8 @@ class HomeActivity : ComponentActivity() {
     private val shortcutsChanged: () -> Unit = { handler.post { if (!isDestroyed) refreshGrid() } }
 
     private var shownWallpaper by mutableStateOf<Drawable?>(null)
+    /** Whether the window's opening animation has finished. */
+    private var entered by mutableStateOf(false)
     private var wallpaperSize = IntSize.Zero
     private var wallpaperAt = Offset.Zero
     private var loadedWallpaper: String? = null
@@ -144,6 +148,11 @@ class HomeActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        splashScreen.setOnExitAnimationListener { it.remove() }
+        // Previews show the settled screen.
+        if (LauncherPreview.profile != null && Build.VERSION.SDK_INT >= 34) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+        }
         window.setDecorFitsSystemWindows(false)
         ShortcutStore.listeners += shortcutsChanged
         nowPlaying = NowPlaying(this)
@@ -161,6 +170,11 @@ class HomeActivity : ComponentActivity() {
         Wallpapers.watch(this)
 
         setContent { LauncherTheme { Home() } }
+    }
+
+    override fun onEnterAnimationComplete() {
+        super.onEnterAnimationComplete()
+        entered = true
     }
 
     override fun onDestroy() {
@@ -316,6 +330,13 @@ class HomeActivity : ComponentActivity() {
 
     @Composable
     private fun HomeContent() {
+        LaunchedEffect(shownWallpaper, entered) {
+            if (shownWallpaper == null || !entered) return@LaunchedEffect
+            // The frame after next has the wallpaper on screen.
+            withFrameNanos {}
+            withFrameNanos {}
+            LauncherPreview.profile?.let { id -> LauncherPreview.drawn.forEach { it(id) } }
+        }
         Box(Modifier.fillMaxSize()) {
             DrawableImage(
                 shownWallpaper,

@@ -68,6 +68,9 @@ object Variant {
 
     fun reportContext(name: String, values: Map<String, Any?>) {}
 
+    /** No previews. */
+    fun sessionStill(context: Context, id: String, panel: Pair<Int, Int>, still: android.graphics.Bitmap) {}
+
     fun foregroundServiceTypes() = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
 
     fun onStartCommand(service: Service, intent: Intent?) = Service.START_STICKY

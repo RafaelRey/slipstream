@@ -1,6 +1,8 @@
 package io.github.cfraz89.slipstream
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
 import android.graphics.SurfaceTexture
 import android.os.Bundle
 import android.os.Handler
@@ -21,7 +23,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.cfraz89.slipstream.launcher.LauncherPreview
-import java.util.concurrent.Executors
 
 /** Slipstream mode's display rendered on the phone. Closes when its app exits. */
 class PreviewActivity : ComponentActivity(), ProfileEditor {
@@ -29,30 +30,32 @@ class PreviewActivity : ComponentActivity(), ProfileEditor {
         get() = intent.getStringExtra(Profiles.EXTRA_PROFILE)
             ?: intent.getStringExtra(EXTRA_PROFILE_NAME)?.let { name -> Profiles.all(this).firstOrNull { it.name == name }?.id }
 
-    private companion object {
-        const val WATCH_MS = 500L
-        /** For screenshots: `am start --ei width 1080 --ei height 600 --ef dpi 121.92`. */
-        const val EXTRA_WIDTH = "width"
-        const val EXTRA_HEIGHT = "height"
-        const val EXTRA_DPI = "dpi"
+    companion object {
+        private const val WATCH_MS = 500L
+        /** Also for screenshots: `am start --ei width 1080 --ei height 600`. */
+        private const val EXTRA_WIDTH = "width"
+        private const val EXTRA_HEIGHT = "height"
         /** `--es profile Barbie`. */
-        const val EXTRA_PROFILE_NAME = "profile"
+        private const val EXTRA_PROFILE_NAME = "profile"
+
+        /** At [panel], else the view's size. */
+        fun intent(context: Context, panel: Pair<Int, Int>?): Intent =
+            Intent(context, PreviewActivity::class.java).apply {
+                panel?.let { (w, h) -> putExtra(EXTRA_WIDTH, w).putExtra(EXTRA_HEIGHT, h) }
+            }
     }
 
     /** Defaults to the view's size. */
     private val panel by lazy {
         val w = intent.getIntExtra(EXTRA_WIDTH, 0)
         val h = intent.getIntExtra(EXTRA_HEIGHT, 0)
-        if (w > 0 && h > 0) Triple(w, h, intent.getFloatExtra(EXTRA_DPI, 0f)) else null
+        if (w > 0 && h > 0) w to h else null
     }
     private var viewSize = 0 to 0
 
     private val main = Handler(Looper.getMainLooper())
-    private val background = Executors.newSingleThreadExecutor()
     private var output: Surface? = null
-    private var relay: Relay? = null
-    private var closeDisplay: Runnable? = null
-    private var touch: Touch? = null
+    @Volatile private var opened: PreviewDisplay.Open? = null
     /** Distinguishes the app exiting from it not having started. */
     private var seenApp = false
 
@@ -66,7 +69,6 @@ class PreviewActivity : ComponentActivity(), ProfileEditor {
         }
         window.setDecorFitsSystemWindows(false)
         LauncherPreview.onExit = { runOnUiThread(::finish) }
-        LauncherPreview.profile = Profiles.currentId(this)
         setContent {
             SlipstreamTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -91,65 +93,28 @@ class PreviewActivity : ComponentActivity(), ProfileEditor {
     private val textureListener = object : TextureView.SurfaceTextureListener {
         override fun onSurfaceTextureAvailable(texture: SurfaceTexture, viewWidth: Int, viewHeight: Int) {
             viewSize = viewWidth to viewHeight
-            val (width, height, dpi) = panel ?: Triple(viewWidth, viewHeight, 0f)
+            val (width, height) = panel ?: (viewWidth to viewHeight)
             texture.setDefaultBufferSize(width, height)
             val out = Surface(texture)
             output = out
-            val bar = SystemBar.height(this@PreviewActivity, height, dpi)
-            val displayHeight = height - bar
-            val parts = SystemBar.parts(this@PreviewActivity)
-            val status = SystemBar.status(this@PreviewActivity)
-            val r = Relay(
-                out, width, height, 0, 0, width, displayHeight,
-                if (bar == 0) null else SystemBar.render(width, bar, parts, status),
-            )
-            relay = r
-            background.execute {
-                val density = ScreenStream.density(this@PreviewActivity, width, displayHeight)
-                val close = Variant.openPreview(this@PreviewActivity, width, displayHeight, density, r.start())
-                if (close == null) {
+            PreviewDisplay.worker.execute {
+                val open = PreviewDisplay.open(this@PreviewActivity, out, width, height)
+                if (open == null) {
                     runOnUiThread {
                         Toast.makeText(this@PreviewActivity, "Slipstream's service isn't running", Toast.LENGTH_SHORT).show()
                         finish()
                     }
                     return@execute
                 }
-                closeDisplay = close
-                val display = Variant.touch(this@PreviewActivity, 0, 0, width, displayHeight)
-                touch = if (bar == 0) {
-                    display
-                } else {
-                    SystemBar.touch(
-                        display, 0, displayHeight, width, bar, SystemBar.Part.BUTTONS in parts,
-                        { Variant.key(this@PreviewActivity, SystemBar.KEYCODE_BACK) },
-                        { Variant.goHome(this@PreviewActivity) },
-                        { r.bar(SystemBar.render(width, bar, parts, SystemBar.status(this@PreviewActivity), it)) },
-                    )
-                }
-                // Temperature may wait on the network.
-                if (bar != 0 && SystemBar.Part.TEMPERATURE in parts) {
-                    SystemBar.refreshTemperature(this@PreviewActivity)
-                    r.bar(SystemBar.render(width, bar, parts, SystemBar.status(this@PreviewActivity)))
-                }
+                opened = open
                 main.postDelayed(watchApp, WATCH_MS)
             }
         }
 
         override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {}
 
-        /** Not waited on: the relay may be blocked on a frame only this thread delivers. */
         override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
-            main.removeCallbacks(watchApp)
-            touch = null
-            // Queued after the open, so a display still opening gets closed too.
-            background.execute {
-                closeDisplay?.run()
-                closeDisplay = null
-                relay?.stop()
-                relay = null
-            }
-            output?.release()
-            output = null
+            closeDisplay()
             return true
         }
 
@@ -160,8 +125,8 @@ class PreviewActivity : ComponentActivity(), ProfileEditor {
     private val watchApp = object : Runnable {
         override fun run() {
             // A check in flight may return after the preview closed.
-            if (isDestroyed || background.isShutdown) return
-            background.execute {
+            if (isDestroyed) return
+            PreviewDisplay.worker.execute {
                 val top = Shell.topPackage()
                 main.post {
                     if (isDestroyed) return@post
@@ -171,7 +136,7 @@ class PreviewActivity : ComponentActivity(), ProfileEditor {
                         finish()
                         return@post
                     }
-                    if (closeDisplay != null) main.postDelayed(this, WATCH_MS)
+                    if (opened != null) main.postDelayed(this, WATCH_MS)
                 }
             }
         }
@@ -179,7 +144,7 @@ class PreviewActivity : ComponentActivity(), ProfileEditor {
 
     /** Scaled from the view to the panel. */
     private fun touched(event: MotionEvent): Boolean {
-        val t = touch ?: return true
+        val t = opened?.touch ?: return true
         val (vw, vh) = viewSize
         val sx = panel?.let { it.first / vw.toFloat() } ?: 1f
         val sy = panel?.let { it.second / vh.toFloat() } ?: 1f
@@ -194,11 +159,27 @@ class PreviewActivity : ComponentActivity(), ProfileEditor {
         return true
     }
 
+    /** Not waited on: the relay may be blocked on a frame only this thread delivers. */
+    private fun closeDisplay() {
+        main.removeCallbacks(watchApp)
+        // Queued after the open, so a display still opening gets closed too.
+        PreviewDisplay.worker.execute {
+            opened?.close?.run()
+            opened = null
+        }
+        output?.release()
+        output = null
+    }
+
+    /** Ahead of the page behind starting, which opens its own preview. */
+    override fun onPause() {
+        super.onPause()
+        if (isFinishing) closeDisplay()
+    }
+
     override fun onDestroy() {
         LauncherPreview.onExit = null
-        LauncherPreview.profile = null
         main.removeCallbacks(watchApp)
-        background.shutdown()
         super.onDestroy()
     }
 }

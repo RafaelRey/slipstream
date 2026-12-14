@@ -122,6 +122,7 @@ void main() { gl_FragColor = texture2D(cue, uv) * alpha; }
     private var lastDrawMs = 0L
     private var lastTimestampNs = 0L
     private var pendingCapture: ((Bitmap) -> Unit)? = null
+    private var pendingScreen: ((Bitmap) -> Unit)? = null
     private var barProgram = 0
     private var cueProgram = 0
     private var cueTexture = 0
@@ -323,18 +324,27 @@ void main() { gl_FragColor = texture2D(cue, uv) * alpha; }
         }
     }
 
+    /** The next frame with the bar, before any cue, scaled by [scale]. */
+    fun captureScreen(scale: Float, sink: (Bitmap) -> Unit) {
+        handler.post {
+            if (texture == null || !haveFrame) return@post
+            pendingScreen = sink
+            screenScale = scale
+            render(System.nanoTime())
+        }
+    }
+
+    private var screenScale = 1f
+
     /** Flipped: GL rows run bottom to top. */
-    private fun readView(): Bitmap {
-        val pixels = ByteBuffer.allocateDirect(viewWidth * viewHeight * 4)
-        GLES20.glReadPixels(
-            viewX, height - viewY - viewHeight, viewWidth, viewHeight,
-            GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels,
-        )
-        val raw = Bitmap.createBitmap(viewWidth, viewHeight, Bitmap.Config.ARGB_8888)
+    private fun readView(scale: Float, below: Int = 0): Bitmap {
+        val h = viewHeight + below
+        val pixels = ByteBuffer.allocateDirect(viewWidth * h * 4)
+        GLES20.glReadPixels(viewX, height - viewY - h, viewWidth, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
+        val raw = Bitmap.createBitmap(viewWidth, h, Bitmap.Config.ARGB_8888)
         raw.copyPixelsFromBuffer(pixels)
-        val scale = CAPTURE_WIDTH.toFloat() / viewWidth
         val flip = Matrix().apply { setScale(scale, -scale) }
-        val upright = Bitmap.createBitmap(raw, 0, 0, viewWidth, viewHeight, flip, true)
+        val upright = Bitmap.createBitmap(raw, 0, 0, viewWidth, h, flip, true)
         raw.recycle()
         return upright
     }
@@ -363,6 +373,10 @@ void main() { gl_FragColor = texture2D(cue, uv) * alpha; }
             GLES20.glUseProgram(program)
             GLES20.glViewport(viewX, height - viewY - viewHeight, viewWidth, viewHeight)
         }
+        pendingScreen?.let {
+            it(readView(screenScale, bar?.height ?: 0))
+            pendingScreen = null
+        }
         if (cueStartMs != 0L) {
             val elapsed = SystemClock.uptimeMillis() - cueStartMs
             if (elapsed >= cueMs) {
@@ -385,7 +399,7 @@ void main() { gl_FragColor = texture2D(cue, uv) * alpha; }
             }
         }
         pendingCapture?.let {
-            it(readView())
+            it(readView(CAPTURE_WIDTH.toFloat() / viewWidth))
             pendingCapture = null
         }
         EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, timestampNs)

@@ -13,6 +13,10 @@
         <item name="android:fontFamily">@font/hud</item>
     </style>
 
-    <style name="SlipstreamTheme.Home" />
+    <!-- No splash: the system's can't be turned off, so it's left blank. -->
+    <style name="SlipstreamTheme.Home">
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBackground">@color/background</item>
+    </style>
 
 </resources>

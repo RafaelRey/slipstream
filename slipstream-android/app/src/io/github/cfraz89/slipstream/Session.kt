@@ -24,6 +24,11 @@ class Session(
 ) : Native.Callbacks {
     companion object {
         private const val TAG = "slipstream"
+        /** Past the launcher's opening. */
+        private const val FIRST_STILL_MS = 3_000L
+        private const val STILL_INTERVAL_MS = 15_000L
+        /** As offline stills are kept. */
+        private const val STILL_SCALE = 0.5f
 
         /** Set while video is up, for settings changes. */
         @Volatile var current: Session? = null
@@ -167,6 +172,11 @@ class Session(
             Log.i(TAG, "Video insets override the view: (${v.viewX},${v.viewY}) ${v.viewWidth}x${v.viewHeight}")
         }
         opened = v
+        // For previews at its size.
+        val address = socket.remoteDevice.address
+        Devices.streamed(context, address, address, v.viewWidth, v.viewHeight)
+        handler.removeCallbacks(still)
+        handler.postDelayed(still, FIRST_STILL_MS)
         // The bar takes the bottom of the view from the display.
         bar = SystemBar.height(context, v.viewWidth, v.viewHeight)
         val displayHeight = v.viewHeight - bar
@@ -229,6 +239,17 @@ class Session(
         }
     }
 
+    /** Keeps the profile's preview still current from the head unit's screen. */
+    private val still = object : Runnable {
+        override fun run() {
+            val v = opened ?: return
+            val id = Profiles.currentId(context)
+            val panel = v.viewWidth to v.viewHeight
+            stream?.captureScreen(STILL_SCALE) { Variant.sessionStill(context, id, panel, it) }
+            handler.postDelayed(this, STILL_INTERVAL_MS)
+        }
+    }
+
     override fun requestKeyframe() {
         stream?.requestKeyframe()
     }
@@ -247,6 +268,7 @@ class Session(
         status("Session ended")
         val cleanup = Runnable {
             if (current === this) current = null
+            handler.removeCallbacks(still)
             video = null
             opened = null
             stream?.stop()

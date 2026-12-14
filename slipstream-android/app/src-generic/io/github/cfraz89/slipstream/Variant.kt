@@ -32,6 +32,11 @@ object Variant {
     val REPORTER: Native.Reporter? get() = Reports.CORE
 
     fun reportContext(name: String, values: Map<String, Any?>) = Reports.context(name, values)
+
+    /** Of Slipstream mode's display, for [id]'s preview. */
+    fun sessionStill(context: Context, id: String, panel: Pair<Int, Int>, still: android.graphics.Bitmap) {
+        if (SlipstreamMode.isOn(ProfileContext(context, id))) DisplayStills.live(context, id, panel, still)
+    }
     /** Constant for the shell server, which has no app context. */
     const val APP_ID = "io.github.cfraz89.slipstream"
 

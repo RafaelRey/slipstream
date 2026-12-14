@@ -304,6 +304,11 @@ class ScreenStream(
         }
     }
 
+    /** The view and bar as the head unit shows them, scaled by [scale]. On the relay's thread. */
+    fun captureScreen(scale: Float, sink: (Bitmap) -> Unit) {
+        relay?.captureScreen(scale, sink)
+    }
+
     fun requestKeyframe() {
         val c = codec ?: return
         try {

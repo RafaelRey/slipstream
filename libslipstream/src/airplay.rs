@@ -301,6 +301,8 @@ pub async fn run_video_stream(
     let mut last_heartbeat = std::time::Instant::now();
     let mut frames_at_last_heartbeat: u64 = 0;
     const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+    /// Queued behind the frame being written; more and the picture lags.
+    const MAX_QUEUED_FRAMES: usize = 3;
 
     // Evenly spaced PTS for smooth playback (`respect_timestamps`), re-anchored when it drifts
     // into the past, which units reject, or too far ahead.
@@ -325,8 +327,8 @@ pub async fn run_video_stream(
             continue;
         }
 
-        // Waiting for a slot would turn the backlog into latency.
-        if screen_guard.is_full() {
+        // Waiting for a slot would turn the backlog into latency. Keyframes always go: they recover a drop.
+        if !is_keyframe && screen_guard.queue_len() >= MAX_QUEUED_FRAMES {
             dropped_full += 1;
             if !requested_keyframe {
                 tracing::warn!(

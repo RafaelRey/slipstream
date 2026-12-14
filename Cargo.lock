@@ -582,7 +582,7 @@ dependencies = [
 [[package]]
 name = "catplay_async"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "async-trait",
  "catplay_async_derive",
@@ -595,7 +595,7 @@ dependencies = [
 [[package]]
 name = "catplay_async_derive"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -605,7 +605,7 @@ dependencies = [
 [[package]]
 name = "catplay_audio"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "alac",
  "bitflags",
@@ -619,7 +619,7 @@ dependencies = [
 [[package]]
 name = "catplay_bonjour"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "async-trait",
  "if-addrs",
@@ -633,7 +633,7 @@ dependencies = [
 [[package]]
 name = "catplay_carplay"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "async-trait",
  "bitflags",
@@ -665,7 +665,7 @@ dependencies = [
 [[package]]
 name = "catplay_csm"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "inventory",
 ]
@@ -673,7 +673,7 @@ dependencies = [
 [[package]]
 name = "catplay_fairplay"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "thiserror 2.0.19",
 ]
@@ -681,7 +681,7 @@ dependencies = [
 [[package]]
 name = "catplay_hap"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "aes",
  "catplay_mfi",
@@ -706,7 +706,7 @@ dependencies = [
 [[package]]
 name = "catplay_iap2_client"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "async-trait",
  "bytes",
@@ -726,7 +726,7 @@ dependencies = [
 [[package]]
 name = "catplay_iap2_link"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "bitflags",
  "bytes",
@@ -740,7 +740,7 @@ dependencies = [
 [[package]]
 name = "catplay_mfi"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "libc",
  "log",
@@ -751,7 +751,7 @@ dependencies = [
 [[package]]
 name = "catplay_plist"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "bitflags",
  "bytes",
@@ -768,7 +768,7 @@ dependencies = [
 [[package]]
 name = "catplay_ring"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "libc",
  "log",
@@ -777,7 +777,7 @@ dependencies = [
 [[package]]
 name = "catplay_tokio"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "async-trait",
  "bytes",
@@ -795,7 +795,7 @@ dependencies = [
 [[package]]
 name = "catplay_tracing"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "libc",
  "log",
@@ -806,7 +806,7 @@ dependencies = [
 [[package]]
 name = "catplay_tracing_macro"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "catplay_tracing",
  "log",
@@ -817,7 +817,7 @@ dependencies = [
 [[package]]
 name = "catplay_udp"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "async-trait",
  "bytes",
@@ -834,7 +834,7 @@ dependencies = [
 [[package]]
 name = "catplay_util"
 version = "0.1.0"
-source = "git+https://github.com/cfraz89/catplay.git?branch=master#bdc2e9f1bd502455287e4aba44a74c929c648461"
+source = "git+https://github.com/cfraz89/catplay.git?branch=master#8fd96961034a5378fd8b3fedde61980754ab0f94"
 dependencies = [
  "async-trait",
  "catplay_async",

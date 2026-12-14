@@ -147,7 +147,7 @@ fun RemoteControls(scene: RemoteScene, modifier: Modifier, header: @Composable (
     }
 }
 
-/** The logo, [title], and edit profile, settings and disconnect buttons; null taps leave them inert. */
+/** The logo, [title], and head unit, edit profile and disconnect buttons; null taps leave them inert. */
 @Composable
 fun RemoteHeader(
     tones: RemoteTones,
@@ -156,7 +156,8 @@ fun RemoteHeader(
     logo: Modifier = Modifier,
     titled: Modifier = Modifier,
     onEditProfile: (() -> Unit)? = null,
-    onSettings: (() -> Unit)? = null,
+    device: DeviceIcon = DeviceIcon.SCREEN,
+    onDevice: (() -> Unit)? = null,
     onDisconnect: (() -> Unit)? = null,
 ) {
     HudAppBar(
@@ -176,8 +177,8 @@ fun RemoteHeader(
             Box(Modifier.padding(start = 12.dp)) { Image(painterResource(R.drawable.ic_sl_app), null, logo.size(44.dp)) }
         },
     ) {
+        HeaderButton(tones, device.res, "Head unit settings", onDevice)
         HeaderButton(tones, UiR.drawable.ic_sl_profiles, "Edit profile", onEditProfile)
-        HeaderButton(tones, UiR.drawable.ic_sl_settings, "Settings", onSettings)
         HeaderButton(tones, UiR.drawable.ic_sl_power, "Disconnect", onDisconnect)
     }
 }

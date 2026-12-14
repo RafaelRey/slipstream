@@ -239,6 +239,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     }
     private var profile by mutableStateOf<Profile?>(null)
     private var unitName by mutableStateOf<String?>(null)
+    private var unit by mutableStateOf<KnownDevice?>(null)
     /** Opened from settings outside a session. */
     private var preview = false
 
@@ -308,6 +309,9 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
 
     private fun refreshProfile() {
         unitName = Profiles.activeUnitName(this)
+        unit = Profiles.activeUnitAddress()?.let { address ->
+            Devices.all(this).firstOrNull { it.address.equals(address, ignoreCase = true) }
+        }
         profile = Profiles.current(this)
         rows = RemoteControl.rows(this)
         layout = RemoteLayout.load(this)
@@ -583,9 +587,17 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
             logo = Modifier.shared(shared, LOGO),
             titled = Modifier.shared(shared, STATUS),
             onEditProfile = profile?.id?.takeUnless { preview }?.let { id ->
-                { startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_PROFILE, id)) }
+                { startActivity(Intent(this@PhoneRemoteActivity, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_PROFILE, id)) }
             },
-            onSettings = if (preview) null else ::openSettings,
+            device = unit?.shownIcon ?: DeviceIcon.SCREEN,
+            onDevice = unit?.address?.takeUnless { preview }?.let { address ->
+                {
+                    startActivity(
+                        Intent(this@PhoneRemoteActivity, SettingsActivity::class.java)
+                            .putExtra(SettingsActivity.EXTRA_DEVICE, address),
+                    )
+                }
+            },
             onDisconnect = {
                 if (preview) {
                     finish()

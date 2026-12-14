@@ -124,6 +124,8 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         private const val PROFILE = "profile/{$ARG_ID}"
         /** A profile id to open straight into; back then closes settings. */
         const val EXTRA_PROFILE = "io.github.cfraz89.slipstream.settings.PROFILE"
+        /** Likewise a head unit's address. */
+        const val EXTRA_DEVICE = "io.github.cfraz89.slipstream.settings.DEVICE"
 
         val PERMISSIONS = arrayOf(
             Manifest.permission.BLUETOOTH_CONNECT,
@@ -143,6 +145,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     private var reporting by mutableStateOf(false)
     private val snackbars = SnackbarHostState()
     private var direct: String? = null
+    private var directDevice: String? = null
 
     /** Back, or out of settings from the first page. */
     /** The page shifts away from the edge the back swipe starts at. */
@@ -159,6 +162,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         direct = intent.getStringExtra(EXTRA_PROFILE)
+        directDevice = intent.getStringExtra(EXTRA_DEVICE)
         tab =savedInstanceState?.getString(STATE_TAB)?.let { name -> SettingsTab.entries.firstOrNull { it.name == name } } ?: SettingsTab.DEVICES
         window.setDecorFitsSystemWindows(false)
         Profiles.global(this).registerOnSharedPreferenceChangeListener(prefsChanged)
@@ -217,7 +221,11 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         val scrolls = SettingsTab.entries.associateWith { rememberScrollState() }
         NavHost(
             controller,
-            startDestination = if (direct != null) PROFILE else TABS,
+            startDestination = when {
+                direct != null -> PROFILE
+                directDevice != null -> DEVICE
+                else -> TABS
+            },
             enterTransition = { slideInHorizontally { it } + fadeIn() },
             exitTransition = { slideOutHorizontally { -it / 4 } + fadeOut() },
             popEnterTransition = { slideInHorizontally { -it / 4 } + fadeIn() },
@@ -235,7 +243,16 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
             },
         ) {
             composable(TABS) { Tabs(scrolls) }
-            composable(DEVICE, listOf(navArgument(ARG_ID) { type = NavType.StringType })) { entry ->
+            composable(
+                DEVICE,
+                listOf(
+                    navArgument(ARG_ID) {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = directDevice
+                    },
+                ),
+            ) { entry ->
                 DeviceScreen(entry.arguments?.getString(ARG_ID).orEmpty())
             }
             composable(

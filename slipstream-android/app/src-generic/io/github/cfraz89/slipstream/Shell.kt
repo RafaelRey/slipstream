@@ -137,8 +137,17 @@ object Shell {
         withService(Unit) { it.enableBluetooth() }
     }
 
+    /** Set while [cycleBluetooth] has it off. */
+    @Volatile var cyclingBluetooth = false
+        private set
+
     fun cycleBluetooth(): Boolean = withService(false) {
-        it.cycleBluetooth()
+        cyclingBluetooth = true
+        try {
+            it.cycleBluetooth()
+        } finally {
+            cyclingBluetooth = false
+        }
         true
     }
 

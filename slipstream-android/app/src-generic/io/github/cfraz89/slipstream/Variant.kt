@@ -257,18 +257,20 @@ object Variant {
     /** Long enough for a mode change to bring the display back. */
     private const val REMOTE_LINGER_MS = 500L
 
-    /** Skipped if already open, which would close settings open over it. */
+    /** Brings the app's task forward as it was, keeping settings open over the remote. */
     private fun showRemote(context: Context) {
+        val reopened = PhoneRemoteActivity.connected
         PhoneRemoteActivity.connected = true
-        if (PhoneRemoteActivity.open) return
+        // The display reopening mid-session, e.g. on a mode change from settings.
+        if (reopened && PhoneRemoteActivity.open) return
         if (Shell.available()) {
             Shell.launchOnPhone(PHONE_REMOTE)
         } else {
             // Background activity starts may be refused; the notification opens it then.
             try {
-                context.startActivity(
-                    Intent(context, PhoneRemoteActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
+                context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
+                    context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
+                }
             } catch (e: RuntimeException) {
                 Log.w(TAG, "Couldn't open the phone remote", e)
             }

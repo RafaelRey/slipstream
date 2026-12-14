@@ -4,6 +4,7 @@ import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.graphics.Point
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
@@ -28,6 +29,7 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     private companion object {
         const val TAG = "slipstream"
         const val SHELL = "com.android.shell"
+        const val LAUNCHER_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
 
         // PUBLIC so the IME can show. No system decorations: the launcher has its own taskbar.
         const val FLAGS = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
@@ -377,8 +379,12 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         }
     }
 
+    /** As the app icon does: an open task comes to the front as it was. */
     override fun launchOnPhone(component: String) {
-        run("am", "start", "--display", "0", "-n", component)
+        run(
+            "am", "start", "--display", "0", "-a", Intent.ACTION_MAIN, "-c", Intent.CATEGORY_LAUNCHER,
+            "-f", LAUNCHER_FLAGS.toString(), "-n", component,
+        )
     }
 
     /** The assistant opens on the phone; its activity is unexported, so it's moved over once up. */

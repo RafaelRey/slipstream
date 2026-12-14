@@ -130,6 +130,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.window.Dialog
+import io.github.cfraz89.slipstream.aa.AndroidAuto
 import io.github.cfraz89.slipstream.ui.R as UiR
 import io.github.cfraz89.slipstream.launcher.R as LauncherR
 import androidx.compose.material3.AlertDialog
@@ -581,9 +582,9 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     }
 
     @Composable
-    private fun Header(shared: Shared, modifier: Modifier) {
+    private fun Header(shared: Shared, modifier: Modifier) = Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         RemoteHeader(
-            tones, unitName ?: "Connected", modifier,
+            tones, unitName ?: "Connected", Modifier.fillMaxWidth(),
             logo = Modifier.shared(shared, LOGO),
             titled = Modifier.shared(shared, STATUS),
             onEditProfile = profile?.id?.takeUnless { preview }?.let { id ->
@@ -609,6 +610,17 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 }
             },
         )
+        if (AndroidAuto.stuck && !preview) {
+            Box(Modifier.padding(horizontal = 16.dp)) {
+                Notice(
+                    "Android Auto is stuck. Stop and start its head unit server.", "Open",
+                    icon = UiR.drawable.ic_sl_warning, top = 0.dp,
+                ) {
+                    startActivity(AndroidAuto.settings().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
         LaunchedEffect(connected) { refreshProfile() }
     }
 
@@ -855,8 +867,14 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
 
     /** With [action], [onTap] is its button's; else the whole notice's. */
     @Composable
-    private fun Notice(text: String, action: String? = null, onTap: (() -> Unit)? = null) {
-        Spacer(Modifier.height(24.dp))
+    private fun Notice(
+        text: String,
+        action: String? = null,
+        icon: Int = UiR.drawable.ic_sl_bluetooth,
+        top: Dp = 24.dp,
+        onTap: (() -> Unit)? = null,
+    ) {
+        Spacer(Modifier.height(top))
         Row(
             Modifier.widthIn(max = 420.dp).fillMaxWidth()
                 .then(if (onTap != null && action == null) Modifier.tappable(RoundedCornerShape(20.dp), onClick = onTap) else Modifier)
@@ -865,7 +883,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(painterResource(UiR.drawable.ic_sl_bluetooth), null, tint = onPrimaryContainer, modifier = Modifier.size(22.dp))
+            Icon(painterResource(icon), null, tint = onPrimaryContainer, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(12.dp))
             Text(text, style = hudText(16.sp, FontWeight.Medium, onPrimaryContainer), modifier = Modifier.weight(1f))
             if (action != null && onTap != null) {

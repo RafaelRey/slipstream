@@ -8,8 +8,8 @@ import android.os.SystemClock
 import android.view.Surface
 import java.nio.ByteBuffer
 
-/** Reassembles Android Auto's H.264 fragments and decodes onto [surface]. */
-class VideoDecoder(private val surface: Surface, private val width: Int, private val height: Int) {
+/** Reassembles Android Auto's H.264 fragments and decodes onto [surface], asked for at the first frame. */
+class VideoDecoder(private val surface: () -> Surface?, private val width: Int, private val height: Int) {
     private companion object {
         const val TIMEOUT_US = 10_000L
         /** Fragment flags, including the encrypted bit. */
@@ -114,7 +114,7 @@ class VideoDecoder(private val surface: Surface, private val width: Int, private
     }
 
     private fun start(): MediaCodec? {
-        if (!surface.isValid) return null
+        val surface = surface()?.takeIf { it.isValid } ?: return null
         val name = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
             .filter { !it.isEncoder && it.supportedTypes.any { t -> t.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } }
             .sortedBy { if (it.isHardwareAccelerated) 0 else 1 }

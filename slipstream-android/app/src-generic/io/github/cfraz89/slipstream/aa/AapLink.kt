@@ -26,6 +26,8 @@ import javax.net.ssl.X509TrustManager
 class AapLink(private val socket: Socket, context: Context) {
     private companion object {
         const val READ_TIMEOUT_MS = 15_000
+        /** A working server answers at once; one that doesn't is stuck. */
+        const val VERSION_TIMEOUT_MS = 3_000
         const val HANDSHAKE_TIMEOUT_MS = 15_000L
         const val TYPE_ENCAPSULATED_SSL = 3
         const val TYPE_VERSION_RESPONSE = 2
@@ -53,7 +55,7 @@ class AapLink(private val socket: Socket, context: Context) {
     /** Version exchange, TLS, auth complete. */
     fun handshake(): Boolean {
         send(AapMessage.VERSION_REQUEST, AapMessage.VERSION_REQUEST.size)
-        val response = readPlain() ?: return false
+        val response = readPlain(VERSION_TIMEOUT_MS) ?: return false
         if (response.first != TYPE_VERSION_RESPONSE) {
             AaLog.e("Expected a version response, got type ${response.first}")
             return false
@@ -106,9 +108,9 @@ class AapLink(private val socket: Socket, context: Context) {
         return true
     }
 
-    private fun readPlain(): Pair<Int, ByteArray>? {
+    private fun readPlain(timeoutMs: Int = READ_TIMEOUT_MS): Pair<Int, ByteArray>? {
         val head = ByteArray(6)
-        if (!readFully(head, 6)) return null
+        if (!readFully(head, 6, timeoutMs)) return null
         val length = AapMessage.getShort(head, 2) - AapMessage.TYPE_SIZE
         if (length < 0 || length > AapMessage.BUFFER_LENGTH) {
             AaLog.e("Bad plaintext length $length")
@@ -192,8 +194,8 @@ class AapLink(private val socket: Socket, context: Context) {
         }
     }
 
-    private fun readFully(buf: ByteArray, length: Int): Boolean = try {
-        socket.soTimeout = READ_TIMEOUT_MS
+    private fun readFully(buf: ByteArray, length: Int, timeoutMs: Int = READ_TIMEOUT_MS): Boolean = try {
+        socket.soTimeout = timeoutMs
         input.readFully(buf, 0, length)
         true
     } catch (e: SocketTimeoutException) {

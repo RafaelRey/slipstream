@@ -1,5 +1,9 @@
 package io.github.cfraz89.slipstream.aa
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -15,6 +19,9 @@ import android.os.HandlerThread
 import android.os.PowerManager
 import android.view.KeyEvent
 import android.view.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import io.github.cfraz89.slipstream.Action
 import io.github.cfraz89.slipstream.Input
 import io.github.cfraz89.slipstream.Mappings
@@ -106,28 +113,53 @@ object AndroidAuto {
         wifiLock = null
     }
 
+    /** Not the object's lock: close() holds that while a decoder stops. */
+    private val surfaceLock = Any()
+    private var target: Surface? = null
+    /** Drawing claims [target], so a decoder then needs a fresh surface. */
+    private var noticeShown = false
+    /** The head unit server takes connections but never answers; for the phone remote. */
+    var stuck by mutableStateOf(false)
+        private set
+    /** Sessions in a row whose handshake never completed. */
+    @Volatile private var unanswered = 0
+    private const val STUCK_AFTER = 2
+    private const val CHANNEL = "androidauto"
+    private const val STUCK_ID = 7
+
     private fun dial(context: Context, g: AaGeometry, initial: Surface) {
-        var target = initial
-        /** Drawing claims [target], so a decoder then needs a fresh surface. */
-        var noticeShown = false
+        synchronized(surfaceLock) {
+            target = initial
+            noticeShown = false
+        }
+        unanswered = 0
         var tries = 0
+        var stuckShown = false
         try {
             while (running) {
                 if (session == null) {
+                    if (unanswered >= STUCK_AFTER && !stuckShown) {
+                        AaLog.w("Android Auto's head unit server isn't answering; it needs restarting")
+                        notice("Android Auto is stuck", "In Android Auto's settings on the phone: ⋮ → Stop head unit server, then ⋮ → Start head unit server.")
+                        notifyStuck(context)
+                        stuckShown = true
+                        stuck = true
+                    }
                     val socket = Socket()
                     try {
                         socket.connect(InetSocketAddress("127.0.0.1", PORT), CONNECT_TIMEOUT_MS)
                         AaLog.i("Connected to Android Auto's head unit server")
                         tries = 0
                         found(context, true)
-                        if (noticeShown) {
-                            ScreenStream.current?.newInputSurface()?.let { target = it }
-                            noticeShown = false
-                        }
                     } catch (e: IOException) {
                         socket.close()
                         found(context, false)
-                        if (!noticeShown) noticeShown = showNotice(target)
+                        notice(
+                            "Android Auto isn't ready",
+                            "Start Android Auto's head unit server on the phone: in Android Auto's settings, tap " +
+                                "Version 10 times, then ⋮ → Start head unit server.\n\nOr switch Slipstream to " +
+                                "Slipstream mode.",
+                        )
                         if (tries++ % LOG_EVERY == 0) {
                             AaLog.w(
                                 "No head unit server on :$PORT; in Android Auto's settings tap Version " +
@@ -138,20 +170,70 @@ object AndroidAuto {
                         continue
                     }
                     try {
-                        start(context, socket, g, target)
+                        start(context, socket, g)
                     } catch (e: Exception) {
                         AaLog.e("Couldn't start a session", e)
                         socket.close()
                     }
+                } else if (stuckShown && session?.handshook == true) {
+                    context.getSystemService(NotificationManager::class.java).cancel(STUCK_ID)
+                    stuckShown = false
+                    stuck = false
                 }
                 Thread.sleep(RETRY_MS)
             }
         } catch (ignored: InterruptedException) {
         }
+        context.getSystemService(NotificationManager::class.java).cancel(STUCK_ID)
+        stuck = false
     }
 
-    /** Explains the missing server on the head unit, which would otherwise show black. */
-    private fun showNotice(target: Surface): Boolean {
+    /** Draws once per heading, so a retry loop doesn't redraw it every pass. */
+    private var noticeHeading: String? = null
+
+    private fun notice(heading: String, steps: String) {
+        synchronized(surfaceLock) {
+            if (noticeShown && noticeHeading == heading) return
+            val t = target ?: return
+            if (showNotice(t, heading, steps)) {
+                noticeShown = true
+                noticeHeading = heading
+            }
+        }
+    }
+
+    /** For the decoder's first frame: a fresh surface if a notice claimed the last one. */
+    private fun decoderSurface(): Surface? = synchronized(surfaceLock) {
+        if (noticeShown) {
+            ScreenStream.current?.newInputSurface()?.let { target = it }
+            noticeShown = false
+            noticeHeading = null
+        }
+        target
+    }
+
+    private fun notifyStuck(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, "Android Auto", NotificationManager.IMPORTANCE_HIGH),
+        )
+        val open = PendingIntent.getActivity(
+            context, 0, settings().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE,
+        )
+        manager.notify(
+            STUCK_ID,
+            Notification.Builder(context, CHANNEL)
+                .setSmallIcon(Variant.NOTIFICATION_ICON)
+                .setContentTitle("Android Auto is stuck")
+                .setContentText("Stop and start its head unit server")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
+
+    /** Explains a missing or stuck server on the head unit, which would otherwise show black. */
+    private fun showNotice(target: Surface, headingText: String, stepsText: String): Boolean {
         val canvas = try {
             target.lockCanvas(null)
         } catch (e: Exception) {
@@ -177,13 +259,8 @@ object AndroidAuto {
                 .setAlignment(Layout.Alignment.ALIGN_CENTER)
                 .setLineSpacing(0f, 1.2f)
                 .build()
-        val heading = layout("Android Auto isn't ready", title)
-        val steps = layout(
-            "Start Android Auto's head unit server on the phone: in Android Auto's settings, tap " +
-                "Version 10 times, then ⋮ → Start head unit server.\n\nOr switch Slipstream to " +
-                "Slipstream mode.",
-            body,
-        )
+        val heading = layout(headingText, title)
+        val steps = layout(stepsText, body)
         val gap = title.textSize
         var y = (height - heading.height - gap - steps.height) / 2
         canvas.save()
@@ -200,15 +277,16 @@ object AndroidAuto {
     }
 
     @Synchronized
-    private fun start(context: Context, socket: Socket, g: AaGeometry, target: Surface) {
+    private fun start(context: Context, socket: Socket, g: AaGeometry) {
         if (!running) {
             socket.close()
             return
         }
-        val decoder = VideoDecoder(target, g.frameWidth, g.frameHeight)
+        val decoder = VideoDecoder(::decoderSurface, g.frameWidth, g.frameHeight)
         lateinit var started: AaSession
         // Outside the lock: close() holds it while ending a session.
-        started = AaSession(AapLink(socket, context), decoder, g) {
+        started = AaSession(AapLink(socket, context), decoder, g) { handshook ->
+            unanswered = if (handshook) 0 else unanswered + 1
             if (session === started) session = null
         }
         session = started

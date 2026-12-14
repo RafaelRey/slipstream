@@ -29,7 +29,8 @@ class AaSession(
     private val link: AapLink,
     private val decoder: VideoDecoder,
     private val geometry: AaGeometry,
-    private val onEnded: () -> Unit,
+    /** Whether the handshake completed. */
+    private val onEnded: (handshook: Boolean) -> Unit,
 ) {
     companion object {
         /** Android Auto takes Android keycodes. */
@@ -39,6 +40,8 @@ class AaSession(
 
     private val sessionIds = SparseIntArray()
     @Volatile private var running = false
+    @Volatile var handshook = false
+        private set
     /** In press order, with last positions. */
     private val pointers = LinkedHashMap<Int, Pair<Int, Int>>()
 
@@ -49,6 +52,7 @@ class AaSession(
             // Always ends, or the dialler waits on this session forever.
             try {
                 if (link.handshake()) {
+                    handshook = true
                     while (running) {
                         val message = link.read() ?: break
                         try {
@@ -80,7 +84,7 @@ class AaSession(
         link.close()
         decoder.stop()
         AaLog.i("Session ended")
-        onEnded()
+        onEnded(handshook)
     }
 
     private fun send(message: AapMessage) {

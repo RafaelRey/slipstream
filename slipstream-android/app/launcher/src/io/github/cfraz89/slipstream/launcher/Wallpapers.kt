@@ -11,14 +11,13 @@ import android.util.Log
 import java.io.File
 import kotlin.math.max
 
-/** The phone's wallpaper, the system default, or a photo. */
+/** The phone's wallpaper or a photo. */
 object Wallpapers {
     private const val TAG = "SlipstreamWallpaper"
     private const val KEY = "wallpaper"
     private const val PHOTO_FILE = "launcher_wallpaper"
 
     const val PHONE = "phone"
-    const val BUILT_IN = "builtin"
     const val PHOTO = "photo"
 
     /** Set by the app. Called off the main thread. */
@@ -26,7 +25,7 @@ object Wallpapers {
     var phoneFramed: ((Int, Int) -> Bitmap?)? = null
 
     /** Per profile; the photo is shared. */
-    fun choice(context: Context): String = Prefs.string(context, KEY, PHONE)
+    fun choice(context: Context): String = if (Prefs.string(context, KEY, PHONE) == PHOTO) PHOTO else PHONE
 
     /** Keyed by [stamp] and size. */
     private var cache: Pair<String, Drawable>? = null
@@ -73,7 +72,6 @@ object Wallpapers {
         val manager = WallpaperManager.getInstance(context)
         val bitmap = when (choice(context)) {
             PHOTO -> decodeFor(File(context.filesDir, PHOTO_FILE), width, height)
-            BUILT_IN -> null
             else -> phoneFramed?.invoke(width, height) ?: phoneCropped(manager)
         }
         return bitmap?.let { BitmapDrawable(context.resources, it) } ?: manager.builtInDrawable

@@ -79,7 +79,6 @@ fun Stepper(label: String, min: Int, max: Int, value: Int, icon: Int? = null, wr
 
 private val WALLPAPERS = listOf(
     Wallpapers.PHONE to "The phone's wallpaper",
-    Wallpapers.BUILT_IN to "Built-in",
     Wallpapers.PHOTO to "A photo",
 )
 

@@ -13,13 +13,28 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-enum class ProfileIcon(val res: Int, val title: String) {
+enum class DeviceIcon(val res: Int, val title: String) {
     SCREEN(R.drawable.ic_sl_screen, "Screen"),
     CAR(R.drawable.ic_sl_car, "Car"),
     BIKE(R.drawable.ic_sl_bike, "Bike"),
+    ;
+
+    companion object {
+        /** Makers that build only motorcycles, and words for them. */
+        private val BIKE_WORDS = listOf(
+            "moto", "bike", "cfmoto", "fa85", "ktm", "ducati", "harley", "triumph", "aprilia", "husqvarna",
+            "enfield", "indian", "benelli", "zontes", "voge", "gold wing", "goldwing", "scooter",
+        )
+
+        /** From a head unit's names; every CarPlay unit that isn't a bike's is taken for a car's. */
+        fun guess(text: String): DeviceIcon {
+            val lower = text.lowercase()
+            return if (BIKE_WORDS.any { it in lower }) BIKE else CAR
+        }
+    }
 }
 
-data class Profile(val id: String, val name: String, val icon: ProfileIcon = ProfileIcon.SCREEN)
+data class Profile(val id: String, val name: String)
 
 /** [name] as last seen. */
 data class ProfileDevice(val address: String, val name: String, val profile: String)
@@ -96,7 +111,9 @@ object Profiles {
     /** Address and name. */
     @Volatile private var activeUnit: Pair<String, String>? = null
 
-    fun activeUnitName(): String? = activeUnit?.second
+    fun activeUnitAddress(): String? = activeUnit?.first
+
+    fun activeUnitName(context: Context): String? = activeUnit?.let { (address, name) -> Devices.title(context, address, name) }
 
     /** Switches the session's profile and assigns its head unit to it. */
     fun activate(context: Context, id: String) {
@@ -130,13 +147,13 @@ object Profiles {
     fun prefsOf(context: Context, id: String): SharedPreferences =
         context.applicationContext.getSharedPreferences("${GLOBAL}_vehicle_$id", Context.MODE_PRIVATE)
 
-    /** The default always shows as [DEFAULT_NAME] with the screen icon. */
+    /** The default always shows as [DEFAULT_NAME]. */
     @Synchronized
     fun all(context: Context): List<Profile> {
         val stored = stored(context)
         val defaultId = global(context).getString(KEY_DEFAULT, null)?.takeIf { id -> stored.any { it.id == id } }
             ?: stored.first().id
-        return stored.map { if (it.id == defaultId) it.copy(name = DEFAULT_NAME, icon = ProfileIcon.SCREEN) else it }
+        return stored.map { if (it.id == defaultId) it.copy(name = DEFAULT_NAME) else it }
     }
 
     const val DEFAULT_NAME = "Default"
@@ -151,7 +168,6 @@ object Profiles {
                 Profile(
                     o.getString("id"),
                     if (o.isNull("name")) defaultName(it) else o.getString("name"),
-                    ProfileIcon.entries.firstOrNull { icon -> icon.name == o.optString("icon") } ?: ProfileIcon.SCREEN,
                 )
             }.ifEmpty { listOf(firstProfile(context)) }
         } catch (e: Exception) {
@@ -162,17 +178,17 @@ object Profiles {
 
     fun defaultName(index: Int) = "Profile ${index + 1}"
 
-    fun add(context: Context, name: String, icon: ProfileIcon): Profile {
+    fun add(context: Context, name: String): Profile {
         val stored = stored(context)
-        val profile = Profile(UUID.randomUUID().toString(), name.trim().ifEmpty { defaultName(stored.size) }, icon)
+        val profile = Profile(UUID.randomUUID().toString(), name.trim().ifEmpty { defaultName(stored.size) })
         write(context, stored + profile)
         return profile
     }
 
-    /** The default's name and icon are fixed. */
-    fun update(context: Context, id: String, name: String, icon: ProfileIcon) {
+    /** The default's name is fixed. */
+    fun rename(context: Context, id: String, name: String) {
         if (id == default(context).id) return
-        write(context, stored(context).map { if (it.id == id) it.copy(name = name.trim().ifEmpty { it.name }, icon = icon) else it })
+        write(context, stored(context).map { if (it.id == id) it.copy(name = name.trim().ifEmpty { it.name }) else it })
     }
 
     /** Their head units, and any session on one, fall back to the default, which can't be removed. */
@@ -317,7 +333,7 @@ object Profiles {
         global(context).edit().putString(KEY_DEVICES, o.toString()).commit()
     }
 
-    private fun json(p: Profile) = JSONObject().put("id", p.id).put("name", p.name).put("icon", p.icon.name)
+    private fun json(p: Profile) = JSONObject().put("id", p.id).put("name", p.name)
 
     /** Migrates pre-profile settings out of [GLOBAL]. */
     @Synchronized

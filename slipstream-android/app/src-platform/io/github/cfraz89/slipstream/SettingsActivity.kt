@@ -23,8 +23,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         setContent {
             SlipstreamTheme {
                 key(revision) {
-                    Page {
-                        TopBar("Motopod") { finish() }
+                    Page({ TopBar("Motopod", onBack = { finish() }) }) {
                         Heading("Connection")
                         SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
                             OnConnectRow()

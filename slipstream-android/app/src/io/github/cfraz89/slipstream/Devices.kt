@@ -4,8 +4,23 @@ import android.content.Context
 import android.util.Log
 import org.json.JSONObject
 
-/** A head unit Slipstream has seen, with [name] as last seen. */
-data class KnownDevice(val address: String, val name: String, val enabled: Boolean)
+/**
+ * A head unit Slipstream has seen, with [name] as last seen and [label] as the user named it. [icon]
+ * is the user's pick; [identity] is how it identified itself over iAP2. [screen] is its view's size as
+ * last streamed to.
+ */
+data class KnownDevice(
+    val address: String,
+    val name: String,
+    val enabled: Boolean,
+    val label: String? = null,
+    val icon: DeviceIcon? = null,
+    val identity: String? = null,
+    val screen: Pair<Int, Int>? = null,
+) {
+    val title: String get() = label ?: name
+    val shownIcon: DeviceIcon get() = icon ?: DeviceIcon.guess(listOfNotNull(name, identity).joinToString(" "))
+}
 
 /**
  * Which head units may connect. Each starts disabled until the user enables it, where
@@ -21,20 +36,37 @@ object Devices {
         val assigned = Profiles.devices(context)
             .filter { d -> stored.none { it.address.equals(d.address, ignoreCase = true) } }
             .map { KnownDevice(it.address, it.name, false) }
-        return (stored + assigned).sortedBy { it.name.lowercase() }
+        return (stored + assigned).sortedBy { it.title.lowercase() }
     }
+
+    /** As the user named it; else [name]. */
+    fun title(context: Context, address: String, name: String): String =
+        read(context).firstOrNull { it.address.equals(address, ignoreCase = true) }?.label ?: name
 
     fun enabled(context: Context, address: String): Boolean =
         !Variant.APPROVES_DEVICES || read(context).any { it.address.equals(address, ignoreCase = true) && it.enabled }
 
     fun setEnabled(context: Context, address: String, name: String, enabled: Boolean) {
         Log.i(TAG, "$name ${if (enabled) "enabled" else "disabled"}")
-        update(context, address) { KnownDevice(address.uppercase(), it?.name ?: name, enabled) }
+        edit(context, address, name) { it.copy(enabled = enabled) }
     }
 
     /** Lists it, disabled if new; refreshes its name. */
     fun seen(context: Context, address: String, name: String) {
-        update(context, address) { KnownDevice(address.uppercase(), name, it?.enabled ?: false) }
+        edit(context, address, name) { it.copy(name = name) }
+    }
+
+    fun identified(context: Context, address: String, name: String, identity: String) {
+        edit(context, address, name) { it.copy(identity = identity) }
+    }
+
+    fun streamed(context: Context, address: String, name: String, width: Int, height: Int) {
+        edit(context, address, name) { it.copy(screen = width to height) }
+    }
+
+    /** [name] lists it if it isn't yet. */
+    fun edit(context: Context, address: String, name: String, change: (KnownDevice) -> KnownDevice) {
+        update(context, address) { change(it ?: KnownDevice(address.uppercase(), name, false)) }
     }
 
     @Synchronized
@@ -53,7 +85,15 @@ object Devices {
             val o = JSONObject(json)
             o.keys().asSequence().map { address ->
                 val d = o.getJSONObject(address)
-                KnownDevice(address, d.optString("name").ifEmpty { address }, d.optBoolean("enabled"))
+                KnownDevice(
+                    address,
+                    d.optString("name").ifEmpty { address },
+                    d.optBoolean("enabled"),
+                    d.optString("label").ifEmpty { null },
+                    DeviceIcon.entries.firstOrNull { it.name == d.optString("icon") },
+                    d.optString("identity").ifEmpty { null },
+                    if (d.has("width") && d.has("height")) d.getInt("width") to d.getInt("height") else null,
+                )
             }.toList()
         } catch (e: Exception) {
             Log.w(TAG, "Devices unreadable", e)
@@ -79,7 +119,12 @@ object Devices {
 
     private fun write(context: Context, devices: List<KnownDevice>) {
         val o = JSONObject()
-        for (d in devices) o.put(d.address, JSONObject().put("name", d.name).put("enabled", d.enabled))
+        for (d in devices) {
+            val json = JSONObject().put("name", d.name).put("enabled", d.enabled).put("label", d.label)
+                .put("icon", d.icon?.name).put("identity", d.identity)
+            d.screen?.let { (w, h) -> json.put("width", w).put("height", h) }
+            o.put(d.address, json)
+        }
         Profiles.global(context).edit().putString(KEY, o.toString()).commit()
     }
 }

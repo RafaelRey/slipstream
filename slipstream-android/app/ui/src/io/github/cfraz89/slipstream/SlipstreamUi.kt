@@ -38,6 +38,17 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -109,17 +120,23 @@ fun SlipstreamTheme(content: @Composable () -> Unit) {
 
 /** Edge to edge, padded clear of system bars, cutout and IME. */
 @Composable
-fun Page(scroll: ScrollState = rememberScrollState(), content: @Composable ColumnScope.() -> Unit) {
+fun Page(
+    topBar: @Composable () -> Unit,
+    scroll: ScrollState = rememberScrollState(),
+    content: @Composable ColumnScope.() -> Unit,
+) {
     // Surface also sets the content colour.
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .verticalScroll(scroll)
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-            content = content,
-        )
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            topBar()
+            Column(
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(scroll)
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                content = content,
+            )
+        }
     }
 }
 
@@ -128,8 +145,7 @@ class Help(val title: String, val why: String, val steps: List<String>, val warn
 @Composable
 fun HelpScreen(help: Help, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Page {
-            TopBar(help.title, onClose)
+        Page({ TopBar(help.title, onClose) }) {
             Text(
                 help.why,
                 fontSize = 16.sp,
@@ -175,15 +191,47 @@ fun HelpScreen(help: Help, onClose: () -> Unit) {
     }
 }
 
+/** [label] in a tooltip on long press. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TopBar(title: String, onBack: () -> Unit) {
-    Row(Modifier.heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack) {
-            Icon(painterResource(R.drawable.ic_sl_arrow_back), contentDescription = "Back")
-        }
-        Spacer(Modifier.width(8.dp))
-        Text(title, style = MaterialTheme.typography.titleLarge)
-    }
+fun Tooltipped(label: String, content: @Composable () -> Unit) {
+    TooltipBox(
+        TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+        content = content,
+    )
+}
+
+/** Insets are left to the page. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TopBar(title: String, onBack: () -> Unit, subtitle: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
+    TopAppBar(
+        title = {
+            Column {
+                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle != null) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+        },
+        navigationIcon = {
+            Tooltipped("Back") {
+                IconButton(onClick = onBack) {
+                    Icon(painterResource(R.drawable.ic_sl_arrow_back), contentDescription = "Back")
+                }
+            }
+        },
+        actions = actions,
+        windowInsets = WindowInsets(0),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+    )
 }
 
 @Composable
@@ -226,15 +274,16 @@ fun SectionCard(
 }
 
 sealed interface Leading {
-    data class Glyph(val res: Int) : Leading
+    data class Glyph(val res: Int, val muted: Boolean = false) : Leading
     data class Picture(val drawable: Drawable?, val tinted: Boolean = false) : Leading
+    class Content(val content: @Composable () -> Unit) : Leading
 }
 
 /** [selected] shades the row, for long-press multi-select. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ListRow(
-    leading: Leading,
+    leading: Leading?,
     title: String,
     supporting: String? = null,
     titleSize: Int = 16,
@@ -263,16 +312,18 @@ fun ListRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when (leading) {
-            is Leading.Glyph -> GlyphBadge(leading.res)
+            is Leading.Glyph -> GlyphBadge(leading.res, leading.muted)
             is Leading.Picture -> if (leading.tinted) {
                 Badge {
-                    DrawableImage(leading.drawable, Modifier.size(24.dp), tint = colors.onPrimaryContainer)
+                    DrawableImage(leading.drawable, Modifier.size(24.dp), tint = colors.onTertiaryContainer)
                 }
             } else {
                 DrawableImage(leading.drawable, Modifier.size(40.dp))
             }
+            is Leading.Content -> leading.content()
+            null -> {}
         }
-        Column(Modifier.weight(1f).padding(start = 16.dp, end = 8.dp)) {
+        Column(Modifier.weight(1f).padding(start = if (leading == null) 0.dp else 16.dp, end = 8.dp)) {
             Text(title, color = colors.onSurface, fontSize = titleSize.sp)
             if (supporting != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -321,22 +372,24 @@ fun DrawableImage(
 
 /** A [ListRow]'s leading glyph. */
 @Composable
-fun GlyphBadge(res: Int) {
-    Badge { Icon(painterResource(res), null, Modifier.size(24.dp)) }
+fun GlyphBadge(res: Int, muted: Boolean = false) {
+    Badge(muted) { Icon(painterResource(res), null, Modifier.size(24.dp)) }
 }
 
+/** [muted] greys it, for something switched off. */
 @Composable
-private fun Badge(content: @Composable () -> Unit) {
+private fun Badge(muted: Boolean = false, content: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Box(
         Modifier
             .size(40.dp)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primaryContainer),
+            .background(if (muted) colors.surfaceContainerHighest else colors.tertiaryContainer),
         contentAlignment = Alignment.Center,
     ) {
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.material3.LocalContentColor provides
-                MaterialTheme.colorScheme.onPrimaryContainer,
+                if (muted) colors.onSurfaceVariant.copy(alpha = 0.6f) else colors.onTertiaryContainer,
             content = content,
         )
     }
@@ -365,8 +418,14 @@ fun RowSwitch(checked: Boolean) {
 }
 
 @Composable
-fun FilledButton(label: String, onClick: () -> Unit) {
-    Button(onClick = onClick, contentPadding = PaddingValues(horizontal = 24.dp)) { Text(label) }
+fun FilledButton(label: String, icon: Int? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Button(onClick = onClick, modifier = modifier, contentPadding = PaddingValues(horizontal = 24.dp)) {
+        if (icon != null) {
+            Icon(painterResource(icon), null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(label)
+    }
 }
 
 @Composable

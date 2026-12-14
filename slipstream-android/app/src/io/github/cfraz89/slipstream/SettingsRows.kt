@@ -49,76 +49,12 @@ fun pairedDevices(context: Context): List<Pair<String, String>> {
     return devices
 }
 
-/** One per line. */
+/** One per line. Not for the default. */
 fun headUnitsSummary(context: Context, id: String): String {
-    if (Profiles.default(context).id == id) return "Other head units"
-    return Profiles.devicesOf(context, id).joinToString("\n") { it.name }.ifEmpty { "No head units" }
-}
-
-/**
- * Picks from paired units plus any unpaired ones the profile still has. Picking moves a unit from
- * another profile; unpicking sends it to the default. Not shown for the default.
- */
-@Composable
-fun HeadUnitsRow(onChange: () -> Unit) {
-    val context = LocalContext.current
-    val id = Profiles.currentId(context)
-    var choosing by remember { mutableStateOf(false) }
-    ListRow(
-        Leading.Glyph(R.drawable.ic_sl_bluetooth), "Head units", headUnitsSummary(context, id),
-        trailing = { Chevron() },
-    ) { choosing = true }
-    if (choosing) {
-        HeadUnitsDialog(context, id) {
-            choosing = false
-            onChange()
-        }
-    }
-}
-
-@Composable
-private fun HeadUnitsDialog(context: Context, id: String, onDone: () -> Unit) {
-    var revision by remember { mutableIntStateOf(0) }
-    @Suppress("UNUSED_EXPRESSION") revision
-    val assigned = Profiles.devices(context)
-    val paired = remember { pairedDevices(context) }
-    val units = paired.map { (name, address) -> address to name } +
-        assigned.filter { d -> paired.none { it.second.equals(d.address, ignoreCase = true) } }.map { it.address to it.name }
-    val profiles = Profiles.all(context)
-    AlertDialog(
-        onDismissRequest = onDone,
-        title = { Text("Head units") },
-        text = {
-            Column {
-                if (units.isEmpty()) Text("No head units are paired yet.")
-                for ((address, name) in units) {
-                    val owner = assigned.firstOrNull { it.address.equals(address, ignoreCase = true) }?.profile
-                    val here = owner == id
-                    val elsewhere = if (here) null else profiles.firstOrNull { it.id == owner }?.name
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .toggleable(here) { on ->
-                                if (on) Profiles.assign(context, address, name, id) else Profiles.unassign(context, address)
-                                revision++
-                            },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(checked = here, onCheckedChange = null)
-                        Spacer(Modifier.width(16.dp))
-                        Column {
-                            Text(name)
-                            if (elsewhere != null) {
-                                Text("Using $elsewhere", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDone) { Text("Done") } },
-    )
+    val known = Devices.all(context)
+    return Profiles.devicesOf(context, id)
+        .joinToString("\n") { d -> known.firstOrNull { it.address.equals(d.address, ignoreCase = true) }?.title ?: d.name }
+        .ifEmpty { "No head units" }
 }
 
 @Composable

@@ -71,7 +71,12 @@ data class HeadUnit(
     val model: String?,
     val manufacturer: String?,
     val vehicle: String? = null,
-)
+    val address: String? = null,
+) {
+    /** As the user named it, where they did. */
+    fun title(context: Context): String? =
+        address?.let { Devices.title(context, it, bluetoothName ?: it) } ?: bluetoothName
+}
 
 /** Built-in mappings per unit model, plus custom ones. Profiles default to their model's first. */
 object Mappings {
@@ -144,6 +149,7 @@ object Mappings {
                 put("model", unit.model)
                 put("manufacturer", unit.manufacturer)
                 put("vehicle", unit.vehicle)
+                put("address", unit.address)
             }.toString(),
         ).apply()
         cached = null
@@ -156,7 +162,7 @@ object Mappings {
             val o = JSONObject(json)
             HeadUnit(
                 o.optStringOrNull("bluetooth"), o.optStringOrNull("name"), o.optStringOrNull("model"),
-                o.optStringOrNull("manufacturer"), o.optStringOrNull("vehicle"),
+                o.optStringOrNull("manufacturer"), o.optStringOrNull("vehicle"), o.optStringOrNull("address"),
             )
         } catch (e: Exception) {
             null

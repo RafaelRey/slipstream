@@ -72,8 +72,7 @@ class OnConnectActivity : ComponentActivity(), ProfileEditor {
 
     @Composable
     private fun Screen() {
-        Page {
-            TopBar("Home screen") { finish() }
+        Page({ TopBar("Home screen", onBack = { finish() }) }) {
             Text(
                 "What the head unit shows when a session starts",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

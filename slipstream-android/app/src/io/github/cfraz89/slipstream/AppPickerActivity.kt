@@ -39,8 +39,7 @@ class AppPickerActivity : ComponentActivity(), ProfileEditor {
         val current = Choices.current(this).split("/")[0]
         setContent {
             SlipstreamTheme {
-                Page {
-                    TopBar("Choose an app") { finish() }
+                Page({ TopBar("Choose an app", onBack = { finish() }) }) {
                     Spacer(Modifier.height(12.dp))
                     val list = apps ?: return@Page
                     SectionCard(MaterialTheme.colorScheme.surfaceContainer) {

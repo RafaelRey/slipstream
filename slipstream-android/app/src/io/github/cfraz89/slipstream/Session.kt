@@ -94,9 +94,13 @@ class Session(
         } catch (e: SecurityException) {
             null
         }
-        val unit = HeadUnit(bluetoothName, name, model, manufacturer, vehicle)
+        val unit = HeadUnit(bluetoothName, name, model, manufacturer, vehicle, socket.remoteDevice.address)
         headUnit = unit
         Mappings.identified(context, unit)
+        val address = socket.remoteDevice.address
+        Devices.identified(
+            context, address, bluetoothName ?: address, listOfNotNull(name, model, manufacturer, vehicle).joinToString(" "),
+        )
         Variant.reportContext(
             "head_unit", mapOf("name" to name, "model" to model, "manufacturer" to manufacturer, "vehicle" to vehicle),
         )

@@ -61,7 +61,7 @@ fun SwitchgearCard(context: Context) {
         ListRow(
             Leading.Glyph(R.drawable.ic_sl_dpad),
             if (automatic) "Automatic" else Mappings.active(context).name,
-            Mappings.unit(context)?.bluetoothName ?: "No head unit yet",
+            Mappings.unit(context)?.title(context) ?: "No head unit yet",
             trailing = { Chevron() },
         ) { open = true }
     }
@@ -87,11 +87,10 @@ private fun SwitchgearScreen(context: Context, onClose: () -> Unit) {
     }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Page {
-            TopBar("Switchgear", onClose)
+        Page({ TopBar("Switchgear", onClose) }) {
             val ownMappings = Mappings.forUnit(context)
             if (ownMappings.isNotEmpty()) {
-                Heading("For ${unit?.bluetoothName ?: "this head unit"}")
+                Heading("For ${unit?.title(context) ?: "this head unit"}")
                 SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
                     for (mapping in ownMappings) {
                         MappingRow(mapping, chosen == mapping.id) { choose(mapping.id) }
@@ -290,8 +289,7 @@ private fun MappingEditor(editing: Editing, onSave: (Mapping) -> Unit, onDelete:
     }
     var picking by remember { mutableStateOf<Pair<Press, Input>?>(null) }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Page {
-            TopBar(if (editing.new) "New mapping" else "Edit mapping", onClose)
+        Page({ TopBar(if (editing.new) "New mapping" else "Edit mapping", onClose) }) {
             OutlinedTextField(
                 name, { name = it },
                 label = { Text("Name") },

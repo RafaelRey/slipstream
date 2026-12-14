@@ -307,7 +307,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     }
 
     private fun refreshProfile() {
-        unitName = Profiles.activeUnitName()
+        unitName = Profiles.activeUnitName(this)
         profile = Profiles.current(this)
         rows = RemoteControl.rows(this)
         layout = RemoteLayout.load(this)
@@ -362,7 +362,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     /** Names of the enabled head units. Null until read. */
     private var listenedFor by mutableStateOf<List<String>?>(null)
 
-    private fun listenedFor(): List<String> = Devices.all(this).filter { it.enabled }.map { it.name }
+    private fun listenedFor(): List<String> = Devices.all(this).filter { it.enabled }.map { it.title }
 
     private fun enableDevice(address: String) {
         startService(

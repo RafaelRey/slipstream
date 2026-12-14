@@ -111,8 +111,7 @@ fun RemoteLayoutScreen(context: Context, onClose: () -> Unit) {
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize()) {
-            Page {
-                TopBar("Remote layout", onClose)
+            Page({ TopBar("Remote layout", onClose) }) {
                 HeadingNote("Drag a control onto the grid. Tap one to set it up, long-press to move it.")
                 Spacer(Modifier.height(12.dp))
                 LayoutCanvas(
@@ -352,13 +351,15 @@ private fun PieceDialog(
     // Which d-pad direction's binding is being set, in Buttons mode.
     var direction by remember { mutableStateOf(Direction.UP) }
     Dialog(onDismissRequest = onDone, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Page {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { TopBar(if (piece is RemoteLayout.Pad) "D-pad" else "Button", onDone) }
-                IconButton(onClick = onDelete) {
-                    Icon(painterResource(R.drawable.ic_sl_delete), "Delete", tint = colors.error)
+        Page({
+            TopBar(if (piece is RemoteLayout.Pad) "D-pad" else "Button", onDone) {
+                Tooltipped("Delete") {
+                    IconButton(onClick = onDelete) {
+                        Icon(painterResource(R.drawable.ic_sl_delete), "Delete", tint = colors.error)
+                    }
                 }
             }
+        }) {
             Box(
                 Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(28.dp))
                     .background(colors.surfaceContainer).padding(24.dp),

@@ -19,7 +19,8 @@ dependencyResolutionManagement {
 
 rootProject.name = "slipstream-android"
 
-for (module in listOf("ui", "launcher", "slipstream", "motopod")) {
+// Motopod (gradle/motopod) is shelved.
+for (module in listOf("ui", "launcher", "slipstream")) {
     include(":$module")
     project(":$module").projectDir = file("gradle/$module")
 }

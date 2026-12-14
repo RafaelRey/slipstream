@@ -8,7 +8,7 @@ val app = rootDir.resolve("app")
 
 android {
     namespace = "io.github.cfraz89.slipstream.launcher"
-    compileSdk { version = release(36) { minorApiLevel = 1 } }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig.minSdk = 33
     buildFeatures.compose = true
     sourceSets["main"].apply {

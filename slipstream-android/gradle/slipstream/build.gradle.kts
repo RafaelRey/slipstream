@@ -44,7 +44,7 @@ val releaseKey = keys.resolve("release.jks").takeIf { it.exists() }
 
 android {
     namespace = "io.github.cfraz89.slipstream"
-    compileSdk { version = release(36) { minorApiLevel = 1 } }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     ndkVersion = "29.0.14206865"
     defaultConfig {
         applicationId = "io.github.cfraz89.slipstream"
@@ -92,13 +92,11 @@ android {
 
 tasks.named("preBuild") { dependsOn(":cargoNdk", aaProto) }
 
-// The androidx versions ask for SDK 37; both apps compile against 36.1, motopod's.
-tasks.matching { it.name.matches(Regex("check.*AarMetadata")) }.configureEach { enabled = false }
-
 dependencies {
     implementation(project(":ui"))
     implementation(project(":launcher"))
     implementation(libs.bundles.compose)
+    implementation(libs.androidx.navigation.navigation.compose)
 
     implementation(libs.androidx.annotation.annotation)
     implementation(files(fileTree(app.resolve("libs/sentry")) { include("*.aar", "*.jar") }))

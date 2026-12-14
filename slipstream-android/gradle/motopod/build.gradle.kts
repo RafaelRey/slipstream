@@ -52,6 +52,7 @@ tasks.register<Exec>("motopodApk") {
         "--cert", platform.resolve("platform.x509.pem"),
         "--out", signed.get().asFile, unsigned.get().asFile,
     )
+    inputs.file(unsigned)
     outputs.file(signed)
 }
 

@@ -92,22 +92,23 @@ class ScreenStream(
             }
         }
 
-        /** Some encoders reject sizes that aren't 16-aligned, like 1080x600. Prefers hardware. */
-        fun pickEncoder(mime: String, width: Int, height: Int): String? {
-            var fallback: String? = null
-            for (info in MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos) {
-                if (!info.isEncoder) continue
-                for (type in info.supportedTypes) {
-                    if (!type.equals(mime, ignoreCase = true)) continue
-                    val video = info.getCapabilitiesForType(type).videoCapabilities
-                    if (video == null || !video.isSizeSupported(width, height)) continue
-                    if (info.isHardwareAccelerated) return info.name
-                    if (fallback == null) fallback = info.name
+        /** Some encoders reject sizes that aren't 16-aligned, like 1080x600. Hardware first. */
+        fun encoders(mime: String, width: Int, height: Int): List<String> {
+            val sized = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { info ->
+                info.isEncoder && info.supportedTypes.any { type ->
+                    type.equals(mime, ignoreCase = true) &&
+                        info.getCapabilitiesForType(type).videoCapabilities?.isSizeSupported(width, height) == true
                 }
             }
-            if (fallback == null) Log.w(TAG, "No $mime encoder claims ${width}x$height")
-            return fallback
+            if (sized.isEmpty()) Log.w(TAG, "No $mime encoder claims ${width}x$height")
+            return sized.sortedBy { if (it.isHardwareAccelerated) 0 else 1 }.map { it.name }
         }
+
+        /** Tuning some encoders refuse; the profile head units need stays. */
+        private val OPTIONAL_KEYS = listOf(
+            MediaFormat.KEY_VIDEO_QP_I_MIN, MediaFormat.KEY_VIDEO_QP_P_MIN, MediaFormat.KEY_MAX_FPS_TO_ENCODER,
+            MediaFormat.KEY_PRIORITY, MediaFormat.KEY_BITRATE_MODE,
+        )
     }
 
     private val thread = HandlerThread("slipstream-encoder")
@@ -121,6 +122,39 @@ class ScreenStream(
     private var selectCue: Bitmap? = null
     private var sampled = 0
     private var sample: FileOutputStream? = null
+
+    /**
+     * Configured with as much of [format]'s tuning as an encoder takes: on a refusal, drops
+     * [OPTIONAL_KEYS] one at a time, then moves to the next encoder.
+     */
+    private fun configured(format: MediaFormat, mime: String, width: Int, height: Int, hevc: Boolean): MediaCodec {
+        val names = encoders(mime, width, height).ifEmpty { listOf(null) }
+        var failure: RuntimeException? = null
+        for (name in names) {
+            val tried = MediaFormat(format)
+            var dropped = 0
+            while (true) {
+                val c = if (name != null) MediaCodec.createByCodecName(name) else MediaCodec.createEncoderByType(mime)
+                if (dropped == 0) applyProfile(tried, c.codecInfo.getCapabilitiesForType(mime), hevc)
+                try {
+                    c.setCallback(callback, Handler(thread.looper))
+                    c.configure(tried, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                    if (dropped > 0) Log.w(TAG, "${c.name} configured without ${OPTIONAL_KEYS.take(dropped)}")
+                    return c
+                } catch (e: IllegalStateException) {
+                    failure = e
+                } catch (e: IllegalArgumentException) {
+                    failure = e
+                }
+                val refused = c.name
+                c.release()
+                val key = OPTIONAL_KEYS.getOrNull(dropped++) ?: break
+                Log.w(TAG, "$refused refused the format; trying without $key")
+                tried.removeKey(key)
+            }
+        }
+        throw failure!!
+    }
 
     /** The display fills the view rectangle of the panel, with the system bar below it if [barHeight] > 0. */
     fun start(
@@ -151,21 +185,13 @@ class ScreenStream(
         }
 
         thread.start()
-        val encoder = pickEncoder(mime, width, height)
-        val c = if (encoder != null) {
-            MediaCodec.createByCodecName(encoder)
-        } else {
-            MediaCodec.createEncoderByType(mime)
-        }
+        val c = configured(format, mime, width, height, hevc)
         codec = c
-        applyProfile(format, c.codecInfo.getCapabilitiesForType(mime), hevc)
         Log.i(
             TAG,
             "Encoding ${width}x$height@$fps with ${c.name}; display ${viewWidth}x$viewHeight at " +
                 "($viewX,$viewY), ${density}dpi",
         )
-        c.setCallback(callback, Handler(thread.looper))
-        c.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         val input = c.createInputSurface()
         c.start()
 

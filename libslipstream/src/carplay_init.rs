@@ -60,6 +60,14 @@ fn challenge_len_for_certificate(certificate: &[u8]) -> usize {
     }
 }
 
+fn other_challenge_len(len: usize) -> usize {
+    if len == SHA256_CHALLENGE_LEN {
+        SHA1_CHALLENGE_LEN
+    } else {
+        SHA256_CHALLENGE_LEN
+    }
+}
+
 const MSG_DEVICE_INFORMATION_UPDATE: u16 = 0x4E09;
 const MSG_CARPLAY_AVAILABILITY: u16 = 0x4300;
 
@@ -123,8 +131,9 @@ pub struct CarplayInit<S: Stream> {
     ea_session_id: u8,
     /// Empty means the older dialect.
     accepted_messages: Vec<u16>,
-    /// For logging a rejection.
     challenge_len: usize,
+    /// One retry at the other length: a certificate can misstate its coprocessor's digest.
+    challenge_retried: bool,
     ready_tx: Option<oneshot::Sender<()>>,
     /// After this, losing the link is the expected ending.
     handover: CancellationToken,
@@ -147,6 +156,7 @@ impl<S: Stream> CarplayInit<S> {
             ea_session_id: 0,
             accepted_messages: Vec::new(),
             challenge_len: 0,
+            challenge_retried: false,
             ready_tx: Some(ready_tx),
             handover,
         }
@@ -343,9 +353,21 @@ impl<S: Stream> CarplayInit<S> {
                     .get_param::<Vec<u8>>(ParameterId::AUTH_DATA)
                     .unwrap_or_default();
                 if signature.is_empty() {
+                    if !self.challenge_retried {
+                        let other = other_challenge_len(self.challenge_len);
+                        tracing::warn!(
+                            "Accessory returned an empty AuthenticationResponse to our {}-byte \
+                             challenge; retrying with {} bytes",
+                            self.challenge_len,
+                            other
+                        );
+                        self.challenge_retried = true;
+                        return self.send_challenge(other).await;
+                    }
                     tracing::error!(
-                        "Accessory returned an empty AuthenticationResponse to our {}-byte \
-                         challenge - it cannot sign it. Not sending AuthenticationSucceeded.",
+                        "Accessory returned an empty AuthenticationResponse to {}- and {}-byte \
+                         challenges - it cannot sign them. Not sending AuthenticationSucceeded.",
+                        other_challenge_len(self.challenge_len),
                         self.challenge_len
                     );
                     return Ok(());

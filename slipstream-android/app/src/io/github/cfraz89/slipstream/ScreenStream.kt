@@ -147,6 +147,11 @@ class ScreenStream(
                     failure = e
                 }
                 val refused = c.name
+                if (dropped == 0) {
+                    val error = (failure as? MediaCodec.CodecException)
+                        ?.let { "${it.diagnosticInfo} (${it.errorCode})" } ?: failure?.message
+                    Log.w(TAG, "$refused refused $tried: $error; ${describe(c.codecInfo, mime, width, height)}")
+                }
                 c.release()
                 val key = OPTIONAL_KEYS.getOrNull(dropped++) ?: break
                 Log.w(TAG, "$refused refused the format; trying without $key")
@@ -154,6 +159,29 @@ class ScreenStream(
             }
         }
         throw failure!!
+    }
+
+    /** What [info] claims to support, for diagnosing a refusal. */
+    private fun describe(info: MediaCodecInfo, mime: String, width: Int, height: Int): String {
+        val caps = info.getCapabilitiesForType(mime)
+        val video = caps.videoCapabilities
+        val encoder = caps.encoderCapabilities
+        val modes = mapOf(
+            MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CQ to "CQ",
+            MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR to "VBR",
+            MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR to "CBR",
+            MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR_FD to "CBR_FD",
+        ).filterKeys { encoder?.isBitrateModeSupported(it) == true }.values
+        val rates = try {
+            "${video?.getSupportedFrameRatesFor(width, height)}, achievable ${video?.getAchievableFrameRatesFor(width, height)}"
+        } catch (e: IllegalArgumentException) {
+            "size unsupported"
+        }
+        return "hardware=${info.isHardwareAccelerated} " +
+            "profiles=${caps.profileLevels.joinToString { "%x/%x".format(it.profile, it.level) }} " +
+            "modes=$modes widths=${video?.supportedWidths} heights=${video?.supportedHeights} " +
+            "align=${video?.widthAlignment}x${video?.heightAlignment} bitrates=${video?.bitrateRange} " +
+            "fps@${width}x$height=$rates colors=${caps.colorFormats.joinToString { "%x".format(it) }}"
     }
 
     /** The display fills the view rectangle of the panel, with the system bar below it if [barHeight] > 0. */

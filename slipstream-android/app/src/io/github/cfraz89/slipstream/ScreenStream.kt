@@ -19,6 +19,9 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import android.view.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -54,6 +57,11 @@ class ScreenStream(
         /** Encoder buffers saved from each session's start: the config and ~6 s. */
         const val SAMPLE_BUFFERS = 60
         const val KEPT_SAMPLES = 6
+        const val SAMPLE_PREFIX = "stream-"
+
+        /** The session's stream is on a software encoder because the hardware ones refused it. */
+        var softwareFallback by mutableStateOf(false)
+            private set
 
         /** Percent of the automatic density. */
         const val KEY_SCALE = "scale"
@@ -179,6 +187,15 @@ class ScreenStream(
     private fun configured(format: MediaFormat, mime: String, width: Int, height: Int, hevc: Boolean): MediaCodec {
         val names = encoders(mime, width, height).ifEmpty { listOf(null) }
         var failure: RuntimeException? = null
+        val refused = mutableListOf<String>()
+        fun chose(c: MediaCodec): MediaCodec {
+            val hardware = c.codecInfo.isHardwareAccelerated
+            softwareFallback = !hardware && refused.isNotEmpty()
+            Variant.reportContext(
+                "encoder", mapOf("name" to c.name, "hardware" to hardware, "refused" to refused.joinToString().ifEmpty { null }),
+            )
+            return c
+        }
         for (name in names) {
             val tried = MediaFormat(format)
             var dropped = 0
@@ -189,21 +206,22 @@ class ScreenStream(
                     c.setCallback(callback, Handler(thread.looper))
                     c.configure(tried, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                     if (dropped > 0) Log.w(TAG, "${c.name} configured without ${OPTIONAL_KEYS.take(dropped)}")
-                    return c
+                    return chose(c)
                 } catch (e: IllegalStateException) {
                     failure = e
                 } catch (e: IllegalArgumentException) {
                     failure = e
                 }
-                val refused = c.name
+                val refuser = c.name
                 if (dropped == 0) {
                     val error = (failure as? MediaCodec.CodecException)
                         ?.let { "${it.diagnosticInfo} (${it.errorCode})" } ?: failure?.message
-                    Log.w(TAG, "$refused refused $tried: $error; ${describe(c.codecInfo, mime, width, height)}")
+                    Log.w(TAG, "$refuser refused $tried: $error; ${describe(c.codecInfo, mime, width, height)}")
+                    if (c.codecInfo.isHardwareAccelerated) refused += refuser
                 }
                 c.release()
                 val key = OPTIONAL_KEYS.getOrNull(dropped++) ?: break
-                Log.w(TAG, "$refused refused the format; trying without $key")
+                Log.w(TAG, "$refuser refused the format; trying without $key")
                 tried.removeKey(key)
             }
         }
@@ -458,9 +476,9 @@ class ScreenStream(
                     sampled = SAMPLE_BUFFERS
                     return
                 }
-                val name = "stream-" + SimpleDateFormat("HHmmss", Locale.ROOT).format(Date()) +
+                val name = SAMPLE_PREFIX + SimpleDateFormat("HHmmss", Locale.ROOT).format(Date()) +
                     if (codec?.name?.contains("hevc") == true) ".hevc" else ".h264"
-                val old = dir.listFiles { _, n -> n.startsWith("stream-") }
+                val old = dir.listFiles { _, n -> n.startsWith(SAMPLE_PREFIX) }
                 if (old != null && old.size >= KEPT_SAMPLES) {
                     old.sortBy { it.lastModified() }
                     for (i in 0..old.size - KEPT_SAMPLES) old[i].delete()

@@ -25,7 +25,9 @@ import android.view.ViewTreeObserver
 import android.view.WindowManager
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
@@ -482,7 +484,35 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 slotMenu?.let { (index, label) -> SlotMenu(index, label) }
                 ask?.let { AskDialog(it) }
                 help?.let { SlipstreamTheme { HelpScreen(it) { help = null } } }
+                EncoderNotice()
             }
+        }
+    }
+
+    @Composable
+    private fun EncoderNotice() {
+        val notices = remember { SnackbarHostState() }
+        val fallback = connected && !preview && ScreenStream.softwareFallback
+        LaunchedEffect(fallback) {
+            if (!fallback) {
+                notices.currentSnackbarData?.dismiss()
+                return@LaunchedEffect
+            }
+            val result = notices.showSnackbar(
+                "Hardware encoding failed, using software encoding. Performance will be impacted.",
+                actionLabel = "Report issue",
+                withDismissAction = true,
+                duration = SnackbarDuration.Indefinite,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                startActivity(
+                    Intent(this@PhoneRemoteActivity, SettingsActivity::class.java)
+                        .putExtra(SettingsActivity.EXTRA_REPORT, "Hardware encoding failed"),
+                )
+            }
+        }
+        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), contentAlignment = Alignment.TopCenter) {
+            SnackbarHost(notices)
         }
     }
 

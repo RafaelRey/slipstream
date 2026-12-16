@@ -142,6 +142,8 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         const val EXTRA_PROFILE = "io.github.cfraz89.slipstream.settings.PROFILE"
         /** Likewise a head unit's address. */
         const val EXTRA_DEVICE = "io.github.cfraz89.slipstream.settings.DEVICE"
+        /** Opens the issue report with this title. */
+        const val EXTRA_REPORT = "io.github.cfraz89.slipstream.settings.REPORT"
 
         val PERMISSIONS = arrayOf(
             Manifest.permission.BLUETOOTH_CONNECT,
@@ -159,6 +161,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     /** Bumped by [refresh] to re-read everything. */
     private var revision by mutableIntStateOf(0)
     private var reporting by mutableStateOf(false)
+    private var reportTitle = ""
     private val snackbars = SnackbarHostState()
     private var direct: String? = null
     private var directDevice: String? = null
@@ -181,6 +184,10 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         super.onCreate(savedInstanceState)
         direct = intent.getStringExtra(EXTRA_PROFILE)
         directDevice = intent.getStringExtra(EXTRA_DEVICE)
+        intent.getStringExtra(EXTRA_REPORT)?.let {
+            reportTitle = it
+            reporting = true
+        }
         tab =savedInstanceState?.getString(STATE_TAB)?.let { name -> SettingsTab.entries.firstOrNull { it.name == name } } ?: SettingsTab.DEVICES
         window.setDecorFitsSystemWindows(false)
         Profiles.global(this).registerOnSharedPreferenceChangeListener(prefsChanged)
@@ -634,7 +641,10 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     private fun HelpCard() {
         val context = this
         ListItem(
-            onClick = { reporting = true },
+            onClick = {
+                reportTitle = ""
+                reporting = true
+            },
             leadingContent = { GlyphBadge(R.drawable.ic_sl_bug) },
             supportingContent = { Text("Send details and logs of an issue") },
         ) { Text("Report an issue") }
@@ -658,11 +668,12 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     @Composable
     private fun ReportScreen() {
         val upload = remember { Reports.on() }
-        var title by remember { mutableStateOf("") }
+        var title by remember { mutableStateOf(reportTitle) }
         var description by remember { mutableStateOf("") }
+        var video by remember { mutableStateOf(false) }
         fun send(email: Boolean) {
             reporting = false
-            sendReport(title.trim(), description.trim(), email)
+            sendReport(title.trim(), description.trim(), email, video)
         }
         Dialog(onDismissRequest = { reporting = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Page({ TopBar("Report an issue", onBack = { reporting = false }) }) {
@@ -684,6 +695,15 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                         minLines = 10,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    ListItem(
+                        checked = video,
+                        onCheckedChange = { video = it },
+                        supportingContent = {
+                            Text("The first seconds of the last few sessions, as sent to the head unit. Shows what was on screen.")
+                        },
+                        trailingContent = { RowSwitch(video) },
+                        colors = ListItemDefaults.onCard(),
+                    ) { Text("Include video") }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         if (upload) TextButton(onClick = { send(true) }) { Text("Email") }
                         Spacer(Modifier.width(8.dp))
@@ -701,11 +721,11 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         }
     }
 
-    private fun sendReport(title: String, description: String, email: Boolean) {
+    private fun sendReport(title: String, description: String, email: Boolean, video: Boolean) {
         notify("Gathering logs…")
         Thread({
             try {
-                val share = LogBundle.send(this, title, description, email)
+                val share = LogBundle.send(this, title, description, email, video)
                 runOnUiThread {
                     if (share != null) {
                         snackbars.currentSnackbarData?.dismiss()

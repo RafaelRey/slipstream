@@ -24,8 +24,8 @@ object LogBundle {
     fun dir(context: Context) = File(context.cacheDir, "logs")
 
     /** Sends through [Reports] and returns null, else returns a share intent. Blocks. */
-    fun send(context: Context, title: String, description: String, email: Boolean): Intent? {
-        val out = build(context)
+    fun send(context: Context, title: String, description: String, email: Boolean, video: Boolean): Intent? {
+        val out = build(context, video)
         if (!email && Reports.on() && out.length() <= Reports.MAX_ATTACHMENT) {
             Reports.sendLogs(out, title, description)
             return null
@@ -40,7 +40,7 @@ object LogBundle {
         return Intent.createChooser(send, "Send report")
     }
 
-    private fun build(context: Context): File {
+    private fun build(context: Context, video: Boolean): File {
         val dir = dir(context)
         dir.mkdirs()
         // Bundles are tens of MB; keep one.
@@ -52,6 +52,11 @@ object LogBundle {
             add(zip, "info.txt", info(context).toByteArray())
             external?.listFiles { _, name -> name.startsWith(Variant.LOG_FILE) }?.forEach { file ->
                 file.inputStream().use { addLog(zip, file.name, it) }
+            }
+            if (video) {
+                external?.listFiles { _, name -> name.startsWith(ScreenStream.SAMPLE_PREFIX) }?.forEach { file ->
+                    add(zip, "streams/${file.name}", file.readBytes())
+                }
             }
             // Streamed from the shell server: a shell copy makes MediaProvider abort.
             SYSTEM_LOG_PARTS.forEachIndexed { part, suffix ->

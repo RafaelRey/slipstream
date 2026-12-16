@@ -3,6 +3,7 @@ package io.github.cfraz89.slipstream
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -12,10 +13,27 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
 import androidx.core.animation.doOnEnd
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import kotlin.math.pow
+import kotlin.math.roundToInt
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,24 +46,92 @@ class RemoteDim(private val activity: Activity, private val live: () -> Boolean)
     companion object {
         private const val FLOOR = 1 / 255f
         private const val KEY_ON = "remote_dim_on"
-        private const val KEY_LEVEL = "remote_dim"
+        private const val KEY_IDLE = "remote_idle_brightness"
         private const val KEY_TIMEOUT = "remote_dim_timeout"
         private const val DIM_MS = 1_000
         private const val WAKE_MS = 150
         private const val FOLLOW_MS = 500
         /** Between the system's curve and ours. */
         private const val ENTER_MS = 1_000
-        /** Percent darker. */
-        private val LEVELS = listOf(50, 75, 90)
-        private const val DEFAULT_LEVEL = 75
+        private const val KEY_AUTO = "remote_brightness_auto"
+        private const val KEY_ADJUST = "remote_brightness_adjust"
+        private const val KEY_FIXED = "remote_brightness"
+        private const val IDLE_MIN = 5f
+        private const val IDLE_MAX = 90f
+        private const val DEFAULT_IDLE = 50
+        private const val DEFAULT_FIXED = 50
+        /** Adjustment's multiplier at either end; the slider runs -1 to 1 on a log scale. */
+        private const val ADJUST_SPAN = 4f
         /** Seconds. */
         private val TIMEOUTS = listOf(5, 10, 15, 30, 60)
         private const val DEFAULT_TIMEOUT = 10
 
         fun on(context: Context): Boolean = Variant.setting(context, KEY_ON, "true") == "true"
 
-        fun level(context: Context): Int =
-            Variant.setting(context, KEY_LEVEL, "").toIntOrNull()?.takeIf { it in LEVELS } ?: DEFAULT_LEVEL
+        fun auto(context: Context): Boolean = Variant.setting(context, KEY_AUTO, "true") == "true"
+
+        fun adjust(context: Context): Float =
+            Variant.setting(context, KEY_ADJUST, "").toFloatOrNull()?.coerceIn(-1f, 1f) ?: 0f
+
+        /** Percent, on the system slider's perceptual scale. */
+        fun fixed(context: Context): Int =
+            Variant.setting(context, KEY_FIXED, "").toIntOrNull()?.coerceIn(1, 100) ?: DEFAULT_FIXED
+
+        /** Percent of the active level, perceptually. */
+        fun idle(context: Context): Int =
+            Variant.setting(context, KEY_IDLE, "").toIntOrNull()?.coerceIn(IDLE_MIN.toInt(), IDLE_MAX.toInt())
+                ?: DEFAULT_IDLE
+
+        private fun multiplier(adjust: Float) = ADJUST_SPAN.pow(adjust)
+
+        private fun adjustName(adjust: Float): String {
+            val percent = ((multiplier(adjust) - 1) * 100).roundToInt()
+            return if (percent > 0) "+$percent%" else "$percent%"
+        }
+
+        /** Backlight fraction for a perceptual percent; approximates the system slider's gamma. */
+        private fun linear(percent: Int) = (percent / 100f).pow(2.2f)
+
+        /** Undimmed, for [lux]; null leaves it to the system. */
+        private fun active(context: Context, lux: Double): Float? = when {
+            !auto(context) -> linear(fixed(context))
+            lux.isNaN() -> null
+            else -> (LuxCurve.brightness(lux) * multiplier(adjust(context))).coerceAtMost(1f)
+        }
+
+        /** What the display shows unoverridden; adaptive brightness keeps the setting current. */
+        private fun systemBrightness(context: Context): Float {
+            val resolver = context.contentResolver
+            return runCatching { Settings.System.getFloat(resolver, "screen_brightness_float") }
+                .getOrElse { Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f }
+                .coerceIn(FLOOR, 1f)
+        }
+
+        private tailrec fun Context.activity(): Activity? =
+            this as? Activity ?: (this as? ContextWrapper)?.baseContext?.activity()
+
+        /** Smoothed, while composed; NaN until the first reading or without a sensor. */
+        @Composable
+        private fun ambientLux(): Double {
+            val context = LocalContext.current
+            var lux by remember { mutableDoubleStateOf(Double.NaN) }
+            DisposableEffect(Unit) {
+                val sensors = context.getSystemService(SensorManager::class.java)
+                val smoother = LuxCurve.Smoother()
+                val listener = object : SensorEventListener {
+                    override fun onSensorChanged(event: SensorEvent) {
+                        if (smoother.add(event.values[0])) lux = smoother.lux
+                    }
+
+                    override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {}
+                }
+                sensors.getDefaultSensor(Sensor.TYPE_LIGHT)?.let {
+                    sensors.registerListener(listener, it, SensorManager.SENSOR_DELAY_NORMAL)
+                }
+                onDispose { sensors.unregisterListener(listener) }
+            }
+            return lux
+        }
 
         fun timeout(context: Context): Int =
             Variant.setting(context, KEY_TIMEOUT, "").toIntOrNull()?.takeIf { it in TIMEOUTS } ?: DEFAULT_TIMEOUT
@@ -55,6 +141,32 @@ class RemoteDim(private val activity: Activity, private val live: () -> Boolean)
         @Composable
         fun SettingsRows(onChange: () -> Unit) {
             val context = LocalContext.current
+            fun put(key: String, value: Any) {
+                Variant.prefs(context).edit().putString(key, value.toString()).apply()
+                onChange()
+            }
+            val auto = auto(context)
+            val lux = ambientLux()
+            ListItem(
+                checked = auto,
+                onCheckedChange = { put(KEY_AUTO, it) },
+                leadingContent = { GlyphBadge(R.drawable.ic_sl_brightness_auto) },
+                trailingContent = { RowSwitch(auto) },
+                colors = ListItemDefaults.onCard(),
+            ) { Text("Auto brightness") }
+            if (auto) {
+                SliderRow(
+                    "Adjustment", true, adjust(context), -1f..1f, centered = true,
+                    label = { adjustName(it) },
+                    preview = { if (lux.isNaN()) null else LuxCurve.brightness(lux) * multiplier(it) },
+                ) { put(KEY_ADJUST, it) }
+            } else {
+                SliderRow(
+                    "Brightness", true, fixed(context).toFloat(), 1f..100f,
+                    label = { "${it.roundToInt()}%" },
+                    preview = { linear(it.roundToInt()) },
+                ) { put(KEY_FIXED, it.roundToInt()) }
+            }
             val on = on(context)
             ListItem(
                 checked = on,
@@ -66,8 +178,85 @@ class RemoteDim(private val activity: Activity, private val live: () -> Boolean)
                 trailingContent = { RowSwitch(on) },
                 colors = ListItemDefaults.onCard(),
             ) { Text("Dim when idle") }
-            ChoiceRow(R.drawable.ic_sl_brightness, "Dim amount", KEY_LEVEL, LEVELS, level(context), { "$it%" }, on, onChange)
+            SliderRow(
+                "Idle brightness", on, idle(context).toFloat(), IDLE_MIN..IDLE_MAX,
+                label = { "${it.roundToInt()}%" },
+                preview = { (active(context, lux) ?: systemBrightness(context)) * linear(it.roundToInt()) },
+            ) { put(KEY_IDLE, it.roundToInt()) }
             ChoiceRow(R.drawable.ic_sl_clock, "Dim after", KEY_TIMEOUT, TIMEOUTS, timeout(context), ::timeoutName, on, onChange)
+        }
+
+        /** Thick track and bar thumb, like the system brightness slider. */
+        @OptIn(ExperimentalMaterial3Api::class)
+        @Composable
+        private fun SliderRow(
+            title: String,
+            enabled: Boolean,
+            value: Float,
+            range: ClosedFloatingPointRange<Float>,
+            centered: Boolean = false,
+            label: (Float) -> String,
+            preview: (Float) -> Float?,
+            onDone: (Float) -> Unit,
+        ) {
+            val state = remember(title) { SliderState(value.coerceIn(range), 0, range) }
+            val interaction = remember { MutableInteractionSource() }
+            val window = LocalContext.current.activity()?.window
+            fun show(level: Float?) {
+                window?.let { it.attributes = it.attributes.apply { screenBrightness = level ?: BRIGHTNESS_OVERRIDE_NONE } }
+            }
+            DisposableEffect(Unit) { onDispose { show(null) } }
+            ListItem(
+                enabled = enabled,
+                leadingContent = { Spacer(Modifier.size(40.dp)) },
+                supportingContent = {
+                    Slider(
+                        state = state,
+                        onValueChange = {
+                            state.value = it
+                            preview(it)?.let { level -> show(level.coerceIn(FLOOR, 1f)) }
+                        },
+                        onValueChangeFinished = {
+                            show(null)
+                            onDone(state.value)
+                        },
+                        enabled = enabled,
+                        interactionSource = interaction,
+                        modifier = Modifier.padding(top = 8.dp),
+                        thumb = {
+                            SliderDefaults.Thumb(interaction, enabled = enabled, thumbSize = DpSize(4.dp, 52.dp))
+                        },
+                        track = {
+                            val modifier = Modifier.height(36.dp)
+                            if (centered) {
+                                SliderDefaults.CenteredTrack(
+                                    state,
+                                    modifier,
+                                    enabled = enabled,
+                                    drawStopIndicator = null,
+                                    thumbTrackGapSize = 6.dp,
+                                    trackInsideCornerSize = 4.dp,
+                                )
+                            } else {
+                                SliderDefaults.Track(
+                                    state,
+                                    modifier,
+                                    enabled = enabled,
+                                    drawStopIndicator = null,
+                                    thumbTrackGapSize = 6.dp,
+                                    trackInsideCornerSize = 4.dp,
+                                )
+                            }
+                        },
+                    )
+                },
+                colors = ListItemDefaults.onCard(),
+            ) {
+                Row {
+                    Text(title, Modifier.weight(1f))
+                    Text(label(state.value))
+                }
+            }
         }
 
         @Composable
@@ -160,12 +349,12 @@ class RemoteDim(private val activity: Activity, private val live: () -> Boolean)
         main.postDelayed(dim, timeout(activity) * 1000L)
     }
 
-    /** Without a light sensor, only dims, from the system level. */
+    /** Auto without a light sensor leaves the system level, dimming from it. */
     private fun apply(ms: Int) {
-        val lux = ambient.lux
-        if (!live() || (lux.isNaN() && !dimmed)) return release(ENTER_MS)
-        val base = if (lux.isNaN()) systemBrightness() else LuxCurve.brightness(lux)
-        val target = if (dimmed) base * (1 - level(activity) / 100f) else base
+        val active = active(activity, ambient.lux)
+        if (!live() || (active == null && !dimmed)) return release(ENTER_MS)
+        val base = active ?: systemBrightness(activity)
+        val target = if (dimmed) base * linear(idle(activity)) else base
         overriding = true
         animate(current(), target.coerceAtLeast(FLOOR), ms)
     }
@@ -173,7 +362,7 @@ class RemoteDim(private val activity: Activity, private val live: () -> Boolean)
     private fun release(ms: Int) {
         if (!overriding) return
         overriding = false
-        animate(current(), systemBrightness(), ms) { setBrightness(BRIGHTNESS_OVERRIDE_NONE) }
+        animate(current(), systemBrightness(activity), ms) { setBrightness(BRIGHTNESS_OVERRIDE_NONE) }
     }
 
     private fun animate(from: Float, to: Float, ms: Int, end: () -> Unit = {}) {
@@ -188,18 +377,10 @@ class RemoteDim(private val activity: Activity, private val live: () -> Boolean)
     }
 
     private fun current(): Float =
-        activity.window.attributes.screenBrightness.takeIf { it >= 0 } ?: systemBrightness()
+        activity.window.attributes.screenBrightness.takeIf { it >= 0 } ?: systemBrightness(activity)
 
     private fun setBrightness(value: Float) {
         val window = activity.window
         window.attributes = window.attributes.apply { screenBrightness = value }
-    }
-
-    /** What the display shows unoverridden; adaptive brightness keeps the setting current. */
-    private fun systemBrightness(): Float {
-        val resolver = activity.contentResolver
-        return runCatching { Settings.System.getFloat(resolver, "screen_brightness_float") }
-            .getOrElse { Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f }
-            .coerceIn(FLOOR, 1f)
     }
 }

@@ -19,6 +19,7 @@ import android.util.Log
 import android.util.Rational
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.WindowManager
@@ -222,6 +223,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     private var loaded by mutableStateOf(false)
 
     private val main = Handler(Looper.getMainLooper())
+    private val dim = RemoteDim(this) { connected && !preview }
     private val background = Executors.newSingleThreadExecutor()
 
     private var rows by mutableStateOf(emptyList<List<RemoteControl>>())
@@ -267,7 +269,10 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         listening = SlipstreamMode.isListening(this)
         listenedFor = listenedFor()
         ShortcutStore.listeners += shortcutsChanged
-        setContent { PhoneRemote() }
+        setContent {
+            LaunchedEffect(connected) { dim.refresh() }
+            PhoneRemote()
+        }
         if (!preview && !connected) holdSplash()
     }
 
@@ -296,6 +301,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     override fun onResume() {
         super.onResume()
         SlipstreamMode.listen(this)
+        dim.start()
         if (!preview) SetupActions.autoSetUp(this, ::repoll)
         // Back from Accessibility with the reader on, where it didn't carry pairing on itself.
         if (Pairing.beginWhenReading && PairingReader.on(this)) Pairing.begin(this)
@@ -335,6 +341,16 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     private fun open(entry: AppEntry) {
         if (preview) return
         AppRepository.bringOver?.invoke(entry.component)
+    }
+
+    override fun onPause() {
+        dim.stop()
+        super.onPause()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        dim.touched()
+        return super.dispatchTouchEvent(event)
     }
 
     override fun onStop() {

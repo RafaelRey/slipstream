@@ -504,6 +504,8 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 Heading("Controls")
                 HeadingNote("What controls to show on the phone during a session")
                 RemoteCard()
+                Heading("Display")
+                SectionCard(card) { RemoteDim.SettingsRows { revision++ } }
             }
             Section.HOME -> {
                 SectionCard(card) { OnConnectRow() }

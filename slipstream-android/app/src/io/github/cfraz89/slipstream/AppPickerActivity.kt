@@ -8,7 +8,10 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -44,23 +47,26 @@ class AppPickerActivity : ComponentActivity(), ProfileEditor {
                     val list = apps ?: return@Page
                     SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
                         list.forEach { app ->
-                            ListRow(
-                                Leading.Picture(app.icon),
-                                app.label,
-                                trailing = if (app.pkg == current) {
+                            val chosen = app.pkg == current
+                            ListItem(
+                                selected = chosen,
+                                onClick = {
+                                    setResult(RESULT_OK, Intent().putExtra(EXTRA_PACKAGE, app.pkg))
+                                    finish()
+                                },
+                                leadingContent = { PictureBadge(app.icon) },
+                                trailingContent = if (chosen) {
                                     {
                                         Icon(
-                                            painterResource(R.drawable.ic_sl_check), null,
+                                            painterResource(R.drawable.ic_sl_check), "Chosen",
                                             tint = MaterialTheme.colorScheme.primary,
                                         )
                                     }
                                 } else {
                                     null
                                 },
-                            ) {
-                                setResult(RESULT_OK, Intent().putExtra(EXTRA_PACKAGE, app.pkg))
-                                finish()
-                            }
+                                colors = ListItemDefaults.onCard(),
+                            ) { Text(app.label) }
                         }
                     }
                 }

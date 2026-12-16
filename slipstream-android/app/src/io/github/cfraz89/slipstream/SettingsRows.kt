@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,10 +64,13 @@ fun OnConnectRow() {
     val context = LocalContext.current
     val app = Choices.current(context)
     val glyph = app == Previews.HOME && Choices.homeApp(context) == null
-    ListRow(
-        Leading.Picture(Choices.icon(context, app), tinted = glyph),
-        "Home screen", Choices.name(context, app), trailing = { Chevron() },
-    ) { context.startActivity(Profiles.editing(context, Intent(context, OnConnectActivity::class.java))) }
+    ListItem(
+        onClick = { context.startActivity(Profiles.editing(context, Intent(context, OnConnectActivity::class.java))) },
+        leadingContent = { PictureBadge(Choices.icon(context, app), tinted = glyph) },
+        supportingContent = { Text(Choices.name(context, app)) },
+        trailingContent = { Chevron() },
+        colors = ListItemDefaults.onCard(),
+    ) { Text("Home screen") }
 }
 
 /** A legacy absolute density shows as Custom. */
@@ -94,7 +99,13 @@ private fun PercentRow(icon: Int, title: String, dialogTitle: String, key: Strin
     val context = LocalContext.current
     val value = Variant.setting(context, key, "100").toIntOrNull() ?: 100
     var choosing by remember { mutableStateOf(false) }
-    ListRow(Leading.Glyph(icon), title, shown ?: "$value%", trailing = { Chevron() }) { choosing = true }
+    ListItem(
+        onClick = { choosing = true },
+        leadingContent = { GlyphBadge(icon) },
+        supportingContent = { Text(shown ?: "$value%") },
+        trailingContent = { Chevron() },
+        colors = ListItemDefaults.onCard(),
+    ) { Text(title) }
     if (choosing) {
         ChoiceDialog(dialogTitle, options.map { "$it%" }, if (shown != null) -1 else options.indexOf(value), { choosing = false }) {
             Variant.prefs(context).edit().putString(key, options[it].toString()).apply()

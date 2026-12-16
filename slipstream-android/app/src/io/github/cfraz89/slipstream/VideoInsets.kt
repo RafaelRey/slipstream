@@ -9,13 +9,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenu
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,10 +21,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.cfraz89.slipstream.ui.R
@@ -77,7 +71,6 @@ object VideoInsets {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoInsetsRow(onChange: () -> Unit) {
     val context = LocalContext.current
@@ -85,39 +78,18 @@ fun VideoInsetsRow(onChange: () -> Unit) {
     val ids = listOf<String?>(null) + VideoInsets.PRESETS.keys + VideoInsets.CUSTOM
     val names = listOf("Off") + VideoInsets.PRESETS.values.map { it.first } + "Custom"
     val selected = VideoInsets.selected(context)
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GlyphBadge(R.drawable.ic_sl_screen)
-        Spacer(Modifier.width(16.dp))
-        ExposedDropdownMenuBox(choosing, { choosing = it }, Modifier.weight(1f)) {
-            OutlinedTextField(
-                VideoInsets.summary(context),
-                {},
-                Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
-                readOnly = true,
-                singleLine = true,
-                label = { Text("Override video insets") },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(choosing) },
-            )
-            ExposedDropdownMenu(choosing, { choosing = false }) {
-                ids.forEachIndexed { index, id ->
-                    DropdownMenuItem(
-                        { Text(names[index]) },
-                        {
-                            choosing = false
-                            VideoInsets.select(context, id)
-                            onChange()
-                        },
-                        trailingIcon = if (id == selected) {
-                            { Icon(painterResource(R.drawable.ic_sl_check), "Selected") }
-                        } else {
-                            null
-                        },
-                    )
-                }
-            }
+    ListItem(
+        onClick = { choosing = true },
+        leadingContent = { GlyphBadge(R.drawable.ic_sl_screen) },
+        supportingContent = { Text("In case automatic negotiation fails") },
+        trailingContent = { Text(VideoInsets.summary(context), style = MaterialTheme.typography.bodyMedium) },
+        colors = ListItemDefaults.onCard(),
+    ) { Text("Override video insets") }
+    if (choosing) {
+        ChoiceDialog("Override video insets", names, ids.indexOf(selected), { choosing = false }) {
+            choosing = false
+            VideoInsets.select(context, ids[it])
+            onChange()
         }
     }
     if (selected == VideoInsets.CUSTOM) CustomInsets(context)

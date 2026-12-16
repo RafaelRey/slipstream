@@ -60,19 +60,24 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.RadioButton
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.Switch
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import io.github.cfraz89.slipstream.aa.AndroidAuto
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.compose.animation.core.EaseInCubic
@@ -111,9 +116,19 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         HELP("Help", R.drawable.ic_sl_info),
     }
 
+    /** A profile's submenus. */
+    private enum class Section(val title: String, val icon: Int) {
+        REMOTE("Phone Remote", R.drawable.ic_sl_phone),
+        HOME("Home screen", R.drawable.ic_sl_home),
+        SYSTEM_BAR("System bar", R.drawable.ic_sl_screen),
+        DISPLAY("Display", R.drawable.ic_sl_text_size),
+    }
+
     private var nav: NavHostController? = null
     override val editingProfile: String?
         get() = nav?.currentBackStackEntry?.takeIf { it.destination.route == PROFILE }?.arguments?.getString(ARG_ID)
+    /** The open profile's submenus. */
+    private var sectionNav: NavHostController? = null
     private var tab by mutableStateOf(SettingsTab.DEVICES)
 
     companion object {
@@ -122,6 +137,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         private const val ARG_ID = "id"
         private const val DEVICE = "device/{$ARG_ID}"
         private const val PROFILE = "profile/{$ARG_ID}"
+        private const val MENU = "menu"
         /** A profile id to open straight into; back then closes settings. */
         const val EXTRA_PROFILE = "io.github.cfraz89.slipstream.settings.PROFILE"
         /** Likewise a head unit's address. */
@@ -158,6 +174,8 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     private fun openDevice(address: String) = nav?.navigate("device/${Uri.encode(address)}")
 
     private fun openProfile(id: String) = nav?.navigate("profile/${Uri.encode(id)}")
+
+    private fun openSection(section: Section) = sectionNav?.navigate(section.name)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -214,18 +232,16 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
 
     /** Deeper pages slide in from the right. */
     @Composable
-    private fun Screen() {
-        val controller = rememberNavController()
-        nav = controller
-        // Hoisted so each tab keeps its position.
-        val scrolls = SettingsTab.entries.associateWith { rememberScrollState() }
+    private fun SlidingNavHost(
+        controller: NavHostController,
+        start: String,
+        modifier: Modifier = Modifier,
+        builder: NavGraphBuilder.() -> Unit,
+    ) {
         NavHost(
             controller,
-            startDestination = when {
-                direct != null -> PROFILE
-                directDevice != null -> DEVICE
-                else -> TABS
-            },
+            startDestination = start,
+            modifier = modifier,
             enterTransition = { slideInHorizontally { it } + fadeIn() },
             exitTransition = { slideOutHorizontally { -it / 4 } + fadeOut() },
             popEnterTransition = { slideInHorizontally { -it / 4 } + fadeIn() },
@@ -240,6 +256,23 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 scaleOut(tween(easing = EaseOutCubic), 0.9f) +
                     slideOutHorizontally(tween(easing = EaseInCubic)) { swipeSign(edge) * it } +
                     fadeOut(tween(easing = EaseOutCubic))
+            },
+            builder = builder,
+        )
+    }
+
+    @Composable
+    private fun Screen() {
+        val controller = rememberNavController()
+        nav = controller
+        // Hoisted so each tab keeps its position.
+        val scrolls = SettingsTab.entries.associateWith { rememberScrollState() }
+        SlidingNavHost(
+            controller,
+            when {
+                direct != null -> PROFILE
+                directDevice != null -> DEVICE
+                else -> TABS
             },
         ) {
             composable(TABS) { Tabs(scrolls) }
@@ -371,51 +404,122 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     /** Changes to the session's profile apply mid-session. */
     @Composable
     private fun ProfileScreen(id: String) {
-        val scroll = rememberScrollState()
+        val inner = rememberNavController()
+        sectionNav = inner
+        val entry by inner.currentBackStackEntryAsState()
+        val section = Section.entries.firstOrNull { it.name == entry?.destination?.route }
         val collapse = remember(id) { PreviewsCollapse() }
-        fun read() = Profiles.all(this).firstOrNull { it.id == id }
         // Outside the key, so typing doesn't rebuild under the text field.
-        var title by remember(id) { mutableStateOf(read()?.name.orEmpty()) }
-        // Re-read each rebuild so a just-saved name or icon isn't overwritten.
-        key(revision, id) { read()?.let { profile ->
-            val isDefault = Profiles.default(this@SettingsActivity).id == profile.id
-            Box(Modifier.nestedScroll(collapse.connection)) { Page({
-                TopBar(if (isDefault) profile.name else title.ifBlank { profile.name }, ::back) {
-                    if (!isDefault) DeleteProfileButton(this@SettingsActivity, profile, ::back)
+        var title by remember(id) { mutableStateOf(Profiles.all(this).firstOrNull { it.id == id }?.name.orEmpty()) }
+        fun up() {
+            if (!inner.popBackStack()) back()
+        }
+        Surface(Modifier.fillMaxSize().nestedScroll(collapse.connection), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                key(revision, id) { Profiles.all(this@SettingsActivity).firstOrNull { it.id == id }?.let { profile ->
+                    val isDefault = Profiles.default(this@SettingsActivity).id == profile.id
+                    if (section != null) {
+                        TopBar(section.title, ::up, subtitle = profile.name)
+                    } else {
+                        TopBar(if (isDefault) profile.name else title.ifBlank { profile.name }, ::up) {
+                            if (!isDefault) DeleteProfileButton(this@SettingsActivity, profile, ::back)
+                        }
+                    }
+                    Previews(profile.id, Modifier.padding(start = 32.dp, end = 32.dp, bottom = 12.dp), collapse)
+                } }
+                SlidingNavHost(inner, MENU, Modifier.weight(1f)) {
+                    composable(MENU) {
+                        MenuPage(id) { profile, isDefault ->
+                            if (!isDefault) ProfileIdentity(this@SettingsActivity, profile, onRenamed = { title = it })
+                            ProfileMenu()
+                        }
+                    }
+                    for (s in Section.entries) composable(s.name) { MenuPage(id) { _, _ -> SectionContent(s) } }
                 }
-                // Pinned, shrinking as the page scrolls.
-                Previews(profile.id, Modifier.padding(start = 32.dp, end = 32.dp, bottom = 12.dp), collapse)
-            }, scroll) {
-            if (!isDefault) {
-                ProfileIdentity(this@SettingsActivity, profile, onRenamed = { title = it })
             }
-            Column {
-                ModeCard()
-                Heading("Phone Remote")
+        }
+    }
+
+    /** One page of [ProfileScreen], re-read on each change. */
+    @Composable
+    private fun MenuPage(id: String, content: @Composable ColumnScope.(Profile, Boolean) -> Unit) {
+        val scroll = rememberScrollState()
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp)) {
+                key(revision, id) { Profiles.all(this@SettingsActivity).firstOrNull { it.id == id }?.let { profile ->
+                    content(profile, Profiles.default(this@SettingsActivity).id == profile.id)
+                } }
+            }
+        }
+    }
+
+    @Composable
+    private fun ProfileMenu() {
+        val slipstream = SlipstreamMode.isOn(this)
+        Heading("Mode")
+        ModeCard()
+        Heading("Settings")
+        SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
+            SectionRow(Section.REMOTE, "Controls and display")
+            SwitchgearRow(this@SettingsActivity)
+            if (slipstream) {
+                SectionRow(Section.HOME, "App, launcher and widgets")
+                val bar = SystemBar.isOn(this@SettingsActivity)
+                SectionRow(Section.SYSTEM_BAR, "Navigation and status bar") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Chevron()
+                        VerticalDivider(Modifier.height(32.dp).padding(horizontal = 12.dp))
+                        RowSwitch(bar) { setSystemBar(it) }
+                    }
+                }
+            } else if (AndroidAuto.installed(this@SettingsActivity)) {
+                AndroidAutoRow()
+            }
+            SectionRow(Section.DISPLAY, if (slipstream) "Scale and video insets" else "Video insets")
+        }
+    }
+
+    @Composable
+    private fun SectionRow(section: Section, supporting: String, trailing: @Composable () -> Unit = { Chevron() }) {
+        ListItem(
+            onClick = { openSection(section) },
+            leadingContent = { GlyphBadge(section.icon) },
+            supportingContent = { Text(supporting) },
+            trailingContent = trailing,
+            colors = ListItemDefaults.onCard(),
+        ) { Text(section.title) }
+    }
+
+    private fun setSystemBar(on: Boolean) {
+        SystemBar.setOn(this, on)
+        Session.current?.systemBarChanged()
+        revision++
+    }
+
+    @Composable
+    private fun SectionContent(section: Section) {
+        val card = MaterialTheme.colorScheme.surfaceContainer
+        when (section) {
+            Section.REMOTE -> {
+                Heading("Controls")
                 HeadingNote("What controls to show on the phone during a session")
                 RemoteCard()
-                Heading("Switchgear")
-                HeadingNote("How vehicle switchgear is mapped")
-                SwitchgearCard(this@SettingsActivity)
-                if (SlipstreamMode.isOn(this@SettingsActivity)) {
-                    Heading("Slipstream mode")
-                    SlipstreamModeCard()
-                    Heading("Home screen")
-                    LauncherCard(this@SettingsActivity) { revision++ }
-                    Heading("System bar")
-                    HeadingNote("A bar along the bottom of the head unit's screen")
-                    SystemBarCard()
-                } else if (AndroidAuto.installed(this@SettingsActivity)) {
-                    Heading("Android Auto")
-                    AndroidAutoCard()
-                }
-                Heading("Video")
-                HeadingNote("In case automatic negotiation fails")
-                SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
+            }
+            Section.HOME -> {
+                SectionCard(card) { OnConnectRow() }
+                Heading("Launcher")
+                LauncherCard(this) { revision++ }
+                Heading("Widgets")
+                WidgetsCard(this) { revision++ }
+            }
+            Section.SYSTEM_BAR -> SystemBarCard()
+            Section.DISPLAY -> {
+                SectionCard(card) {
+                    if (SlipstreamMode.isOn(this@SettingsActivity)) ScaleRow { revision++ }
                     VideoInsetsRow { revision++ }
                 }
             }
-        } } } }
+        }
     }
 
     /** Blocks taps but not scrolling. */
@@ -430,7 +534,6 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     @Composable
     private fun ModeCard() {
         val slipstream = SlipstreamMode.isOn(this)
-        Heading("Mode")
         SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
             listOf(
                 Triple(true, "Slipstream", "Dual screen UI. Custom UI on head unit, phone becomes remote. Runs apps the same as phone."),
@@ -475,15 +578,6 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         )
     }
 
-    /** Slipstream mode only. */
-    @Composable
-    private fun SlipstreamModeCard() {
-        SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
-            OnConnectRow()
-            ScaleRow { revision++ }
-        }
-    }
-
     @Composable
     private fun SystemBarCard() {
         val context = this
@@ -493,10 +587,6 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         }
         val on = SystemBar.isOn(context)
         SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
-            ListRow(Leading.Glyph(R.drawable.ic_sl_screen), "Show system bar", trailing = { RowSwitch(on) }) {
-                SystemBar.setOn(context, !on)
-                changed()
-            }
             if (on) BarSizeRow { revision++ }
             for (part in SystemBar.Part.entries) {
                 val shown = part.shown(context)
@@ -506,16 +596,23 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                     SystemBar.Part.BATTERY -> R.drawable.ic_sl_battery
                     SystemBar.Part.TEMPERATURE -> R.drawable.ic_sl_thermometer
                 }
-                ListRow(Leading.Glyph(icon), part.title, trailing = { RowSwitch(shown) }, enabled = on) {
-                    part.setShown(context, !shown)
-                    changed()
-                }
+                ListItem(
+                    checked = shown,
+                    onCheckedChange = {
+                        part.setShown(context, it)
+                        changed()
+                    },
+                    enabled = on,
+                    leadingContent = { GlyphBadge(icon, muted = !on) },
+                    trailingContent = { RowSwitch(shown, on) },
+                    colors = ListItemDefaults.onCard(),
+                ) { Text(part.title) }
             }
         }
     }
 
     @Composable
-    private fun AndroidAutoCard() {
+    private fun AndroidAutoRow() {
         val icon = remember {
             try {
                 packageManager.getApplicationIcon(AndroidAuto.PACKAGE)
@@ -523,29 +620,35 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 null
             }
         }
-        SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
-            ListRow(Leading.Picture(icon), "Android Auto settings", "Where its head unit server starts") {
-                startActivity(AndroidAuto.settings())
-            }
-        }
+        ListItem(
+            onClick = { startActivity(AndroidAuto.settings()) },
+            leadingContent = { PictureBadge(icon) },
+            supportingContent = { Text("Where its head unit server starts") },
+            colors = ListItemDefaults.onCard(),
+        ) { Text("Android Auto settings") }
     }
 
     @Composable
     private fun HelpCard() {
         val context = this
-        ListRow(Leading.Glyph(R.drawable.ic_sl_bug), "Report an issue", "Send details and logs of an issue") {
-            reporting = true
-        }
+        ListItem(
+            onClick = { reporting = true },
+            leadingContent = { GlyphBadge(R.drawable.ic_sl_bug) },
+            supportingContent = { Text("Send details and logs of an issue") },
+        ) { Text("Report an issue") }
         if (Reports.configured(context)) {
             val reports = Profiles.global(context).getBoolean(Reports.PREF, true)
-            ListRow(
-                Leading.Glyph(R.drawable.ic_sl_shield), "Send crash reports",
-                "Forward crash reports to Sentry", trailing = { RowSwitch(reports) },
-            ) {
-                Profiles.global(context).edit().putBoolean(Reports.PREF, !reports).apply()
-                Reports.applyLater(context)
-                revision++
-            }
+            ListItem(
+                checked = reports,
+                onCheckedChange = {
+                    Profiles.global(context).edit().putBoolean(Reports.PREF, it).apply()
+                    Reports.applyLater(context)
+                    revision++
+                },
+                leadingContent = { GlyphBadge(R.drawable.ic_sl_shield) },
+                supportingContent = { Text("Forward crash reports to Sentry") },
+                trailingContent = { RowSwitch(reports) },
+            ) { Text("Send crash reports") }
         }
     }
 

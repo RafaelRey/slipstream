@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -51,20 +53,20 @@ import io.github.cfraz89.slipstream.ui.R as UiR
 private class Editing(val mapping: Mapping, val new: Boolean)
 
 @Composable
-fun SwitchgearCard(context: Context) {
+fun SwitchgearRow(context: Context) {
     var revision by remember { mutableIntStateOf(0) }
     var open by remember { mutableStateOf(false) }
     // Read so changes recompose the row.
     @Suppress("UNUSED_EXPRESSION") revision
     val automatic = Mappings.chosen(context) == null
-    SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
-        ListRow(
-            Leading.Glyph(R.drawable.ic_sl_dpad),
-            if (automatic) "Automatic" else Mappings.active(context).name,
-            Mappings.unit(context)?.title(context) ?: "No head unit yet",
-            trailing = { Chevron() },
-        ) { open = true }
-    }
+    val mapping = if (automatic) "Automatic" else Mappings.active(context).name
+    ListItem(
+        onClick = { open = true },
+        leadingContent = { GlyphBadge(R.drawable.ic_sl_dpad) },
+        supportingContent = { Text(Mappings.unit(context)?.let { "$mapping · ${it.title(context)}" } ?: mapping) },
+        trailingContent = { Chevron() },
+        colors = ListItemDefaults.onCard(),
+    ) { Text("Switchgear") }
     if (open) {
         SwitchgearScreen(context) {
             open = false
@@ -120,7 +122,11 @@ private fun SwitchgearScreen(context: Context, onClose: () -> Unit) {
                     it.description.contains(query.trim(), ignoreCase = true)
             }
             SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
-                if (matches.isEmpty()) ListRow(Leading.Glyph(UiR.drawable.ic_sl_info), "No mappings match")
+                if (matches.isEmpty()) {
+                    ListItem(leadingContent = { GlyphBadge(UiR.drawable.ic_sl_info) }, colors = ListItemDefaults.onCard()) {
+                        Text("No mappings match")
+                    }
+                }
                 for (mapping in matches) {
                     if (mapping === auto) {
                         MappingRow(auto, chosen == null, glyph = UiR.drawable.ic_sl_unit) { choose(null) }
@@ -168,11 +174,14 @@ private fun MappingRow(
     onClick: () -> Unit,
 ) {
     var showing by remember { mutableStateOf(false) }
-    ListRow(
-        Leading.Glyph(glyph ?: if (Action.NEXT in mapping.actions.values) R.drawable.ic_sl_dial else R.drawable.ic_sl_dpad),
-        mapping.name,
-        mapping.description.ifEmpty { null },
-        trailing = {
+    ListItem(
+        selected = selected,
+        onClick = onClick,
+        leadingContent = {
+            GlyphBadge(glyph ?: if (Action.NEXT in mapping.actions.values) R.drawable.ic_sl_dial else R.drawable.ic_sl_dpad)
+        },
+        supportingContent = mapping.description.ifEmpty { null }?.let { { Text(it) } },
+        trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (onEdit != null) PlainButton("Edit", onEdit)
                 IconButton(onClick = { showing = true }) {
@@ -181,8 +190,8 @@ private fun MappingRow(
                 if (selected) Icon(painterResource(UiR.drawable.ic_sl_check), "Chosen", tint = MaterialTheme.colorScheme.primary)
             }
         },
-        onClick = onClick,
-    )
+        colors = ListItemDefaults.onCard(),
+    ) { Text(mapping.name) }
     if (showing) MappingDiagram(mapping) { showing = false }
 }
 
@@ -300,11 +309,13 @@ private fun MappingEditor(editing: Editing, onSave: (Mapping) -> Unit, onDelete:
                 Heading(press.title)
                 SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
                     for (input in Input.entries) {
-                        ListRow(
-                            Leading.Glyph(UiR.drawable.ic_sl_remote), input.title,
-                            (actions.getValue(press)[input] ?: Action.NONE).title,
-                            trailing = { Chevron() },
-                        ) { picking = press to input }
+                        ListItem(
+                            onClick = { picking = press to input },
+                            leadingContent = { GlyphBadge(UiR.drawable.ic_sl_remote) },
+                            supportingContent = { Text((actions.getValue(press)[input] ?: Action.NONE).title) },
+                            trailingContent = { Chevron() },
+                            colors = ListItemDefaults.onCard(),
+                        ) { Text(input.title) }
                     }
                 }
             }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaCodecInfo.CodecProfileLevel as PL
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Bundle
@@ -80,8 +81,16 @@ class ScreenStream(
                     MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline,
                 )
             }
-            wanted.firstOrNull { profile -> caps.profileLevels.any { it.profile == profile } }
-                ?.let { format.setInteger(MediaFormat.KEY_PROFILE, it) }
+            wanted.firstOrNull { profile -> caps.profileLevels.any { it.profile == profile } }?.let { profile ->
+                format.setInteger(MediaFormat.KEY_PROFILE, profile)
+                // OMX encoders refuse a profile without a level.
+                val most = caps.profileLevels.filter { it.profile == profile }.maxOf { it.level }
+                val needed = level(
+                    hevc, format.getInteger(MediaFormat.KEY_WIDTH), format.getInteger(MediaFormat.KEY_HEIGHT),
+                    format.getInteger(MediaFormat.KEY_FRAME_RATE), format.getInteger(MediaFormat.KEY_BIT_RATE),
+                )
+                format.setInteger(MediaFormat.KEY_LEVEL, minOf(needed, most))
+            }
             val mode = if (hevc) {
                 MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
             } else {
@@ -91,6 +100,46 @@ class ScreenStream(
                 format.setInteger(MediaFormat.KEY_BITRATE_MODE, mode)
             }
         }
+
+        /** The lowest level whose limits fit; head units may not read higher. */
+        fun level(hevc: Boolean, width: Int, height: Int, fps: Int, bitrate: Int): Int {
+            val (size, levels) = if (hevc) {
+                width.toLong() * height to HEVC_LEVELS
+            } else {
+                ((width + 15) / 16).toLong() * ((height + 15) / 16) to AVC_LEVELS
+            }
+            val kbps = bitrate / 1000
+            return (levels.firstOrNull { size <= it.frame && size * fps <= it.rate && kbps <= it.kbps } ?: levels.last()).level
+        }
+
+        /** [frame] and [rate] in macroblocks for H.264, luma samples for HEVC. */
+        private class Level(val level: Int, val frame: Long, val rate: Long, val kbps: Int)
+
+        /** Baseline bitrates. */
+        private val AVC_LEVELS = listOf(
+            Level(PL.AVCLevel1, 99, 1_485, 64), Level(PL.AVCLevel11, 396, 3_000, 192),
+            Level(PL.AVCLevel12, 396, 6_000, 384), Level(PL.AVCLevel13, 396, 11_880, 768),
+            Level(PL.AVCLevel2, 396, 11_880, 2_000), Level(PL.AVCLevel21, 792, 19_800, 4_000),
+            Level(PL.AVCLevel22, 1_620, 20_250, 4_000), Level(PL.AVCLevel3, 1_620, 40_500, 10_000),
+            Level(PL.AVCLevel31, 3_600, 108_000, 14_000), Level(PL.AVCLevel32, 5_120, 216_000, 20_000),
+            Level(PL.AVCLevel4, 8_192, 245_760, 20_000), Level(PL.AVCLevel41, 8_192, 245_760, 50_000),
+            Level(PL.AVCLevel42, 8_704, 522_240, 50_000), Level(PL.AVCLevel5, 22_080, 589_824, 135_000),
+            Level(PL.AVCLevel51, 36_864, 983_040, 240_000), Level(PL.AVCLevel52, 36_864, 2_073_600, 240_000),
+        )
+
+        /** Main tier. */
+        private val HEVC_LEVELS = listOf(
+            Level(PL.HEVCMainTierLevel1, 36_864, 552_960, 128),
+            Level(PL.HEVCMainTierLevel2, 122_880, 3_686_400, 1_500),
+            Level(PL.HEVCMainTierLevel21, 245_760, 7_372_800, 3_000),
+            Level(PL.HEVCMainTierLevel3, 552_960, 16_588_800, 6_000),
+            Level(PL.HEVCMainTierLevel31, 983_040, 33_177_600, 10_000),
+            Level(PL.HEVCMainTierLevel4, 2_228_224, 66_846_720, 12_000),
+            Level(PL.HEVCMainTierLevel41, 2_228_224, 133_693_440, 20_000),
+            Level(PL.HEVCMainTierLevel5, 8_912_896, 267_386_880, 25_000),
+            Level(PL.HEVCMainTierLevel51, 8_912_896, 534_773_760, 40_000),
+            Level(PL.HEVCMainTierLevel52, 8_912_896, 1_069_547_520, 60_000),
+        )
 
         /** Some encoders reject sizes that aren't 16-aligned, like 1080x600. Hardware first. */
         fun encoders(mime: String, width: Int, height: Int): List<String> {

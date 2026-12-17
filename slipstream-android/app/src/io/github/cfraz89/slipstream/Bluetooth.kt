@@ -39,6 +39,7 @@ class Bluetooth(
         val CARPLAY_DEVICE: UUID = UUID.fromString("2d8d2466-e14d-451c-88bc-7301abea291a")
 
         private const val RELISTEN_DELAY_MS = 2000L
+        private const val LAST_UNIT = "last_unit"
         private const val RELISTEN_OFF_MS = 100L
         const val DISCOVERY_INTERVAL_MS = 15000L
         private const val PROBE_WAIT_MS = 10000L
@@ -214,7 +215,10 @@ class Bluetooth(
         // The last to link is the one in range.
         lastLinked?.takeIf(::accepted)?.let { return it }
         val bonded = adapter.bondedDevices.filter(::accepted)
-        return bonded.firstOrNull { inProfile(it) } ?: bonded.firstOrNull { isTarget(it) }
+        // A unit drops Bluetooth once CarPlay is on WiFi.
+        val last = Profiles.global(context).getString(LAST_UNIT, null)
+        return bonded.firstOrNull { it.address == last } ?: bonded.firstOrNull { inProfile(it) } ?:
+            bonded.firstOrNull { isTarget(it) }
     }
 
     private fun accepted(device: BluetoothDevice) = Profiles.accepts(context, device.address)
@@ -403,6 +407,7 @@ class Bluetooth(
 
     private fun setLinked(device: BluetoothDevice?) {
         lastLinked = device
+        if (device != null) Profiles.global(context).edit().putString(LAST_UNIT, device.address).apply()
         // A scan slows the unit's SDP lookup and iAP setup.
         if (device != null) stopDiscovery()
         Variant.onLinked(context, device != null)

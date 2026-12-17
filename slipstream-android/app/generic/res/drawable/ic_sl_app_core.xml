@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ic_sl_app without its disc, for a shape drawn behind it to stand in for the disc. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4" android:strokeLineCap="round"
+        android:pathData="M85.8,66.4 A34,34 0 1 1 85.8,41.6" />
+    <path android:strokeColor="#FF5FA2" android:strokeWidth="4.5" android:strokeLineCap="round"
+        android:strokeAlpha="0.8"
+        android:pathData="M30,54 C33.91,51.95 37.66,50 42,50 C46.34,50 50.09,51.95 54,54 C57.91,56.05 61.66,58 66,58 C70.34,58 74.09,56.05 78,54" />
+    <path android:strokeColor="#FF5FA2" android:strokeWidth="3.5" android:strokeLineCap="round"
+        android:strokeAlpha="0.6"
+        android:pathData="M37,39 C39.77,37.21 42.42,35.5 45.5,35.5 C48.58,35.5 51.23,37.21 54,39 C56.77,40.79 59.42,42.5 62.5,42.5 C65.58,42.5 68.23,40.79 71,39" />
+    <path android:strokeColor="#FF5FA2" android:strokeWidth="3.5" android:strokeLineCap="round"
+        android:pathData="M37,69 C39.77,67.21 42.42,65.5 45.5,65.5 C48.58,65.5 51.23,67.21 54,69 C56.77,70.79 59.42,72.5 62.5,72.5 C65.58,72.5 68.23,70.79 71,69" />
+</vector>

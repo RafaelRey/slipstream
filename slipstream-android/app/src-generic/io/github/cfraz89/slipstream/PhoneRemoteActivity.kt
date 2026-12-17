@@ -121,6 +121,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -1070,10 +1071,16 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                     }
                 }
             }
-            if (loading > 0f) LoadingIndicator(Modifier.size(LOADING_SIZE).alpha(loading), color = primaryContainer)
+            // While loading, the indicator stands in for the logo's disc.
+            if (loading > 0f) {
+                LoadingIndicator(
+                    Modifier.size(LOADING_SIZE).alpha(loading), color = colorResource(R.color.sl_icon_background),
+                )
+                Image(painterResource(R.drawable.ic_sl_app_core), null, Modifier.size(PULSE_LOGO).alpha(loading))
+            }
             Image(
                 painterResource(R.drawable.ic_sl_app), null,
-                Modifier.shared(shared, LOGO).size(PULSE_LOGO).alpha(if (wait == Wait.OFF || wait == Wait.LOADING) 0.5f else 1f),
+                Modifier.shared(shared, LOGO).size(PULSE_LOGO).alpha((1f - loading) * if (wait == Wait.OFF) 0.5f else 1f),
             )
         }
     }
@@ -1101,8 +1108,8 @@ private val APP_ICON = 48.dp
 
 private val PULSE = 280.dp
 private val PULSE_LOGO = 96.dp
-/** The indicator's shape fills about four fifths of it, so it rims the logo. */
-private val LOADING_SIZE = 160.dp
+/** So the narrowest of its shapes still clears the logo's ring. */
+private val LOADING_SIZE = 150.dp
 /** At the listening pace. */
 private const val WAVE_PERIOD_S = 3.6f
 

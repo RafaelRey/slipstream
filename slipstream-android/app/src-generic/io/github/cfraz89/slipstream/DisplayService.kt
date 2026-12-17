@@ -15,6 +15,7 @@ import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.hardware.input.InputManager
+import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -28,6 +29,7 @@ import android.view.Surface
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
@@ -111,10 +113,18 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
             instance to manager.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
         }
 
+        @Volatile var injectionRefused = false
+            private set
+
         fun inject(event: InputEvent, displayId: Int) {
             setDisplayId.invoke(event, displayId)
             val (instance, injectInputEvent) = injector
-            injectInputEvent.invoke(instance, event, 0 /* INJECT_INPUT_EVENT_MODE_ASYNC */)
+            try {
+                injectInputEvent.invoke(instance, event, 0 /* INJECT_INPUT_EVENT_MODE_ASYNC */)
+            } catch (e: InvocationTargetException) {
+                if (e.cause is SecurityException) injectionRefused = true
+                throw e
+            }
         }
 
         fun run(vararg command: String): String {
@@ -552,6 +562,11 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         Log.i(TAG, "${if (on) "Enabling" else "Disabling"} $pkg")
         run("pm", if (on) "enable" else "disable-user", "--user", "current", pkg)
     }
+
+    /** HyperOS and MIUI refuse it until Developer options' "USB debugging (Security settings)" is on. */
+    override fun inputBlocked(): Boolean = injectionRefused ||
+        Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true) &&
+        run("getprop", "persist.security.adbinput").trim() != "1"
 
     override fun globalSetting(name: String): String =
         run("settings", "get", "global", name).trim()

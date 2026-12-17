@@ -16,6 +16,7 @@ enum class SetupIssue(val text: String) {
     NOT_PAIRED("Not paired with wireless debugging"),
     SERVER_STOPPED("Slipstream's service not running"),
     USB_DEBUGGING("USB debugging off"),
+    INPUT_BLOCKED("Touch and buttons blocked: USB debugging (Security settings) off"),
     ANDROID_AUTO_MISSING("Android Auto not installed"),
     ANDROID_AUTO_SERVER("Android Auto server not running"),
     PERMISSIONS("Slipstream needs permissions"),
@@ -49,7 +50,9 @@ enum class SetupIssue(val text: String) {
             } else if (ServerStarter.usbDebuggingOff(context) == true) {
                 issues += USB_DEBUGGING
             }
-            if (!SlipstreamMode.isOn(context)) {
+            if (SlipstreamMode.isOn(context)) {
+                if (served && Shell.inputBlocked()) issues += INPUT_BLOCKED
+            } else {
                 if (!AndroidAuto.installed(context)) {
                     issues += ANDROID_AUTO_MISSING
                 } else if (AndroidAuto.serverFound(context) == false) {

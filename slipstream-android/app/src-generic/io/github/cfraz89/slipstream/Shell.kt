@@ -214,6 +214,14 @@ object Shell {
         }
     }
 
+    fun inputBlocked(): Boolean = withService(false) { s ->
+        try {
+            s.inputBlocked()
+        } catch (e: RuntimeException) {
+            false
+        }
+    }
+
     fun bluetoothAddress(): String? =
         withService(null) { s -> s.bluetoothAddress()?.takeIf { MAC.matches(it) } }
 

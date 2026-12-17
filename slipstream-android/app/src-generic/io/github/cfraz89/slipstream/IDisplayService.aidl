@@ -100,6 +100,9 @@ interface IDisplayService {
     /** Drops the device's link and reconnects it, keeping the bond; false where it can't. Blocks. */
     boolean reconnectDevice(String address) = 37;
 
+    /** True where the system refuses the shell's injected touches and keys. */
+    boolean inputBlocked() = 38;
+
     /** Shizuku's teardown call. */
     void destroy() = 16777114;
 }

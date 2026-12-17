@@ -90,6 +90,16 @@ object SetupHelp {
         listOf("Tap Turn on.", "Or in Developer options, turn on USB debugging."),
     )
 
+    val inputBlocked = Help(
+        "Turn on USB debugging (Security settings)",
+        "Xiaomi's HyperOS and MIUI block Slipstream from passing touches and switchgear presses to the " +
+            "head unit until this is on. Android Auto mode doesn't need it.",
+        listOf(
+            "Tap Open to open Developer options.",
+            "Turn on USB debugging (Security settings). It may ask you to sign in to a Mi account.",
+        ),
+    )
+
     val bluetooth = Help(
         "Bluetooth",
         "The head unit finds the phone, and starts each session, over Bluetooth.",

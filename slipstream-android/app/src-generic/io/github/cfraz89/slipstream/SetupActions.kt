@@ -16,7 +16,14 @@ import io.github.cfraz89.slipstream.aa.AndroidAuto
 /** Asked before [SetupStep.onClick], which it replaces. */
 class Ask(val title: String, val text: String, val yes: String, val onYes: () -> Unit, val no: String, val onNo: () -> Unit)
 
-class SetupStep(val issue: SetupIssue, val action: String, val help: Help, val ask: Ask? = null, val onClick: () -> Unit)
+class SetupStep(
+    val issue: SetupIssue,
+    val action: String,
+    val help: Help,
+    val ask: Ask? = null,
+    val busy: Boolean = false,
+    val onClick: () -> Unit,
+)
 
 object SetupActions {
     const val REQUEST_PERMISSIONS = 1
@@ -42,8 +49,9 @@ object SetupActions {
             Pairing.openWirelessDebugging(activity)
         }
         SetupIssue.NOT_PAIRED -> SetupStep(
-            issue, if (Pairing.busy) "Pairing…" else "Pair", SetupHelp.pair,
+            issue, "Pair", SetupHelp.pair,
             if (PairingReader.on(activity) || PairingReader.canEnable(activity)) null else readCode(activity),
+            busy = Pairing.busy,
         ) {
             PairingReader.enable(activity)
             Pairing.begin(activity)
@@ -66,9 +74,8 @@ object SetupActions {
             }
         }
         SetupIssue.BLUETOOTH_OFF -> SetupStep(
-            issue,
-            if (System.currentTimeMillis() - bluetoothTappedAt < BLUETOOTH_MS) "Turning on…" else "Turn on",
-            SetupHelp.bluetooth,
+            issue, "Turn on", SetupHelp.bluetooth,
+            busy = System.currentTimeMillis() - bluetoothTappedAt < BLUETOOTH_MS,
         ) {
             if (Shell.available()) {
                 // Until the list rechecks, which drops the issue once it's on.

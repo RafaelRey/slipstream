@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package io.github.cfraz89.slipstream
 
 import android.app.PendingIntent
@@ -48,15 +50,9 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import kotlin.math.PI
 import kotlin.math.sin
@@ -138,8 +134,9 @@ import io.github.cfraz89.slipstream.ui.R as UiR
 import io.github.cfraz89.slipstream.launcher.R as LauncherR
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import kotlinx.coroutines.delay
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.draw.alpha
@@ -860,7 +857,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                                 Icon(painterResource(R.drawable.ic_sl_info), "How to", tint = tertiary, modifier = Modifier.size(22.dp))
                             }
                         }
-                        Pill(step.action) {
+                        Pill(step.action, busy = step.busy) {
                             step.ask?.let { ask = it } ?: run {
                                 step.onClick()
                                 repoll()
@@ -893,11 +890,11 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                         Spacer(Modifier.height(10.dp))
                         val bar = Modifier.fillMaxWidth().clip(CircleShape)
                         progress?.let {
-                            LinearProgressIndicator(progress = { it }, modifier = bar, color = primary, trackColor = primaryContainer)
-                        } ?: LinearProgressIndicator(modifier = bar, color = primary, trackColor = primaryContainer)
+                            LinearWavyProgressIndicator(progress = { it }, modifier = bar, color = primary, trackColor = primaryContainer)
+                        } ?: LinearWavyProgressIndicator(modifier = bar, color = primary, trackColor = primaryContainer)
                     }
                 }
-                Pill(if (updating) "Updating…" else "Update") {
+                Pill("Update", busy = updating) {
                     updating = true
                     Updates.install(this@PhoneRemoteActivity, release)
                 }
@@ -984,7 +981,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     }
 
     @Composable
-    private fun Pill(label: String, modifier: Modifier = Modifier, onTap: () -> Unit) {
+    private fun Pill(label: String, modifier: Modifier = Modifier, busy: Boolean = false, onTap: () -> Unit) {
         Box(
             modifier
                 .height(52.dp)
@@ -994,7 +991,11 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 .padding(horizontal = 24.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(label.uppercase(), style = hudText(17.sp, FontWeight.SemiBold, onPrimaryContainer))
+            if (busy) {
+                LoadingIndicator(Modifier.size(40.dp), color = onPrimaryContainer)
+            } else {
+                Text(label.uppercase(), style = hudText(17.sp, FontWeight.SemiBold, onPrimaryContainer))
+            }
         }
     }
 
@@ -1029,11 +1030,8 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 }
             }
         }
-        // An arc circling the logo until the first state is read.
+        // Behind the logo until the first state is read.
         val loading by animateFloatAsState(if (wait == Wait.LOADING) 1f else 0f, tween(PULSE_EASE_MS), label = "loading")
-        val spin = rememberInfiniteTransition(label = "spin").animateFloat(
-            0f, 360f, infiniteRepeatable(tween(SPIN_MS, easing = LinearEasing)), label = "spin",
-        )
         val burst = remember { Animatable(1f) }
         var enabling by remember { mutableStateOf(true) }
         LaunchedEffect(toggles) {
@@ -1044,7 +1042,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         }
         Box(modifier, contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
-                val inner = PULSE_LOGO.toPx() / 2
                 // Switching off, the waves shrink into the logo in the off colour; switching on, they grow back out.
                 val b = burst.value
                 val away = if (b >= 1f) 0f else if (enabling) 1f - b else b
@@ -1072,21 +1069,8 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                         }
                     }
                 }
-                if (loading > 0f) {
-                    val radius = inner + 14.dp.toPx()
-                    val sweep = 90f + 60f * sin(Math.toRadians(spin.value * 2.0)).toFloat()
-                    drawArc(
-                        primary,
-                        startAngle = spin.value,
-                        sweepAngle = sweep,
-                        useCenter = false,
-                        topLeft = Offset(center.x - radius, center.y - radius),
-                        size = Size(radius * 2, radius * 2),
-                        alpha = loading,
-                        style = Stroke(4.dp.toPx(), cap = StrokeCap.Round),
-                    )
-                }
             }
+            if (loading > 0f) LoadingIndicator(Modifier.size(LOADING_SIZE).alpha(loading), color = primaryContainer)
             Image(
                 painterResource(R.drawable.ic_sl_app), null,
                 Modifier.shared(shared, LOGO).size(PULSE_LOGO).alpha(if (wait == Wait.OFF || wait == Wait.LOADING) 0.5f else 1f),
@@ -1117,6 +1101,8 @@ private val APP_ICON = 48.dp
 
 private val PULSE = 280.dp
 private val PULSE_LOGO = 96.dp
+/** The indicator's shape fills about four fifths of it, so it rims the logo. */
+private val LOADING_SIZE = 160.dp
 /** At the listening pace. */
 private const val WAVE_PERIOD_S = 3.6f
 
@@ -1141,9 +1127,6 @@ private const val TITLE = "title"
 private const val STATUS = "status"
 
 private enum class Wait { OFF, LOADING, WAITING, CONNECTING, FAILED }
-
-/** One turn of the loading arc. */
-private const val SPIN_MS = 1100
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 private class Shared(val scope: SharedTransitionScope, val visibility: AnimatedVisibilityScope)

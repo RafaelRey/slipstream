@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.RemoteException
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.Surface
@@ -269,8 +270,9 @@ object Variant {
     private fun showRemote(context: Context) {
         val reopened = PhoneRemoteActivity.connected
         PhoneRemoteActivity.connected = true
-        // The display reopening mid-session, e.g. on a mode change from settings.
+        // The display reopening mid-session, e.g. on a mode or scale change from settings.
         if (reopened && PhoneRemoteActivity.open) return
+        if (SystemClock.uptimeMillis() - hiddenAt < REMOTE_LINGER_MS) return
         if (Shell.available()) {
             Shell.launchOnPhone(PHONE_REMOTE)
         } else {
@@ -285,7 +287,10 @@ object Variant {
         }
     }
 
+    private var hiddenAt = Long.MIN_VALUE / 2
+
     private fun hideRemote() {
+        hiddenAt = SystemClock.uptimeMillis()
         PhoneRemoteActivity.connected = false
         Handler(Looper.getMainLooper()).postDelayed(
             { if (!PhoneRemoteActivity.connected) PhoneRemoteActivity.close() }, REMOTE_LINGER_MS,

@@ -51,6 +51,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -478,7 +479,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                         RowSwitch(bar) { setSystemBar(it) }
                     }
                 }
-                if (AndroidAuto.installed(this@SettingsActivity)) AndroidAutoBetweenRow()
+                if (AndroidAuto.installed(this@SettingsActivity)) AndroidAutoSuppressRow()
             } else if (AndroidAuto.installed(this@SettingsActivity)) {
                 AndroidAutoRow()
             }
@@ -630,20 +631,42 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     }
 
     @Composable
-    private fun AndroidAutoBetweenRow() {
+    private fun AndroidAutoSuppressRow() {
         val icon = androidAutoIcon()
-        val on = AndroidAutoSwitch.betweenOn(this)
+        val on = AndroidAutoSwitch.suppressing(this)
+        var explaining by remember { mutableStateOf(false) }
         ListItem(
             checked = on,
             onCheckedChange = {
-                AndroidAutoSwitch.setBetweenOn(this, it)
+                AndroidAutoSwitch.setSuppressing(this, it)
                 revision++
             },
             leadingContent = { PictureBadge(icon) },
-            supportingContent = { Text("Between CarPlay connections") },
-            trailingContent = { RowSwitch(on) },
+            supportingContent = { Text("Disable Android Auto during connection") },
+            trailingContent = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { explaining = true }) {
+                        Icon(painterResource(R.drawable.ic_sl_info), "Why")
+                    }
+                    RowSwitch(on)
+                }
+            },
             colors = ListItemDefaults.onCard(),
-        ) { Text("Android Auto") }
+        ) { Text("Suppress Android Auto") }
+        if (explaining) {
+            AlertDialog(
+                onDismissRequest = { explaining = false },
+                title = { Text("Suppress Android Auto") },
+                text = {
+                    Text(
+                        "Head units that support both CarPlay and Android Auto can latch onto Android Auto " +
+                            "and stop offering CarPlay. Turning Android Auto off while Slipstream connects keeps " +
+                            "CarPlay connecting reliably. It's turned back on once the connection ends.",
+                    )
+                },
+                confirmButton = { TextButton(onClick = { explaining = false }) { Text("Close") } },
+            )
+        }
     }
 
     @Composable
@@ -652,7 +675,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         ListItem(
             onClick = { startActivity(AndroidAuto.settings()) },
             leadingContent = { PictureBadge(icon) },
-            supportingContent = { Text("Where its head unit server starts") },
+            supportingContent = { Text("Manage head unit server") },
             colors = ListItemDefaults.onCard(),
         ) { Text("Android Auto settings") }
     }

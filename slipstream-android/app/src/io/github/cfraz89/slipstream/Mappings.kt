@@ -78,12 +78,17 @@ data class HeadUnit(
         address?.let { Devices.title(context, it, bluetoothName ?: it) } ?: bluetoothName
 }
 
-/** Built-in mappings per unit model, plus custom ones. Profiles default to their model's first. */
+/** Built-in mappings per unit model, plus custom ones. Each unit defaults to its model's first. */
 object Mappings {
     private const val TAG = "slipstream"
     private const val PREF_CUSTOM = "profiles_custom"
+    /** Profile prefs, read only by [carryOver]. */
     private const val PREF_CHOSEN = "mapping"
     private const val PREF_UNIT = "unit"
+    private const val PREF_CHOICES = "switchgear_choices"
+    private const val PREF_UNITS = "switchgear_units"
+    private const val PREF_LAST = "switchgear_last_unit"
+    private const val PREF_CARRIED = "switchgear_per_unit"
 
     /** Each input as its nearest Android key. */
     val direct = Mapping(
@@ -136,72 +141,101 @@ object Mappings {
         ),
     )
 
-    /** Keyed by profile id. */
+    /** Keyed by unit address. */
     @Volatile private var cached: Pair<String, Mapping>? = null
 
     fun identified(context: Context, unit: HeadUnit) {
         Log.i(TAG, "Head unit: $unit")
-        Variant.prefs(context).edit().putString(
-            PREF_UNIT,
+        val address = unit.address?.uppercase() ?: return
+        carryOver(context)
+        val units = readMap(context, PREF_UNITS)
+        units.put(
+            address,
             JSONObject().apply {
                 put("bluetooth", unit.bluetoothName)
                 put("name", unit.name)
                 put("model", unit.model)
                 put("manufacturer", unit.manufacturer)
                 put("vehicle", unit.vehicle)
-                put("address", unit.address)
-            }.toString(),
-        ).apply()
+                put("address", address)
+            },
+        )
+        Profiles.global(context).edit().putString(PREF_UNITS, units.toString()).putString(PREF_LAST, address).apply()
         cached = null
     }
 
-    /** The last unit connected. */
-    fun unit(context: Context): HeadUnit? {
-        val json = Variant.prefs(context).getString(PREF_UNIT, null) ?: return null
-        return try {
-            val o = JSONObject(json)
-            HeadUnit(
-                o.optStringOrNull("bluetooth"), o.optStringOrNull("name"), o.optStringOrNull("model"),
-                o.optStringOrNull("manufacturer"), o.optStringOrNull("vehicle"), o.optStringOrNull("address"),
-            )
-        } catch (e: Exception) {
-            null
-        }
+    /** As [address] last identified itself. */
+    fun unit(context: Context, address: String): HeadUnit? {
+        carryOver(context)
+        val o = readMap(context, PREF_UNITS).optJSONObject(address.uppercase()) ?: return null
+        return HeadUnit(
+            o.optStringOrNull("bluetooth"), o.optStringOrNull("name"), o.optStringOrNull("model"),
+            o.optStringOrNull("manufacturer"), o.optStringOrNull("vehicle"), o.optStringOrNull("address"),
+        )
     }
 
-    /** Cheap: read for every key. */
+    /** The unit connected, or last connected. Cheap: read for every key. */
     fun active(context: Context): Mapping {
-        val profile = Profiles.currentId(context)
-        cached?.let { (id, mapping) -> if (id == profile) return mapping }
-        return resolve(context).also { cached = profile to it }
+        val address = Profiles.activeUnitAddress()?.uppercase()
+            ?: Profiles.global(context).getString(PREF_LAST, null) ?: return direct
+        cached?.let { (at, mapping) -> if (at == address) return mapping }
+        return of(context, address).also { cached = address to it }
     }
 
-    /** Built-ins for the last unit's model, default first. */
-    fun forUnit(context: Context): List<Mapping> {
-        val unit = unit(context) ?: return emptyList()
+    /** Built-ins for [address]'s model, default first. */
+    fun forUnit(context: Context, address: String): List<Mapping> {
+        val unit = unit(context, address) ?: return emptyList()
         return builtIns.filter { it.matches(unit) }.map { it.mapping }
     }
 
-    fun automatic(context: Context): Mapping = forUnit(context).firstOrNull() ?: direct
+    fun automatic(context: Context, address: String): Mapping = forUnit(context, address).firstOrNull() ?: direct
 
-    private fun resolve(context: Context): Mapping {
-        val id = chosen(context) ?: return automatic(context)
-        return all(context).firstOrNull { it.id == id } ?: automatic(context)
+    fun of(context: Context, address: String): Mapping {
+        val id = chosen(context, address) ?: return automatic(context, address)
+        return all(context).firstOrNull { it.id == id } ?: automatic(context, address)
     }
 
     fun all(context: Context): List<Mapping> = listOf(direct) + builtIns.map { it.mapping } + custom(context)
 
     /** Null for automatic. */
-    fun chosen(context: Context): String? = Variant.prefs(context).getString(PREF_CHOSEN, null)
+    fun chosen(context: Context, address: String): String? {
+        carryOver(context)
+        return readMap(context, PREF_CHOICES).optStringOrNull(address.uppercase())
+    }
 
-    fun choose(context: Context, id: String?) {
-        Variant.prefs(context).edit().apply { if (id == null) remove(PREF_CHOSEN) else putString(PREF_CHOSEN, id) }.apply()
+    fun choose(context: Context, address: String, id: String?) {
+        carryOver(context)
+        val choices = readMap(context, PREF_CHOICES)
+        if (id == null) choices.remove(address.uppercase()) else choices.put(address.uppercase(), id)
+        Profiles.global(context).edit().putString(PREF_CHOICES, choices.toString()).apply()
         cached = null
     }
 
-    /** After a profile switch. */
-    fun invalidate() {
-        cached = null
+    private fun readMap(context: Context, key: String): JSONObject =
+        Profiles.global(context).getString(key, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+
+    /** Once: copies each profile's stored choice and unit to its units. */
+    @Synchronized
+    private fun carryOver(context: Context) {
+        val global = Profiles.global(context)
+        if (global.getBoolean(PREF_CARRIED, false)) return
+        val choices = readMap(context, PREF_CHOICES)
+        val units = readMap(context, PREF_UNITS)
+        val assigned = Profiles.devices(context).map { it.address.uppercase() }.toSet()
+        val unassigned = Devices.all(context).map { it.address.uppercase() }.filter { it !in assigned }
+        val default = Profiles.default(context).id
+        for (profile in Profiles.all(context)) {
+            val prefs = Profiles.prefsOf(context, profile.id)
+            prefs.getString(PREF_UNIT, null)?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { unit ->
+                unit.optStringOrNull("address")?.uppercase()?.let { if (!units.has(it)) units.put(it, unit) }
+            }
+            val chosen = prefs.getString(PREF_CHOSEN, null) ?: continue
+            val addresses = Profiles.devicesOf(context, profile.id).map { it.address.uppercase() } +
+                if (profile.id == default) unassigned else emptyList()
+            for (address in addresses) if (!choices.has(address)) choices.put(address, chosen)
+        }
+        global.edit().putString(PREF_CHOICES, choices.toString()).putString(PREF_UNITS, units.toString())
+            .putBoolean(PREF_CARRIED, true).apply()
     }
 
     /** Shared by every profile. */
@@ -229,7 +263,10 @@ object Mappings {
     }
 
     fun delete(context: Context, id: String) {
-        if (chosen(context) == id) choose(context, null)
+        carryOver(context)
+        val choices = readMap(context, PREF_CHOICES)
+        choices.keys().asSequence().toList().filter { choices.optString(it) == id }.forEach { choices.remove(it) }
+        Profiles.global(context).edit().putString(PREF_CHOICES, choices.toString()).apply()
         writeCustom(context, custom(context).filter { it.id != id })
     }
 

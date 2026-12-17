@@ -132,7 +132,6 @@ object Profiles {
         if (id == activeId) return
         activeId = id
         Log.i(TAG, "Profile for ${activeUnit?.second}: ${all(context).firstOrNull { it.id == id }?.name}")
-        Mappings.invalidate()
         Session.current?.profileChanged()
         global(context).edit().putString(KEY_ACTIVE, id).apply()
     }
@@ -140,7 +139,6 @@ object Profiles {
     fun disconnected(context: Context) {
         activeId = null
         activeUnit = null
-        Mappings.invalidate()
         global(context).edit().remove(KEY_ACTIVE).apply()
     }
 
@@ -255,7 +253,6 @@ object Profiles {
         Log.i(TAG, "${name ?: address} connecting with profile ${profile.name}" + if (known == null) " (the default)" else "")
         activeId = profile.id
         activeUnit = address to (name ?: address)
-        Mappings.invalidate()
         global(context).edit().putString(KEY_ACTIVE, profile.id).apply()
         return profile
     }

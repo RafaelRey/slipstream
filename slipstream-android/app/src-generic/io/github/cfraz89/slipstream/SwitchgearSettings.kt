@@ -53,22 +53,22 @@ import io.github.cfraz89.slipstream.ui.R as UiR
 private class Editing(val mapping: Mapping, val new: Boolean)
 
 @Composable
-fun SwitchgearRow(context: Context) {
+fun SwitchgearRow(context: Context, device: KnownDevice) {
     var revision by remember { mutableIntStateOf(0) }
     var open by remember { mutableStateOf(false) }
     // Read so changes recompose the row.
     @Suppress("UNUSED_EXPRESSION") revision
-    val automatic = Mappings.chosen(context) == null
-    val mapping = if (automatic) "Automatic" else Mappings.active(context).name
+    val automatic = Mappings.chosen(context, device.address) == null
+    val mapping = Mappings.of(context, device.address).name
     ListItem(
         onClick = { open = true },
         leadingContent = { GlyphBadge(R.drawable.ic_sl_dpad) },
-        supportingContent = { Text(Mappings.unit(context)?.let { "$mapping · ${it.title(context)}" } ?: mapping) },
+        supportingContent = { Text(if (automatic) "Automatic · $mapping" else mapping) },
         trailingContent = { Chevron() },
         colors = ListItemDefaults.onCard(),
     ) { Text("Switchgear") }
     if (open) {
-        SwitchgearScreen(context) {
+        SwitchgearScreen(context, device) {
             open = false
             revision++
         }
@@ -76,23 +76,23 @@ fun SwitchgearRow(context: Context) {
 }
 
 @Composable
-private fun SwitchgearScreen(context: Context, onClose: () -> Unit) {
+private fun SwitchgearScreen(context: Context, device: KnownDevice, onClose: () -> Unit) {
     var revision by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<Editing?>(null) }
     @Suppress("UNUSED_EXPRESSION") revision
-    val chosen = Mappings.chosen(context)
-    val unit = Mappings.unit(context)
+    val address = device.address
+    val chosen = Mappings.chosen(context, address)
     fun choose(id: String?) {
-        Mappings.choose(context, id)
+        Mappings.choose(context, address, id)
         revision++
     }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Page({ TopBar("Switchgear", onClose) }) {
-            val ownMappings = Mappings.forUnit(context)
+        Page({ TopBar("Switchgear", onClose, subtitle = device.title) }) {
+            val ownMappings = Mappings.forUnit(context, address)
             if (ownMappings.isNotEmpty()) {
-                Heading("For ${unit?.title(context) ?: "this head unit"}")
+                Heading("For ${device.title}")
                 SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
                     for (mapping in ownMappings) {
                         MappingRow(mapping, chosen == mapping.id) { choose(mapping.id) }
@@ -115,7 +115,7 @@ private fun SwitchgearScreen(context: Context, onClose: () -> Unit) {
                 ),
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             )
-            val automatic = Mappings.automatic(context)
+            val automatic = Mappings.automatic(context, address)
             val auto = automatic.copy(id = "", name = "Automatic", description = "Picks the mapping for the head unit. Now: ${automatic.name}")
             val matches = (listOf(auto) + Mappings.all(context)).filter {
                 query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) ||
@@ -140,7 +140,7 @@ private fun SwitchgearScreen(context: Context, onClose: () -> Unit) {
             }
             Row(Modifier.padding(start = 16.dp, top = 12.dp)) {
                 FilledButton("New custom mapping") {
-                    editing = Editing(Mappings.copyOf(Mappings.active(context)), new = true)
+                    editing = Editing(Mappings.copyOf(Mappings.of(context, address)), new = true)
                 }
             }
         }
@@ -150,7 +150,7 @@ private fun SwitchgearScreen(context: Context, onClose: () -> Unit) {
                 e,
                 onSave = {
                     Mappings.save(context, it)
-                    if (e.new) Mappings.choose(context, it.id)
+                    if (e.new) Mappings.choose(context, address, it.id)
                     editing = null
                     revision++
                 },

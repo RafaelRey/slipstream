@@ -239,6 +239,9 @@ fun DeviceSettings(
                 }
             }
         }
+        SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
+            SwitchgearRow(context, device)
+        }
     }
 }
 

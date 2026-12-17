@@ -468,7 +468,6 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         Heading("Settings")
         SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
             SectionRow(Section.REMOTE, "Controls and display")
-            SwitchgearRow(this@SettingsActivity)
             if (slipstream) {
                 SectionRow(Section.HOME, "App, launcher and widgets")
                 val bar = SystemBar.isOn(this@SettingsActivity)

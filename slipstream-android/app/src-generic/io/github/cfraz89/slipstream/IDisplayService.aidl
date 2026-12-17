@@ -16,8 +16,6 @@ interface IDisplayService {
 
     void release() = 4;
 
-    /** Bluetooth off and back on, returning once it's on. */
-    void cycleBluetooth() = 5;
 
     /** The phone's Bluetooth address, which apps aren't given. */
     String bluetoothAddress() = 6;
@@ -95,6 +93,12 @@ interface IDisplayService {
 
     /** A global setting as the shell reads it, including those Android 17 hides from apps. */
     String globalSetting(String name) = 34;
+
+    /** Enables or disables {@code pkg} for the current user. */
+    void setPackageEnabled(String pkg, boolean on) = 36;
+
+    /** Drops the device's link and reconnects it, keeping the bond; false where it can't. Blocks. */
+    boolean reconnectDevice(String address) = 37;
 
     /** Shizuku's teardown call. */
     void destroy() = 16777114;

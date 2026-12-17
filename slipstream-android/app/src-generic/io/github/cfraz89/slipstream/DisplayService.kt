@@ -1,6 +1,11 @@
 package io.github.cfraz89.slipstream
 
 import android.app.WallpaperManager
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothStatusCodes
+import android.content.AttributionSource
 import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
@@ -69,6 +74,9 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         const val PRIMARY_POLL_MS = 500L
         const val WIFI_ON_MS = 5_000L
         const val ASSISTANT_WAIT_MS = 3_000L
+        const val DEVICE_DROP_MS = 10_000L
+        /** Lets the unit reconnect first, as it would on its own. */
+        const val DEVICE_SETTLE_MS = 2_000L
         val MAC = Regex("MAC: ([0-9a-fA-F:]{17})")
 
         /** The IME defaults to the phone's display. Needs INTERNAL_SYSTEM_WINDOW and a trusted display. */
@@ -481,11 +489,68 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         )
     }
 
-    override fun cycleBluetooth() {
-        run("cmd", "bluetooth_manager", "disable")
-        run("cmd", "bluetooth_manager", "wait-for-state:STATE_OFF")
-        run("cmd", "bluetooth_manager", "enable")
-        run("cmd", "bluetooth_manager", "wait-for-state:STATE_ON")
+    /** Drops [address]'s link and reconnects it, which restarts the unit's iAP offers. Blocks. */
+    override fun reconnectDevice(address: String): Boolean {
+        fun fail(why: String, e: Exception? = null): Boolean {
+            Log.w(TAG, "Couldn't reconnect $address: $why", e)
+            return false
+        }
+        val adapter = try {
+            shellAdapter()
+        } catch (e: Exception) {
+            return fail("no adapter", e)
+        } ?: return fail("no adapter")
+        val device = adapter.getRemoteDevice(address)
+        fun call(name: String) = BluetoothDevice::class.java.getMethod(name).invoke(device)
+        try {
+            if (call("disconnect") != BluetoothStatusCodes.SUCCESS) return fail("disconnect refused")
+            val dropped = SystemClock.uptimeMillis() + DEVICE_DROP_MS
+            while (call("isConnected") == true) {
+                if (SystemClock.uptimeMillis() > dropped) return fail("link didn't drop")
+                Thread.sleep(PRIMARY_POLL_MS)
+            }
+            Log.i(TAG, "Dropped $address's link")
+            Thread.sleep(DEVICE_SETTLE_MS)
+            if (call("isConnected") == true) {
+                Log.i(TAG, "$address reconnected itself")
+            } else if (call("connect") != BluetoothStatusCodes.SUCCESS) {
+                return fail("connect refused")
+            }
+            return true
+        } catch (e: ReflectiveOperationException) {
+            return fail("hidden call failed", e)
+        } catch (e: RuntimeException) {
+            return fail("refused", e)
+        } catch (e: InterruptedException) {
+            return false
+        }
+    }
+
+    /** Bluetooth's service lookup is only set up in app processes. */
+    private val mainlineModules by lazy {
+        try {
+            Class.forName("android.app.ActivityThread").getMethod("initializeMainlineModules").invoke(null)
+        } catch (e: ReflectiveOperationException) {
+            Log.w(TAG, "Couldn't set up mainline modules", e)
+        }
+    }
+
+    /** As the shell, which Bluetooth checks the caller's uid against. */
+    private fun shellAdapter(): BluetoothAdapter? {
+        mainlineModules
+        val shell = AttributionSource.Builder(android.os.Process.myUid()).setPackageName(SHELL).build()
+        val ctx = object : ContextWrapper(context) {
+            override fun getAttributionSource() = shell
+
+            // BluetoothManager takes its attribution from this.
+            override fun createDeviceContext(deviceId: Int): Context = this
+        }
+        return (BluetoothManager::class.java.getDeclaredConstructor(Context::class.java).newInstance(ctx)).adapter
+    }
+
+    override fun setPackageEnabled(pkg: String, on: Boolean) {
+        Log.i(TAG, "${if (on) "Enabling" else "Disabling"} $pkg")
+        run("pm", if (on) "enable" else "disable-user", "--user", "current", pkg)
     }
 
     override fun globalSetting(name: String): String =

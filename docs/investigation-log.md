@@ -10,6 +10,38 @@ one it says so; nothing is edited in place. For where things stand *now*, read
 
 Captures referenced by name are inventoried in [captures.md](captures.md).
 
+## 2026-12
+
+- **2026-12-17 (Android, Pixel 10 ↔ bench AUTO BOX, logcat): the unit gives each link about 35 s
+  to bring up iAP, whatever the phone does; reconnecting the device is what starts a new window.**
+  Three holds were tried with Android Auto disabled, each started by ending a session:
+
+  | Hold | Unit during the hold | Once released |
+  |---|---|---|
+  | iAP listener closed (no SDP record) | SDP lookup every 3.3 s, stops after ~30 s | Offers within 2 s if still looking; otherwise never |
+  | Accept and close at once | 12 retries ~3 s apart, stops after ~35 s | Never |
+  | Accept, never read | Sits on the channel; nothing more in 58 s | Never |
+
+  So Android can't hold a unit off indefinitely: there is no refusal (`accept()` only dequeues a
+  channel the stack already accepted; the stack runs in the Bluetooth process, so JNI can't reach
+  it), and every substitute runs into the same window. That window also explains
+  `iphone-first-pair.pklg`: the iPhone tore the RFCOMM multiplexer down *inside* the unit's retry
+  loop, so the unit's next retry rebuilt it. Doing the same on Android (dropping HFP/PBAP/MAP via
+  the shell so the multiplexer closes, link kept) closed the multiplexer every time but never got
+  an offer - the unit had already stopped retrying, and didn't even reconnect hands-free in over a
+  minute. Removed.
+
+  What works is a per-device `BluetoothDevice.disconnect()`/`connect()` through the shell server:
+  the bond survives (cycling the adapter kept losing it) and the unit offers iAP 2-4 s after the
+  link returns. Two other findings from the same sessions:
+  - The unit's channel can pass auth and then **re-send SYN mid-setup** (3 of 4 attempts in one
+    run). Ending the session there cost a relink each time; it is now renegotiated on the same
+    channel and identification re-run (`Iap2::resync`), which held up live. A re-SYN after the EA
+    session is up still ends the iAP2 link, though AirPlay was already under way and carried on.
+  - Wireless Android Auto opens an RFCOMM channel to the unit every 10-13 s, which keeps the
+    multiplexer up and the unit off iAP. Slipstream mode now disables Android Auto (`pm
+    disable-user`) while connecting to or connected to a CarPlay unit.
+
 ## 2026-08
 
 - **2026-08-12 (`logs/cfmoto-iphone.pcapng`, re-parsed): the bike gets HEVC from an iPhone and H264

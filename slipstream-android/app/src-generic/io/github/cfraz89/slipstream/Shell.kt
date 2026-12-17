@@ -137,17 +137,19 @@ object Shell {
         withService(Unit) { it.enableBluetooth() }
     }
 
-    /** Set while [cycleBluetooth] has it off. */
-    @Volatile var cyclingBluetooth = false
-        private set
-
-    fun cycleBluetooth(): Boolean = withService(false) {
-        cyclingBluetooth = true
+    /** Blocks up to ~15 s. */
+    fun reconnectDevice(address: String): Boolean = withService(false) {
         try {
-            it.cycleBluetooth()
-        } finally {
-            cyclingBluetooth = false
+            it.reconnectDevice(address)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Couldn't reconnect $address", e)
+            false
         }
+    }
+
+    /** False without the server. Blocks. */
+    fun setPackageEnabled(pkg: String, on: Boolean): Boolean = withService(false) {
+        it.setPackageEnabled(pkg, on)
         true
     }
 

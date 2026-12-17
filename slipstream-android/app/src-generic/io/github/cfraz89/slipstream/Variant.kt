@@ -147,7 +147,11 @@ object Variant {
 
     fun disconnect(device: BluetoothDevice) {}
 
-    fun cycleBluetooth() = Shell.cycleBluetooth()
+    /** [busy]: connecting to or connected to a CarPlay unit. */
+    fun carPlayBusy(context: Context, busy: Boolean) = AndroidAutoSwitch.update(context, busy)
+
+    /** Prompts the unit to offer a fresh iAP channel by reconnecting it. */
+    fun renewLink(device: BluetoothDevice) = Shell.reconnectDevice(device.address)
 
     /**
      * Apps get a placeholder address; the CFMOTO checks the real one in CarPlayAvailability. Cached

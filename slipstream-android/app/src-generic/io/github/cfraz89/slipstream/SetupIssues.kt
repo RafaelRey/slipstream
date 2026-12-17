@@ -70,8 +70,7 @@ enum class SetupIssue(val text: String) {
             context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
         }
 
-        /** Renewing a link counts as on. */
-        fun bluetoothOn(context: Context): Boolean = Shell.cyclingBluetooth ||
+        fun bluetoothOn(context: Context): Boolean =
             context.getSystemService(BluetoothManager::class.java).adapter?.isEnabled == true
 
         /** Android 17 hides the setting from apps, reading 0. */

@@ -479,6 +479,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                         RowSwitch(bar) { setSystemBar(it) }
                     }
                 }
+                if (AndroidAuto.installed(this@SettingsActivity)) AndroidAutoBetweenRow()
             } else if (AndroidAuto.installed(this@SettingsActivity)) {
                 AndroidAutoRow()
             }
@@ -621,14 +622,34 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     }
 
     @Composable
-    private fun AndroidAutoRow() {
-        val icon = remember {
-            try {
-                packageManager.getApplicationIcon(AndroidAuto.PACKAGE)
-            } catch (e: PackageManager.NameNotFoundException) {
-                null
-            }
+    private fun androidAutoIcon() = remember {
+        try {
+            packageManager.getApplicationIcon(AndroidAuto.PACKAGE)
+        } catch (e: PackageManager.NameNotFoundException) {
+            null
         }
+    }
+
+    @Composable
+    private fun AndroidAutoBetweenRow() {
+        val icon = androidAutoIcon()
+        val on = AndroidAutoSwitch.betweenOn(this)
+        ListItem(
+            checked = on,
+            onCheckedChange = {
+                AndroidAutoSwitch.setBetweenOn(this, it)
+                revision++
+            },
+            leadingContent = { PictureBadge(icon) },
+            supportingContent = { Text("Between CarPlay connections") },
+            trailingContent = { RowSwitch(on) },
+            colors = ListItemDefaults.onCard(),
+        ) { Text("Android Auto") }
+    }
+
+    @Composable
+    private fun AndroidAutoRow() {
+        val icon = androidAutoIcon()
         ListItem(
             onClick = { startActivity(AndroidAuto.settings()) },
             leadingContent = { PictureBadge(icon) },

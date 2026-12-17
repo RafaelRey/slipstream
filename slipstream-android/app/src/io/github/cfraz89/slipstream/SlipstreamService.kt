@@ -134,13 +134,15 @@ class SlipstreamService : Service() {
                     offer(unit)
                     return@setOnUnitLinked
                 }
+                // Before Android Auto's wireless setup takes a channel to it.
+                Variant.carPlayBusy(this, true)
                 gaveUpOn = null
                 waitingSince = now()
                 offerWait = OFFER_WAIT_MS
                 if (session == null) status("${shown(unit)} connected")
                 handler.postDelayed({
                     if (session == null && !blocked(unit)) {
-                        status("Calling ${shown(unit)}")
+                        status("Connecting to ${shown(unit)}")
                         bluetooth.dial(unit)
                     }
                 }, UNIT_DIAL_GRACE_MS)
@@ -148,6 +150,7 @@ class SlipstreamService : Service() {
         }
         bluetooth.setOnUnitUnlinked { unit ->
             if (offered.remove(unit.address.uppercase())) Variant.deviceWaiting(this, null, null)
+            if (session == null && gaveUpOn == null && !bluetooth.renewing) status(WAITING)
         }
         handler.post {
             bluetooth.start()
@@ -208,11 +211,10 @@ class SlipstreamService : Service() {
         if (session != null) return
         gaveUpOn = null
         cyclesLeft = MAX_CYCLES
-        waitingSince = now()
-        if (bluetooth.isLinked(unit) && !blocked(unit)) {
-            status("Calling ${shown(unit)}")
-            bluetooth.dial(unit)
-        }
+        offerWait = OFFER_WAIT_MS
+        // A unit that offered while disabled won't offer again on this link.
+        waitingSince = now() - offerWait
+        if (bluetooth.isLinked(unit)) renewLink(unit)
     }
 
     private fun disconnect() {
@@ -331,10 +333,15 @@ class SlipstreamService : Service() {
     private val watch = object : Runnable {
         override fun run() {
             handler.postDelayed(this, 2000)
+            val unit = bluetooth.headUnit()
+            Variant.carPlayBusy(
+                this@SlipstreamService,
+                session != null ||
+                    (unit != null && bluetooth.isLinked(unit) && Profiles.accepts(this@SlipstreamService, unit.address)),
+            )
             if (session != null) return
             // Linked before the service started, or still linked after a disconnect.
             bluetooth.linked()?.takeUnless { Profiles.accepts(this@SlipstreamService, it.address) }?.let { offer(it) }
-            val unit = bluetooth.headUnit()
             if (!Variant.canPage()) {
                 // Wait for the unit to link. One given up on waits for a relink or Retry.
                 val linked = unit != null && bluetooth.isLinked(unit)
@@ -371,23 +378,27 @@ class SlipstreamService : Service() {
     }
 
     /**
-     * For a linked unit that hasn't dialled iAP: cycles Bluetooth up to [MAX_CYCLES] times, so a
-     * non-CarPlay unit can't keep it cycling, then only dials.
+     * For a linked unit that hasn't dialled iAP: renews the link up to [MAX_CYCLES] times, so a
+     * non-CarPlay unit can't keep it renewing, then only dials.
      */
     private fun renewLink(unit: BluetoothDevice) {
         if (now() - waitingSince < offerWait) return
         waitingSince = now()
         if (blocked(unit)) return
         holdScanning()
-        if (cyclesLeft > 0) status("Renewing the link to ${shown(unit)}")
-        if (cyclesLeft > 0 && Variant.cycleBluetooth()) {
-            cyclesLeft--
-            status(WAITING)
-        } else {
-            status("Calling ${shown(unit)}")
+        offerWait = minOf(offerWait * 2, OFFER_WAIT_MAX_MS)
+        val dial = {
+            status("Connecting to ${shown(unit)}")
             bluetooth.dial(unit)
         }
-        offerWait = minOf(offerWait * 2, OFFER_WAIT_MAX_MS)
+        if (cyclesLeft == 0 || bluetooth.renewing) return dial()
+        status("Resetting connection to ${shown(unit)}")
+        bluetooth.renew(unit) { renewed ->
+            if (session != null) return@renew
+            if (!renewed) return@renew dial()
+            cyclesLeft--
+            status("Connecting to ${shown(unit)}")
+        }
     }
 
     private fun accept(socket: BluetoothSocket) {
@@ -457,6 +468,7 @@ class SlipstreamService : Service() {
             pendingRelink = null
             if (session != null) return@Runnable
             relinks.addLast(now())
+            status("Resetting connection to ${shown(unit)}")
             bluetooth.relink(unit)
         }
         pendingRelink = relink
@@ -502,6 +514,7 @@ class SlipstreamService : Service() {
             if (stopping != null) Profiles.disconnected(this)
             stopping?.stop()
             bluetooth.stop()
+            Variant.carPlayBusy(this, false)
             wifi.leave()
             // After the WiFi is released.
             Variant.onServiceDestroyed(this)

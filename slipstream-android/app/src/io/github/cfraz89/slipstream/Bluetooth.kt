@@ -329,11 +329,27 @@ class Bluetooth(
         device.createBond()
     }
 
+    /** While a [renew] has the unit's link down. */
+    @Volatile var renewing = false
+        private set
+
+    /** Off the main thread, which it can hold for seconds; [done] runs on it. */
+    fun renew(device: BluetoothDevice, done: (Boolean) -> Unit) {
+        renewing = true
+        Thread({
+            val renewed = Variant.renewLink(device)
+            handler.post {
+                renewing = false
+                done(renewed)
+            }
+        }, "slipstream-renew").start()
+    }
+
     /** So the head unit offers a fresh iAP channel. */
     fun relink(device: BluetoothDevice) {
         Log.i(TAG, "Relinking ${device.address}")
         when {
-            !Variant.canPage() -> Variant.cycleBluetooth()
+            !Variant.canPage() -> renew(device) {}
             Variant.isConnected(device) -> {
                 Variant.disconnect(device)
                 handler.postDelayed({ Variant.connect(device) }, 1000)

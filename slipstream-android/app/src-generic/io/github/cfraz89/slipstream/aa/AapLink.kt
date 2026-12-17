@@ -158,10 +158,33 @@ class AapLink(private val socket: Socket, context: Context) {
         return send(encrypted, encrypted.size)
     }
 
+    /** Asked once per silence between messages, e.g. to ping; false gives the connection up. */
+    var onQuiet: () -> Boolean = { false }
+
+    /** Android Auto falls silent while it waits on the phone's user, such as for a permission. */
+    private fun awaitHeader(): Boolean {
+        var asked = false
+        while (true) {
+            try {
+                socket.soTimeout = READ_TIMEOUT_MS
+                input.readFully(header, 0, 4)
+                return true
+            } catch (e: SocketTimeoutException) {
+                if (asked || !onQuiet()) {
+                    AaLog.w("Android Auto went quiet")
+                    return false
+                }
+                asked = true
+            } catch (e: IOException) {
+                return false
+            }
+        }
+    }
+
     /** Null when the connection is gone; unreadable messages are skipped. */
     fun read(): AapMessage? {
         while (true) {
-            if (!readFully(header, 4)) return null
+            if (!awaitHeader()) return null
             val channel = header[0].toInt()
             val flags = header[1].toInt()
             val length = AapMessage.getShort(header, 2)

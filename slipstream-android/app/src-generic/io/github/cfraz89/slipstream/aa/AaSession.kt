@@ -53,6 +53,7 @@ class AaSession(
             try {
                 if (link.handshake()) {
                     handshook = true
+                    link.onQuiet = { running && link.sendEncrypted(ping()) }
                     while (running) {
                         val message = link.read() ?: break
                         try {

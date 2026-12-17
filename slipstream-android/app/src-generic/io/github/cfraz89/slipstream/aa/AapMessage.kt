@@ -112,6 +112,11 @@ fun nightMode(night: Boolean) = AapMessage(
         .build(),
 )
 
+fun ping() = AapMessage(
+    Channel.CONTROL, Control.ControlMsgType.MESSAGE_PING_REQUEST_VALUE,
+    Control.PingRequest.newBuilder().setTimestamp(System.nanoTime()).build(),
+)
+
 fun byebye() = AapMessage(
     Channel.CONTROL, Control.ControlMsgType.MESSAGE_BYEBYE_REQUEST_VALUE,
     Control.ByeByeRequest.newBuilder().setReason(Control.ByeByeReason.USER_SELECTION).build(),

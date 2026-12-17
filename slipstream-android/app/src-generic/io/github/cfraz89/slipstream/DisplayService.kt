@@ -568,6 +568,22 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true) &&
         run("getprop", "persist.security.adbinput").trim() != "1"
 
+    override fun listening(port: Int): Boolean {
+        val local = ":%04X".format(port)
+        return listOf("/proc/net/tcp", "/proc/net/tcp6").any { path ->
+            try {
+                File(path).useLines { lines ->
+                    lines.drop(1).any { line ->
+                        val fields = line.trim().split(Regex("\\s+"))
+                        fields.size > 3 && fields[1].endsWith(local) && fields[3] == "0A"
+                    }
+                }
+            } catch (e: IOException) {
+                false
+            }
+        }
+    }
+
     override fun globalSetting(name: String): String =
         run("settings", "get", "global", name).trim()
 

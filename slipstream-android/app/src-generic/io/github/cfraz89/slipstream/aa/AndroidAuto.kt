@@ -28,6 +28,7 @@ import io.github.cfraz89.slipstream.Mappings
 import io.github.cfraz89.slipstream.Presses
 import io.github.cfraz89.slipstream.Profiles
 import io.github.cfraz89.slipstream.ScreenStream
+import io.github.cfraz89.slipstream.Shell
 import io.github.cfraz89.slipstream.Variant
 import io.github.cfraz89.slipstream.aa.proto.Control.Service.MediaSinkService.VideoConfiguration
 import java.io.IOException
@@ -70,13 +71,18 @@ object AndroidAuto {
     }
 
     /**
-     * From the last connection attempt; null before any. Never probed: an unused connection leaves
-     * the server refusing more until restarted.
+     * From the socket table, else the last connection attempt. Never by connecting: an unused
+     * connection jams the server until restarted.
      */
     fun serverFound(context: Context): Boolean? {
+        Shell.listening(PORT)?.let { return it }
         val prefs = Profiles.global(context)
         return if (prefs.contains(SERVER_FOUND)) prefs.getBoolean(SERVER_FOUND, false) else null
     }
+
+    /** No head unit server on the last attempt of a live session; for the phone remote. */
+    var missing by mutableStateOf(false)
+        private set
 
     private const val SERVER_FOUND = "aa_server_found"
 
@@ -152,9 +158,11 @@ object AndroidAuto {
                         AaLog.i("Connected to Android Auto's head unit server")
                         tries = 0
                         found(context, true)
+                        missing = false
                     } catch (e: IOException) {
                         socket.close()
                         found(context, false)
+                        missing = true
                         notice(
                             "Android Auto isn't ready",
                             "Start Android Auto's head unit server on the phone: in Android Auto's settings, tap " +
@@ -187,6 +195,7 @@ object AndroidAuto {
         }
         context.getSystemService(NotificationManager::class.java).cancel(STUCK_ID)
         stuck = false
+        missing = false
     }
 
     /** Draws once per heading, so a retry loop doesn't redraw it every pass. */

@@ -654,10 +654,16 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 }
             },
         )
-        if (AndroidAuto.stuck && !preview) {
+        val aaProblem = when {
+            preview -> null
+            AndroidAuto.stuck -> "Android Auto is stuck. Stop and start its head unit server."
+            AndroidAuto.missing -> "Android Auto's head unit server isn't running. Start it from its settings."
+            else -> null
+        }
+        if (aaProblem != null) {
             Box(Modifier.padding(horizontal = 16.dp)) {
                 Notice(
-                    "Android Auto is stuck. Stop and start its head unit server.", "Open",
+                    aaProblem, "Open",
                     icon = UiR.drawable.ic_sl_warning, top = 0.dp,
                 ) {
                     startActivity(AndroidAuto.settings().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

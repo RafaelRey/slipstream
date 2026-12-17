@@ -222,6 +222,15 @@ object Shell {
         }
     }
 
+    /** Null without the server. */
+    fun listening(port: Int): Boolean? = withService(null) { s ->
+        try {
+            s.listening(port)
+        } catch (e: RuntimeException) {
+            null
+        }
+    }
+
     fun bluetoothAddress(): String? =
         withService(null) { s -> s.bluetoothAddress()?.takeIf { MAC.matches(it) } }
 

@@ -103,6 +103,9 @@ interface IDisplayService {
     /** True where the system refuses the shell's injected touches and keys. */
     boolean inputBlocked() = 38;
 
+    /** Whether anything listens on the TCP port, on any address. */
+    boolean listening(int port) = 39;
+
     /** Shizuku's teardown call. */
     void destroy() = 16777114;
 }

@@ -164,8 +164,6 @@ fun DeviceSettings(
                     setDeviceEnabled(context, device, it)
                     onChange()
                 },
-                leadingContent = { GlyphBadge(if (device.enabled) UiR.drawable.ic_sl_check else UiR.drawable.ic_sl_close) },
-                supportingContent = { Text(if (device.enabled) "Connects when in range" else "Won't connect") },
                 trailingContent = { RowSwitch(device.enabled) },
                 colors = ListItemDefaults.onCard(),
             ) { Text("Enabled") }

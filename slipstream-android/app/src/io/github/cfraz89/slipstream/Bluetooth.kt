@@ -40,6 +40,9 @@ class Bluetooth(
 
         private const val RELISTEN_DELAY_MS = 2000L
         private const val LAST_UNIT = "last_unit"
+
+        /** The last unit to link, kept across restarts. */
+        fun lastUnit(context: Context): String? = Profiles.global(context).getString(LAST_UNIT, null)
         private const val RELISTEN_OFF_MS = 100L
         const val DISCOVERY_INTERVAL_MS = 15000L
         private const val PROBE_WAIT_MS = 10000L
@@ -216,7 +219,7 @@ class Bluetooth(
         lastLinked?.takeIf(::accepted)?.let { return it }
         val bonded = adapter.bondedDevices.filter(::accepted)
         // A unit drops Bluetooth once CarPlay is on WiFi.
-        val last = Profiles.global(context).getString(LAST_UNIT, null)
+        val last = lastUnit(context)
         return bonded.firstOrNull { it.address == last } ?: bonded.firstOrNull { inProfile(it) } ?:
             bonded.firstOrNull { isTarget(it) }
     }

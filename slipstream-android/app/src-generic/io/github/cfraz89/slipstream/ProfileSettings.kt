@@ -237,6 +237,9 @@ fun DeviceSettings(
                 }
             }
         }
+        Section("Display") {
+            SectionCard(MaterialTheme.colorScheme.surfaceContainer) { DeviceDisplay(context, device) }
+        }
         SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
             SwitchgearRow(context, device)
         }

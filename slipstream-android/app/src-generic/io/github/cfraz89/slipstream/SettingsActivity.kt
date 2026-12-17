@@ -122,7 +122,6 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         REMOTE("Phone Remote", R.drawable.ic_sl_phone),
         HOME("Home screen", R.drawable.ic_sl_home),
         SYSTEM_BAR("System bar", R.drawable.ic_sl_screen),
-        DISPLAY("Display", R.drawable.ic_sl_text_size),
     }
 
     private var nav: NavHostController? = null
@@ -483,7 +482,6 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
             } else if (AndroidAuto.installed(this@SettingsActivity)) {
                 AndroidAutoRow()
             }
-            SectionRow(Section.DISPLAY, if (slipstream) "Scale and video insets" else "Video insets")
         }
     }
 
@@ -523,12 +521,6 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 WidgetsCard(this) { revision++ }
             }
             Section.SYSTEM_BAR -> SystemBarCard()
-            Section.DISPLAY -> {
-                SectionCard(card) {
-                    if (SlipstreamMode.isOn(this@SettingsActivity)) ScaleRow { revision++ }
-                    VideoInsetsRow { revision++ }
-                }
-            }
         }
     }
 

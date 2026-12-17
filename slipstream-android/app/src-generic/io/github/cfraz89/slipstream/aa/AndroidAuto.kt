@@ -87,7 +87,7 @@ object AndroidAuto {
     /** Reconnects whenever its session ends, until the returned Runnable runs. */
     @Synchronized
     fun open(context: Context, width: Int, height: Int, target: Surface): Runnable {
-        val g = geometry(width, height)
+        val g = geometry(width, height, ScreenStream.scale(context))
         geometry = g
         val app = context.applicationContext
         wakeLock = app.getSystemService(PowerManager::class.java)
@@ -295,8 +295,8 @@ object AndroidAuto {
         started.start()
     }
 
-    /** The coded frame and margins that crop it to the view's shape, at 480dp across the short side. */
-    private fun geometry(width: Int, height: Int): AaGeometry {
+    /** The coded frame and margins that crop it to the view's shape, at 480dp across the short side at 100% [scale]. */
+    private fun geometry(width: Int, height: Int, scale: Int): AaGeometry {
         val portrait = height > width
         val (frameWidth, frameHeight) = if (portrait) 720 to 1280 else 1280 to 720
         val aspect = width.toFloat() / height
@@ -311,7 +311,7 @@ object AndroidAuto {
             if (portrait) VideoConfiguration.VideoCodecResolutionType._720x1280 else VideoConfiguration.VideoCodecResolutionType._1280x720,
             frameWidth, frameHeight,
             frameWidth - contentWidth, frameHeight - contentHeight,
-            minOf(contentWidth, contentHeight) * 160 / ScreenStream.SMALLEST_WIDTH_DP,
+            minOf(contentWidth, contentHeight) * 160 / ScreenStream.SMALLEST_WIDTH_DP * scale / 100,
         )
     }
 

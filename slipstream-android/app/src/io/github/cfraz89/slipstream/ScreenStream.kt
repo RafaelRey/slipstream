@@ -68,10 +68,18 @@ class ScreenStream(
         /** Legacy absolute density, overridden by [KEY_SCALE]. */
         const val KEY_DENSITY = "density"
 
-        fun density(context: Context, viewWidth: Int, viewHeight: Int): Int {
+        /** [address]'s [KEY_SCALE], ignoring the legacy density. */
+        fun scale(context: Context, address: String? = UnitSettings.current(context)): Int =
+            UnitSettings.get(context, address, KEY_SCALE, "").toIntOrNull() ?: 100
+
+        /** [scale] overrides [address]'s setting. */
+        fun density(
+            context: Context, viewWidth: Int, viewHeight: Int,
+            address: String? = UnitSettings.current(context), scale: Int? = null,
+        ): Int {
             val automatic = maxOf(120, minOf(viewWidth, viewHeight) * 160 / SMALLEST_WIDTH_DP)
-            Variant.setting(context, KEY_SCALE, "").toIntOrNull()?.let { return automatic * it / 100 }
-            return Variant.setting(context, KEY_DENSITY, "").toIntOrNull() ?: automatic
+            (scale ?: UnitSettings.get(context, address, KEY_SCALE, "").toIntOrNull())?.let { return automatic * it / 100 }
+            return UnitSettings.get(context, address, KEY_DENSITY, "").toIntOrNull() ?: automatic
         }
 
         /**
@@ -312,7 +320,9 @@ class ScreenStream(
             closeDisplay = null
             r.crop(1f, 1f)
             // A fresh surface: Android Auto's decoder may still hold the last one.
-            closeDisplay = Variant.openDisplay(context, viewWidth, viewHeight, density, r.newInputSurface())
+            // Fresh, for a scale changed since.
+            val now = density(context, viewWidth, viewHeight)
+            closeDisplay = Variant.openDisplay(context, viewWidth, viewHeight, now, r.newInputSurface())
         }
         // Set before opening: Android Auto crops through it on connect.
         current = this

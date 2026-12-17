@@ -98,8 +98,11 @@ object PreviewDisplay {
 
     class Open(val close: Runnable, val touch: Touch)
 
-    /** [context]'s profile into [out]; null without the service. On [worker]. */
-    fun open(context: Context, out: Surface, width: Int, height: Int): Open? {
+    /**
+     * [context]'s profile into [out], at the scale of its head unit this size, or [scale]; null
+     * without the service. On [worker].
+     */
+    fun open(context: Context, out: Surface, width: Int, height: Int, scale: Int? = null): Open? {
         val bar = SystemBar.height(context, width, height)
         val padding = SystemBar.padding(context, width, height)
         val displayHeight = height - bar
@@ -110,7 +113,8 @@ object PreviewDisplay {
             60,
         )
         LauncherPreview.profile = Profiles.currentId(context)
-        val density = ScreenStream.density(context, width, displayHeight)
+        val address = previewScreens(context, Profiles.currentId(context)).firstOrNull { it.size == width to height }?.address
+        val density = ScreenStream.density(context, width, displayHeight, address, scale)
         val close = Variant.openPreview(context, width, displayHeight, density, relay.start())
         if (close == null) {
             relay.stop()
@@ -486,7 +490,13 @@ object DisplayStills {
         return still
     }
 
-    private fun capture(context: Context, id: String, panel: Pair<Int, Int>): Bitmap? {
+    /** At [scale], not kept. Null without the display server. Blocks. */
+    fun atScale(context: Context, id: String, panel: Pair<Int, Int>, scale: Int): Bitmap? {
+        cancelled = false
+        return PreviewDisplay.worker.submit<Bitmap?> { capture(context, id, panel, scale) }.get()
+    }
+
+    private fun capture(context: Context, id: String, panel: Pair<Int, Int>, scale: Int? = null): Bitmap? {
         if (cancelled) return null
         val (width, height) = panel
         val reader = ImageReader.newInstance(
@@ -501,7 +511,7 @@ object DisplayStills {
         val onDrawn: (String) -> Unit = { if (it == id) drawn.countDown() }
         LauncherPreview.drawn += onDrawn
         Log.i(TAG, "Opening $id")
-        val opened = PreviewDisplay.open(context, reader.surface, width, height)
+        val opened = PreviewDisplay.open(context, reader.surface, width, height, scale)
         if (opened == null) {
             LauncherPreview.drawn -= onDrawn
             waiting = null

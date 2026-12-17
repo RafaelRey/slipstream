@@ -497,7 +497,8 @@ object DisplayStills {
     }
 
     private fun capture(context: Context, id: String, panel: Pair<Int, Int>, scale: Int? = null): Bitmap? {
-        if (cancelled) return null
+        // The launcher runs once; a session's display keeps it.
+        if (cancelled || Session.current != null) return null
         val (width, height) = panel
         val reader = ImageReader.newInstance(
             width, height, PixelFormat.RGBA_8888, 3,

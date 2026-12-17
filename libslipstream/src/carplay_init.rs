@@ -108,6 +108,8 @@ fn group_string(data: &[u8], id: ParameterId) -> Option<String> {
 }
 
 const DEFAULT_AIRPLAY_PORT: u16 = 7000;
+/// An accessory that keeps re-SYNing is better off with a fresh channel.
+const MAX_RESYNCS: u8 = 3;
 
 /// The WiFi config carries the Bluetooth address, as an iPhone's does, not the WiFi MAC.
 #[derive(Debug, Clone)]
@@ -135,6 +137,7 @@ pub struct CarplayInit<S: Stream> {
     /// One retry at the other length: a certificate can misstate its coprocessor's digest.
     challenge_retried: bool,
     ready_tx: Option<oneshot::Sender<()>>,
+    resyncs: u8,
     /// After this, losing the link is the expected ending.
     handover: CancellationToken,
 }
@@ -158,6 +161,7 @@ impl<S: Stream> CarplayInit<S> {
             challenge_len: 0,
             challenge_retried: false,
             ready_tx: Some(ready_tx),
+            resyncs: 0,
             handover,
         }
     }
@@ -192,8 +196,20 @@ impl<S: Stream> CarplayInit<S> {
                         Err(e) => return Err(e),
                     };
                     if packet.header.control.syn {
-                        tracing::warn!("Accessory re-sent SYN mid-session; restarting");
-                        return Err(Iap2Error::LinkReset);
+                        // Before the EA session is up nothing depends on the old link.
+                        if self.ready_tx.is_none() || self.resyncs == MAX_RESYNCS {
+                            tracing::warn!("Accessory re-sent SYN mid-session; ending");
+                            return Err(Iap2Error::LinkReset);
+                        }
+                        self.resyncs += 1;
+                        tracing::warn!("Accessory re-sent SYN mid-session; renegotiating");
+                        self.iap2.resync(packet).await?;
+                        self.phase = SessionPhase::Auth;
+                        self.accepted_messages.clear();
+                        self.challenge_len = 0;
+                        self.challenge_retried = false;
+                        self.do_identification().await?;
+                        continue;
                     }
                     if let Err(e) = self.dispatch_packet(packet).await {
                         tracing::warn!("Dispatch error: {e}");

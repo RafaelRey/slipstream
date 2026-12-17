@@ -6,7 +6,7 @@ use crate::{
     error::Iap2Error,
     iap2::{Iap2, LINK_SESSION_ID, Stream},
     link::LinkParams,
-    packet::ControlByte,
+    packet::{ControlByte, Packet},
     stream::{SessionTable, SessionType, SynPayload},
 };
 use tap::prelude::*;
@@ -40,7 +40,19 @@ impl<S: Stream> Syn<'_, S> {
         let (packet, _) = tokio::time::timeout(Duration::from_secs(5), self.0.receive_raw())
             .await
             .map_err(|_| Iap2Error::Timeout(String::from("Timeout waiting for SYN")))??;
+        self.handshake(packet).await
+    }
 
+    /// Completes the handshake for a SYN already taken off the link.
+    pub async fn answer(&self, packet: Packet) -> Result<SessionTable, Iap2Error> {
+        let mut link = self.0.link.lock().await;
+        link.reset();
+        link.accept_rx(packet.header.seq);
+        drop(link);
+        self.handshake(packet).await
+    }
+
+    async fn handshake(&self, packet: Packet) -> Result<SessionTable, Iap2Error> {
         if !packet.header.control.syn || packet.header.control.ack {
             return Err(Iap2Error::UnexpectedPacket(
                 String::from("Expected SYN (not SYN+ACK)"),

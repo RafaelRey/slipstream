@@ -133,6 +133,14 @@ impl<S: Stream> Iap2<S> {
         Ok(iap2)
     }
 
+    /// Renegotiates the link on this channel from a SYN that arrived mid-session.
+    pub async fn resync(&self, syn: Packet) -> Result<(), Iap2Error> {
+        self.tx_queue.lock().await.clear();
+        let table = Syn(self).answer(syn).await?;
+        *self.session_table.lock().await = table;
+        Ok(())
+    }
+
     /// False on a channel with no iAP session behind it.
     pub(crate) fn heard_from_peer(&self) -> bool {
         self.heard_from_peer.load(Ordering::Relaxed)
@@ -533,6 +541,56 @@ mod tests {
         let params = iap2.link.lock().await.params;
         assert_eq!(params.max_outstanding, 127);
         assert_eq!(params.max_cumack, 6);
+    }
+
+    #[tokio::test]
+    async fn a_mid_session_syn_is_answered_on_the_same_link() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let (ours, mut theirs) = tokio::io::duplex(1024);
+        let iap2 = Iap2::wrap(ours);
+        // An old session: something received, something unacknowledged.
+        iap2.link.lock().await.accept_rx(0x10);
+        iap2.send_packet(ControlByte::with_ack(), 2, control_payload())
+            .await
+            .unwrap();
+        let mut stale = [0u8; 128];
+        let _ = theirs.read(&mut stale).await.unwrap();
+
+        let (Frame::Iap2(syn), _) =
+            Frame::read(&hex("ff5a001780a8000068017fffff07d003e81e0601000299")).unwrap()
+        else {
+            panic!("expected an iAP2 packet");
+        };
+        let peer = tokio::spawn(async move {
+            let mut buf = [0u8; 128];
+            let n = theirs.read(&mut buf).await.unwrap();
+            let (Frame::Iap2(reply), _) = Frame::read(&buf[..n]).unwrap() else {
+                panic!("expected an iAP2 packet");
+            };
+            let ack = Packet::new(
+                ControlByte::with_ack(),
+                0xa8,
+                reply.header.seq,
+                0,
+                Vec::new(),
+            );
+            theirs
+                .write_all(&Frame::Iap2(ack).to_bytes().unwrap())
+                .await
+                .unwrap();
+            reply
+        });
+
+        iap2.resync(syn)
+            .await
+            .expect("the handshake should complete");
+        let reply = peer.await.unwrap();
+
+        assert!(reply.header.control.syn && reply.header.control.ack);
+        assert_eq!(reply.header.ack, 0xa8);
+        assert_eq!(iap2.link.lock().await.in_flight(), 0);
+        assert_eq!(iap2.control_session_id().await.unwrap(), 1);
     }
 
     #[tokio::test]

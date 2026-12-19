@@ -103,6 +103,14 @@ interface IDisplayService {
     /** Packages of the display's app tasks, top first; Slipstream's own are left out. */
     String[] recentApps() = 41;
 
+    /**
+     * Keeps tasks on the display within {@code apps} (left, top, right, bottom), except
+     * {@code home} ("pkg/class"), which fills the display and takes focus only on top. Empty
+     * {@code apps} gives apps the whole display. Going home opens each of {@code docked}
+     * (packages) over it in its rect, four ints each in {@code docks}, until it is switched to.
+     */
+    void setBounds(in int[] apps, String home, in int[] docks, in String[] docked) = 42;
+
     /** Shizuku's teardown call. */
     void destroy() = 16777114;
 }

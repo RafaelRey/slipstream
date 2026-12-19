@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
+import io.github.cfraz89.slipstream.launcher.ShortcutStore
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -471,6 +472,16 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
             SectionRow(Section.REMOTE, "Controls and display")
             if (slipstream) {
                 SectionRow(Section.HOME, "App, launcher and widgets")
+                ListItem(
+                    onClick = { startActivity(Profiles.editing(this@SettingsActivity, Intent(this@SettingsActivity, ShortcutsActivity::class.java))) },
+                    leadingContent = { GlyphBadge(R.drawable.ic_sl_shortcuts) },
+                    supportingContent = {
+                        val count = ShortcutStore.all(this@SettingsActivity).size
+                        Text(if (count == 1) "1 app" else "$count apps")
+                    },
+                    trailingContent = { Chevron() },
+                    colors = ListItemDefaults.onCard(),
+                ) { Text("Shortcuts") }
                 val bar = SystemBar.isOn(this@SettingsActivity)
                 SectionRow(Section.SYSTEM_BAR, "Navigation and status bar") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -480,7 +491,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                     }
                 }
                 val taskbar = Taskbar.isOn(this@SettingsActivity)
-                SectionRow(Section.TASKBAR, "All apps and open apps") {
+                if (Variant.barsInDisplay(this@SettingsActivity)) SectionRow(Section.TASKBAR, "All apps and open apps") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Chevron()
                         VerticalDivider(Modifier.height(32.dp).padding(horizontal = 12.dp))
@@ -527,14 +538,12 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 SectionCard(card) { RemoteDim.SettingsRows { revision++ } }
             }
             Section.HOME -> {
-                SectionCard(card) { OnConnectRow() }
-                Heading("Launcher")
                 LauncherCard(this) { revision++ }
                 Heading("Widgets")
                 WidgetsCard(this) { revision++ }
             }
             Section.SYSTEM_BAR -> SystemBarCard()
-            Section.TASKBAR -> SectionCard(card) { TaskbarEdgeRow(Taskbar.isOn(this@SettingsActivity)) { revision++ } }
+            Section.TASKBAR -> SectionCard(card) { TaskbarEdgeRow(Taskbar.isOn(this@SettingsActivity)) }
         }
     }
 

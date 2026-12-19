@@ -35,6 +35,17 @@ import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -44,7 +55,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
@@ -58,8 +68,6 @@ import kotlin.math.PI
 import kotlin.math.sin
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.rememberScrollState
@@ -69,14 +77,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Column
@@ -135,7 +135,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.window.Dialog
 import io.github.cfraz89.slipstream.aa.AndroidAuto
 import io.github.cfraz89.slipstream.ui.R as UiR
-import io.github.cfraz89.slipstream.launcher.R as LauncherR
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -144,7 +143,6 @@ import androidx.compose.material3.LoadingIndicator
 import kotlinx.coroutines.delay
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
@@ -192,6 +190,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         private const val SPLASH_MS = 1_000L
         private const val UPDATE_POLL_MS = 100L
         private const val KEYCODE_HOME = 3
+        private const val HOME_POLL_MS = 1_000L
 
         private const val EXTRA_PREVIEW = "io.github.cfraz89.slipstream.remote.PREVIEW"
 
@@ -231,15 +230,11 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
 
     private var rows by mutableStateOf(emptyList<List<RemoteControl>>())
     private var layout by mutableStateOf(RemoteLayout(emptyList()))
-    /** The head unit launcher's shortcut slots, null where empty. */
-    private var slots by mutableStateOf(emptyList<AppEntry?>())
-    private var columns by mutableStateOf(Prefs.DEFAULT_COLUMNS)
+    private var shortcuts by mutableStateOf(emptyList<AppEntry>())
     private var allApps by mutableStateOf(appsCache.orEmpty())
     private var drawerOpen by mutableStateOf(false)
-    /** Null when the drawer opens apps instead. */
-    private var pickingSlot by mutableStateOf<Int?>(null)
-    /** Index and label. */
-    private var slotMenu by mutableStateOf<Pair<Int, String>?>(null)
+    /** The head unit shows home; polled. */
+    private var atHome by mutableStateOf(false)
     private val shortcutsChanged: () -> Unit = {
         if (!background.isShutdown) background.execute { refreshLauncher() }
     }
@@ -315,6 +310,19 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
             appsCache = apps
             main.post { allApps = apps }
         }
+        main.post(pollHome)
+    }
+
+    private val pollHome = object : Runnable {
+        override fun run() {
+            if (!preview && !background.isShutdown) {
+                background.execute {
+                    val home = Variant.topPackage() == Variant.APP_ID
+                    main.post { atHome = home }
+                }
+            }
+            main.postDelayed(this, HOME_POLL_MS)
+        }
     }
 
     private fun refreshProfile() {
@@ -329,14 +337,8 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
 
     /** Background thread. */
     private fun refreshLauncher() {
-        val width = Prefs.columns(this)
-        val entries = (0 until Prefs.slotCount(this)).map { index ->
-            ShortcutStore.get(this, index)?.let { AppRepository.entryFor(this, it) }
-        }
-        main.post {
-            columns = width
-            slots = entries
-        }
+        val entries = RemoteScene.shortcuts(this)
+        main.post { shortcuts = entries }
     }
 
     private val showsApps get() = rows.any { RemoteControl.APPS in it } && SlipstreamMode.isOn(this)
@@ -347,6 +349,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     }
 
     override fun onPause() {
+        main.removeCallbacks(pollHome)
         dim.stop()
         super.onPause()
     }
@@ -375,6 +378,11 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
 
     private fun send(code: Int, down: Boolean) {
         if (preview) return
+        // As the head unit's bar does: home's home key opens the app drawer.
+        if (code == KEYCODE_HOME && atHome) {
+            if (!down) background.execute { Variant.allApps() }
+            return
+        }
         background.execute { Variant.remote(this, code, down) }
     }
 
@@ -482,7 +490,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 ) {
                     AllApps()
                 }
-                slotMenu?.let { (index, label) -> SlotMenu(index, label) }
                 ask?.let { AskDialog(it) }
                 help?.let { SlipstreamTheme { HelpScreen(it) { help = null } } }
                 EncoderNotice()
@@ -517,32 +524,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         }
     }
 
-    private fun pick(index: Int) {
-        pickingSlot = index
-        drawerOpen = true
-    }
-
-    /** Matches the launcher's long-press menu. */
-    @Composable
-    private fun SlotMenu(index: Int, label: String) {
-        AlertDialog(
-            onDismissRequest = { slotMenu = null },
-            title = { Text(label) },
-            confirmButton = {
-                TextButton(onClick = {
-                    slotMenu = null
-                    pick(index)
-                }) { Text(stringResource(LauncherR.string.change_app)) }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    slotMenu = null
-                    ShortcutStore.clear(this, index)
-                }) { Text(stringResource(LauncherR.string.remove_shortcut)) }
-            },
-        )
-    }
-
     @Composable
     private fun AskDialog(question: Ask) {
         AlertDialog(
@@ -564,20 +545,10 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         )
     }
 
-    private fun closeDrawer() {
-        drawerOpen = false
-        pickingSlot = null
-    }
-
-    private fun choose(entry: AppEntry) {
-        val slot = pickingSlot
-        if (slot != null) ShortcutStore.set(this, slot, entry.component) else open(entry)
-        closeDrawer()
-    }
-
+    /** Opens on the head unit. */
     @Composable
     private fun AllApps() {
-        BackHandler { closeDrawer() }
+        BackHandler { drawerOpen = false }
         Column(
             Modifier
                 .fillMaxSize()
@@ -588,16 +559,13 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         ) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(48.dp).tappable(CircleShape) { closeDrawer() },
+                    Modifier.size(48.dp).tappable(CircleShape) { drawerOpen = false },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(painterResource(R.drawable.ic_sl_close), "Close", tint = onSurface, modifier = Modifier.size(24.dp))
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    if (pickingSlot != null) stringResource(LauncherR.string.pick_an_app) else "All apps",
-                    style = hudText(22.sp, FontWeight.SemiBold, onSurface),
-                )
+                Text("All apps", style = hudText(22.sp, FontWeight.SemiBold, onSurface))
             }
             val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             LazyVerticalGrid(
@@ -606,7 +574,10 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
                 items(allApps, key = { it.component.flattenToString() }) { entry ->
-                    AppCell(tones, entry.icon, entry.label, APP_ICON) { choose(entry) }
+                    AppCell(tones, entry.icon, entry.label, APP_ICON) {
+                        open(entry)
+                        drawerOpen = false
+                    }
                 }
             }
         }
@@ -616,11 +587,10 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     @Composable
     private fun Controls(shared: Shared) {
         val scene = RemoteScene(
-            tones, rows, layout, slots, columns, showsApps,
+            tones, rows, layout, shortcuts, showsApps,
             press = if (preview) null else ::send,
             openApp = ::open,
-            appMenu = { index, entry -> slotMenu = index to entry.label },
-            pickSlot = ::pick,
+            atHome = atHome,
             allApps = { drawerOpen = true },
         )
         RemoteControls(scene, Modifier.fillMaxSize().background(surface).safeDrawingPadding()) {

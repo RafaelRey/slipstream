@@ -64,12 +64,12 @@ import androidx.compose.ui.unit.sp
 import io.github.cfraz89.slipstream.launcher.AppEntry
 import io.github.cfraz89.slipstream.launcher.AppRepository
 import io.github.cfraz89.slipstream.launcher.Prefs
+import io.github.cfraz89.slipstream.launcher.ShortcutGrid
 import io.github.cfraz89.slipstream.launcher.ShortcutStore
 import io.github.cfraz89.slipstream.launcher.hudCaption
 import io.github.cfraz89.slipstream.launcher.hudText
 import io.github.cfraz89.slipstream.launcher.tappable
 import io.github.cfraz89.slipstream.ui.R as UiR
-import io.github.cfraz89.slipstream.launcher.R as LauncherR
 
 /** The phone remote's colours, always dark (res/values-night). */
 class RemoteTones(context: Context) {
@@ -97,27 +97,28 @@ class RemoteScene(
     val tones: RemoteTones,
     val rows: List<List<RemoteControl>>,
     val layout: RemoteLayout,
-    val slots: List<AppEntry?>,
-    val columns: Int,
+    val shortcuts: List<AppEntry>,
     val showsApps: Boolean,
     val press: RemotePress? = null,
     val openApp: (AppEntry) -> Unit = {},
-    val appMenu: (Int, AppEntry) -> Unit = { _, _ -> },
-    val pickSlot: (Int) -> Unit = {},
+    /** The head unit shows home, where its home key opens the app drawer instead. */
+    val atHome: Boolean = false,
+    /** Opens the phone's app drawer. */
     val allApps: () -> Unit = {},
 ) {
     companion object {
         /** [context]'s profile, inert. Slow: loads app icons. */
         fun load(context: Context, tones: RemoteTones): RemoteScene {
             val rows = RemoteControl.rows(context)
-            val slots = (0 until Prefs.slotCount(context)).map { index ->
-                ShortcutStore.get(context, index)?.let { AppRepository.entryFor(context, it) }
-            }
             return RemoteScene(
-                tones, rows, RemoteLayout.load(context), slots, Prefs.columns(context),
+                tones, rows, RemoteLayout.load(context), shortcuts(context),
                 rows.any { RemoteControl.APPS in it } && SlipstreamMode.isOn(context),
             )
         }
+
+        /** In order, past any uninstalled. Slow. */
+        fun shortcuts(context: Context): List<AppEntry> =
+            ShortcutStore.all(context).mapNotNull { AppRepository.entryFor(context, it) }
     }
 }
 
@@ -226,16 +227,26 @@ private fun RemoteRows(scene: RemoteScene, modifier: Modifier, withApps: Boolean
     val shown = scene.rows.map { row -> row.filter { it != RemoteControl.APPS || withApps } }.filter { it.isNotEmpty() }
     // Shrinks to the height that's left: the launcher, or without it the d-pad.
     val flexes = if (shown.any { RemoteControl.APPS in it }) RemoteControl.APPS else RemoteControl.REMOTE
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = EvenGaps(MODULE_GAP)) {
-        for (row in shown) {
-            val flexible = flexes in row
-            Row(
-                (if (flexible) Modifier.weight(1f, fill = false) else Modifier).fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(MODULE_GAP),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                for (control in row) {
-                    BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.Center) { Tile(scene, control, maxWidth) }
+    BoxWithConstraints(modifier) {
+        // The shortcuts take no more than a row's share, paging past it.
+        val share = (maxHeight - MODULE_GAP * (shown.size - 1)) / shown.size.coerceAtLeast(1)
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = EvenGaps(MODULE_GAP)) {
+            for (row in shown) {
+                val flexible = flexes in row
+                Row(
+                    (if (flexible) Modifier.weight(1f, fill = false) else Modifier).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(MODULE_GAP),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    for (control in row) {
+                        BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            if (control == RemoteControl.APPS) {
+                                RemoteLauncher(scene, Modifier.fillMaxWidth().heightIn(max = share), compact = true)
+                            } else {
+                                Tile(scene, control, maxWidth)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -247,12 +258,17 @@ private fun RemoteRows(scene: RemoteScene, modifier: Modifier, withApps: Boolean
 private fun Tile(scene: RemoteScene, control: RemoteControl, width: Dp) {
     val tones = scene.tones
     when (control) {
-        RemoteControl.APPS -> RemoteLauncher(scene, Modifier.fillMaxWidth())
+        // Sized by [RemoteRows].
+        RemoteControl.APPS -> {}
         RemoteControl.NAV -> {
             val size = minOf(NAV_MAX, (width - 20.dp) / 2)
             Row(horizontalArrangement = Arrangement.spacedBy(size * 0.18f)) {
                 KeyButton(scene, KeyEvent.KEYCODE_BACK, R.drawable.ic_sl_nav_back, "Back", size, tones.tertiaryContainer, tones.onTertiaryContainer)
-                KeyButton(scene, KeyEvent.KEYCODE_HOME, R.drawable.ic_sl_nav_home, "Home", size, tones.tertiaryContainer, tones.onTertiaryContainer)
+                KeyButton(
+                    scene, KeyEvent.KEYCODE_HOME,
+                    if (scene.atHome) R.drawable.ic_sl_apps else R.drawable.ic_sl_nav_home, if (scene.atHome) "All apps" else "Home",
+                    size, tones.tertiaryContainer, tones.onTertiaryContainer,
+                )
             }
         }
         RemoteControl.MEDIA -> {
@@ -333,68 +349,28 @@ private fun KeyButton(
     }
 }
 
-/** Mirrors the head unit launcher's grid and taskbar. */
+/** All apps, then the head unit launcher's shortcuts. */
 @Composable
-private fun RemoteLauncher(scene: RemoteScene, modifier: Modifier) {
+private fun RemoteLauncher(scene: RemoteScene, modifier: Modifier, compact: Boolean = false) {
     val tones = scene.tones
-    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
-        val width = scene.columns.coerceAtLeast(1)
-        val rows = scene.slots.chunked(width)
-        val rowCount = rows.size.coerceAtLeast(1)
-        val gridHeight = maxHeight - TASKBAR - TASKBAR_GAP - ROW_GAP * (rowCount - 1)
-        val cellHeight = gridHeight / rowCount
-        val icon = minOf(maxWidth / width * 0.6f, cellHeight - 40.dp, 72.dp).coerceAtLeast(28.dp)
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ROW_GAP)) {
-                rows.forEachIndexed { r, row ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        row.forEachIndexed { c, entry ->
-                            val index = r * width + c
-                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                if (entry == null) {
-                                    Box(
-                                        Modifier.size(icon).tappable(CircleShape) { scene.pickSlot(index) }.alpha(0.75f),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Image(painterResource(LauncherR.drawable.ic_add_slot), "Empty slot", Modifier.fillMaxSize(0.8f))
-                                    }
-                                } else {
-                                    AppCell(
-                                        tones, entry.icon, entry.label, icon, Modifier.fillMaxWidth(),
-                                        onLongClick = { scene.appMenu(index, entry) },
-                                    ) { scene.openApp(entry) }
-                                }
-                            }
-                        }
-                    }
+    val cells = listOf<AppEntry?>(null) + scene.shortcuts
+    ShortcutGrid.Fitted(cells.indices.toList(), CELL_MIN_WIDTH, CELL_MIN_HEIGHT, tones.onSurface, modifier, ROW_GAP, compact) { index, cell ->
+        BoxWithConstraints(cell, contentAlignment = Alignment.Center) {
+            // Room for the label under it.
+            val icon = minOf(maxWidth * 0.6f, maxHeight - 40.dp, 72.dp).coerceAtLeast(28.dp)
+            when (index) {
+                null -> {}
+                0 -> AllAppsCell(tones, icon, Modifier.fillMaxWidth(), scene.allApps)
+                else -> cells[index]?.let { entry ->
+                    AppCell(tones, entry.icon, entry.label, icon, Modifier.fillMaxWidth()) { scene.openApp(entry) }
                 }
             }
-            Spacer(Modifier.height(TASKBAR_GAP))
-            Taskbar(scene)
         }
     }
 }
 
-@Composable
-private fun Taskbar(scene: RemoteScene) {
-    val view = LocalView.current
-    Row(
-        Modifier.height(TASKBAR).clip(CircleShape).background(scene.tones.neutral).padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            Modifier.fillMaxHeight().padding(vertical = 8.dp).tappable(CircleShape) {
-                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                scene.allApps()
-            }.padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(painterResource(R.drawable.ic_sl_apps), null, tint = scene.tones.onSurface, modifier = Modifier.size(24.dp))
-            Spacer(Modifier.width(10.dp))
-            Text("All apps", style = hudText(16.sp, FontWeight.SemiBold, scene.tones.onSurface))
-        }
-    }
-}
+private val CELL_MIN_WIDTH = 88.dp
+private val CELL_MIN_HEIGHT = 96.dp
 
 @Composable
 fun AppCell(
@@ -404,6 +380,30 @@ fun AppCell(
     size: Dp,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    onTap: () -> Unit,
+) {
+    AppTile(tones, { DrawableImage(icon, it) }, label, size, modifier, onLongClick, onTap)
+}
+
+/** The all apps glyph, in a circle like an app icon's. */
+@Composable
+private fun AllAppsCell(tones: RemoteTones, size: Dp, modifier: Modifier, onTap: () -> Unit) {
+    val image: @Composable (Modifier) -> Unit = {
+        Box(it.background(tones.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_sl_apps), null, tint = tones.onPrimaryContainer, modifier = Modifier.size(size * 0.5f))
+        }
+    }
+    AppTile(tones, image, "Apps", size, modifier, null, onTap)
+}
+
+@Composable
+private fun AppTile(
+    tones: RemoteTones,
+    icon: @Composable (Modifier) -> Unit,
+    label: String,
+    size: Dp,
+    modifier: Modifier,
+    onLongClick: (() -> Unit)?,
     onTap: () -> Unit,
 ) {
     val view = LocalView.current
@@ -424,7 +424,7 @@ fun AppCell(
             .padding(vertical = 8.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        DrawableImage(icon, Modifier.size(size))
+        icon(Modifier.size(size))
         Spacer(Modifier.height(6.dp))
         Text(
             label,
@@ -453,9 +453,7 @@ private class EvenGaps(private val min: Dp) : Arrangement.Vertical {
     }
 }
 
-private val TASKBAR = 64.dp
 private val ROW_GAP = 12.dp
-private val TASKBAR_GAP = 24.dp
 val MODULE_GAP = 32.dp
 
 /** Around everything below the app bar. */

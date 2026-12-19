@@ -20,13 +20,35 @@
     </style>
 
     <!-- Over the app beneath, dimmed and, where the system allows it, blurred. -->
+    <!-- A bar floating over home: sized and placed by code, its blur and tint set there too. -->
+    <style name="SlipstreamTheme.Panel" parent="android:Theme.DeviceDefault.Dialog.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowElevation">0dp</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowMinWidthMajor">0%</item>
+        <item name="android:windowMinWidthMinor">0%</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
+    <style name="SlipstreamAnimation.Drawer" parent="@android:style/Animation">
+        <item name="android:windowEnterAnimation">@anim/drawer_enter</item>
+        <item name="android:windowExitAnimation">@anim/drawer_exit</item>
+    </style>
+
+    <style name="SlipstreamAnimation.Picker" parent="@android:style/Animation">
+        <item name="android:windowEnterAnimation">@anim/picker_enter</item>
+        <item name="android:windowExitAnimation">@anim/picker_exit</item>
+    </style>
+
+    <!-- Over one side of the dashboard, blurring only what's under it. -->
     <style name="SlipstreamTheme.Overlay">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:backgroundDimEnabled">true</item>
-        <item name="android:backgroundDimAmount">0.45</item>
+        <item name="android:backgroundDimAmount">0.05</item>
         <item name="android:windowBlurBehindEnabled">true</item>
-        <item name="android:windowBlurBehindRadius">24dp</item>
+        <item name="android:windowBlurBehindRadius">@dimen/blur_radius</item>
         <item name="android:windowAnimationStyle">@android:style/Animation.Dialog</item>
     </style>
 

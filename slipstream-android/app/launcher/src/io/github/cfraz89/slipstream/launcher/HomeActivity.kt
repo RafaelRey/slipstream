@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
@@ -13,8 +14,17 @@ import android.os.Looper
 import android.text.format.DateFormat
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import android.app.ActivityOptions
+import android.graphics.drawable.GradientDrawable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import android.view.Gravity
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.ComponentDialog
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -24,6 +34,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -44,6 +55,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -54,10 +66,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
@@ -93,7 +103,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Status, now playing and shortcut slots, with an app drawer that doubles as the slot picker. */
+/** Status, now playing and shortcut slots, with an app drawer. */
 class HomeActivity : ComponentActivity() {
 
     private companion object {
@@ -102,22 +112,20 @@ class HomeActivity : ComponentActivity() {
         const val STATE_DRAWER = "drawer"
         const val WEATHER_REFRESH_MS = 15 * 60 * 1000L
         const val PARTS_REFRESH_MS = 2_000L
-        const val BROWSING = -1
         const val DRAWER_MS = 280
         const val DRAWER_START_SCALE = 1.12f
         /** A label line's height over its font size. */
         const val LABEL_LINE = 1.3f
     }
 
-    /**
-     * [BROWSING], or the slot being picked for; null when closed. [drawerShown] keeps the last value
-     * during the exit animation.
-     */
-    private var drawer by mutableStateOf<Int?>(null)
-    private var drawerShown by mutableIntStateOf(BROWSING)
+    private var drawerOpen by mutableStateOf(false)
     private var apps by mutableStateOf(emptyList<AppEntry>())
 
     private val closeDrawer = OnBackInvokedCallback { closeDrawer() }
+    private val closePicker = OnBackInvokedCallback { HomeBars.current?.let { pick(it, null) } }
+
+    /** The side whose picker is open. */
+    private var picking by mutableStateOf<Int?>(null)
 
     /** Home is the stack's root. */
     private val swallowBack = OnBackInvokedCallback { }
@@ -141,11 +149,8 @@ class HomeActivity : ComponentActivity() {
     private var wallpaperGeneration = 0
     private var weather by mutableStateOf<Weather.Now?>(null)
     private var parts by mutableStateOf(HomePart.entries.toSet())
-    private var columns by mutableIntStateOf(Prefs.DEFAULT_COLUMNS)
     private var appsButton by mutableStateOf(true)
-    private var slots by mutableStateOf<List<AppEntry?>>(emptyList())
-    /** Index and label. */
-    private var slotMenu by mutableStateOf<Pair<Int, String>?>(null)
+    private var shortcuts by mutableStateOf<List<AppEntry>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -157,7 +162,7 @@ class HomeActivity : ComponentActivity() {
         window.setDecorFitsSystemWindows(false)
         ShortcutStore.listeners += shortcutsChanged
         nowPlaying = NowPlaying(this)
-        savedInstanceState?.takeIf { it.containsKey(STATE_DRAWER) }?.let { openDrawer(it.getInt(STATE_DRAWER)) }
+        if (savedInstanceState?.getBoolean(STATE_DRAWER) == true) openDrawer()
         // On the phone, back behaves normally.
         if (!SystemBars.onPhone(this)) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
@@ -213,7 +218,7 @@ class HomeActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        drawer?.let { outState.putInt(STATE_DRAWER, it) }
+        outState.putBoolean(STATE_DRAWER, drawerOpen)
     }
 
     /** Handled in place, per the manifest. */
@@ -232,16 +237,10 @@ class HomeActivity : ComponentActivity() {
         }
     }
 
-    /** Clears slots whose app was uninstalled. */
+    /** The shortcuts in order, past any uninstalled. */
     private fun refreshGrid() {
-        columns = Prefs.columns(this)
         appsButton = Prefs.appsButton(this)
-        slots = (0 until Prefs.slotCount(this)).map { index ->
-            val stored = ShortcutStore.get(this, index)
-            val entry = stored?.let { AppRepository.entryFor(this, it) }
-            if (stored != null && entry == null) ShortcutStore.clear(this, index)
-            entry
-        }
+        shortcuts = ShortcutStore.all(this).mapNotNull { AppRepository.entryFor(this, it) }
     }
 
     /** Needs the laid-out size. Reloads only when the choice, wallpaper or size changes. */
@@ -276,83 +275,67 @@ class HomeActivity : ComponentActivity() {
         }
     }
 
-    private fun pickFor(index: Int) = openDrawer(index)
+    private fun openDrawer() {
+        if (drawerOpen) return
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, closeDrawer)
+        drawerOpen = true
+        loadApps()
+    }
 
-    /** [slot] is [BROWSING] to launch apps. */
-    private fun openDrawer(slot: Int) {
-        if (drawer == null) {
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, closeDrawer)
-        }
-        drawer = slot
-        drawerShown = slot
+    private fun loadApps() {
         Thread({
             val all = AppRepository.launchableApps(this)
             runOnUiThread { if (!isDestroyed) apps = all }
         }, "slipstream-apps").start()
     }
 
+    /** Opens [side]'s picker, clearing its app out of the way; null closes it and docks the app again. */
+    private fun pick(bars: HomeBars.Bars, side: Int?) {
+        if (side == picking) return
+        if (picking == null) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, closePicker)
+        } else if (side == null) {
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(closePicker)
+        }
+        picking = side
+        if (side != null) loadApps()
+        Thread({ bars.picking(side) }, "slipstream-pick").start()
+    }
+
+    private fun setSide(bars: HomeBars.Bars, side: Int, value: String) {
+        Prefs.setSide(this, side, value)
+        forgetPicker()
+        Thread(bars.relayout, "slipstream-split").start()
+    }
+
+    /** For bars shown afresh, which dock every side's app. */
+    private fun forgetPicker() {
+        if (picking == null) return
+        picking = null
+        onBackInvokedDispatcher.unregisterOnBackInvokedCallback(closePicker)
+    }
+
     private fun closeDrawer() {
-        if (drawer == null) return
-        drawer = null
+        if (!drawerOpen) return
+        drawerOpen = false
         onBackInvokedDispatcher.unregisterOnBackInvokedCallback(closeDrawer)
     }
 
     private fun choose(entry: AppEntry) {
-        val slot = drawer ?: return
-        if (slot >= 0) {
-            ShortcutStore.set(this, slot, entry.component)
-            refreshGrid()
-            closeDrawer()
-        } else if (AppRepository.launch(this, entry.component)) {
-            closeDrawer()
-        }
+        if (AppRepository.launch(this, entry.component)) closeDrawer()
     }
 
     @Composable
     private fun Home() {
-        val open = drawer != null
+        val bars = HomeBars.current?.takeIf { it.displayId == display.displayId }
+        // With bars, the drawer has a window of its own.
+        val open = drawerOpen && bars == null
         val blur by animateDpAsState(if (open) 24.dp else 0.dp, tween(DRAWER_MS), label = "blur")
+        val clear = bars?.insets?.let { i ->
+            with(LocalDensity.current) { PaddingValues(i.left.toDp(), i.top.toDp(), i.right.toDp(), i.bottom.toDp()) }
+        } ?: PaddingValues()
         Box(Modifier.fillMaxSize().background(Palette.background)) {
-            Box(Modifier.fillMaxSize().then(if (blur > 0.dp) Modifier.blur(blur) else Modifier)) {
-                HomeContent()
-            }
-            AnimatedVisibility(
-                open,
-                enter = fadeIn(tween(DRAWER_MS)) +
-                    scaleIn(tween(DRAWER_MS, easing = FastOutSlowInEasing), initialScale = DRAWER_START_SCALE),
-                exit = fadeOut(tween(DRAWER_MS)) +
-                    scaleOut(tween(DRAWER_MS, easing = FastOutSlowInEasing), targetScale = DRAWER_START_SCALE),
-            ) {
-                Drawer()
-            }
-            slotMenu?.let { (index, label) -> SlotMenu(index, label) }
-        }
-    }
-
-    @Composable
-    private fun HomeContent() {
-        LaunchedEffect(shownWallpaper, entered) {
-            if (shownWallpaper == null || !entered) return@LaunchedEffect
-            // The frame after next has the wallpaper on screen.
-            withFrameNanos {}
-            withFrameNanos {}
-            LauncherPreview.profile?.let { id -> LauncherPreview.drawn.forEach { it(id) } }
-        }
-        Box(Modifier.fillMaxSize()) {
-            DrawableImage(
-                shownWallpaper,
-                Modifier
-                    .fillMaxSize()
-                    .onGloballyPositioned {
-                        if (it.size != wallpaperSize) {
-                            wallpaperSize = it.size
-                            wallpaperAt = it.positionInWindow()
-                            shownWallpaper?.let(::showWallpaper)
-                            loadWallpaper()
-                        }
-                    },
-                crop = true,
-            )
+            Wallpaper(Modifier.fillMaxSize().then(if (blur > 0.dp) Modifier.blur(blur) else Modifier))
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.verticalGradient(
@@ -362,42 +345,383 @@ class HomeActivity : ComponentActivity() {
                     ),
                 ),
             )
-            Column(Modifier.fillMaxSize().systemBarsPadding()) {
-                if (HomePart.CLOCK in parts || HomePart.WEATHER in parts) Status()
-                if (HomePart.MEDIA in parts) NowPlayingPanel(nowPlaying)
-                val fullBar = dimensionResource(R.dimen.taskbar_height) + dimensionResource(R.dimen.taskbar_margin)
-                val gridChrome = dimensionResource(R.dimen.grid_padding) * 2
-                val cellChrome = (dimensionResource(R.dimen.shortcut_margin) + dimensionResource(R.dimen.shortcut_padding)) * 2
-                val stack = stackHeight()
-                val rows = (slots.size + columns - 1) / columns.coerceAtLeast(1)
-                BoxWithConstraints(Modifier.weight(1f)) {
-                    // Squeezed even beside the full bar: a slim one.
-                    val slim = rows > 0 && (maxHeight - fullBar - gridChrome) / rows - cellChrome < stack
-                    Column {
-                        Grid(Modifier.weight(1f))
-                        if (appsButton) AppsBar(slim)
+            Box(Modifier.fillMaxSize().padding(clear)) { Screen(open, blur, bars) }
+        }
+        if (bars != null) {
+            val radius = with(LocalDensity.current) { dimensionResource(R.dimen.blur_radius).roundToPx() }
+            DisposableEffect(bars) {
+                val panels = bars.panels.map { floating(it, radius) }
+                val toggle = { runOnUiThread { if (drawerOpen) closeDrawer() else openDrawer() } }
+                HomeBars.toggleDrawer = toggle
+                onDispose {
+                    panels.forEach { it.dismiss() }
+                    forgetPicker()
+                    if (HomeBars.toggleDrawer === toggle) HomeBars.toggleDrawer = null
+                }
+            }
+            if (drawerOpen) {
+                DisposableEffect(bars) {
+                    val gap = resources.getDimensionPixelSize(R.dimen.sheet_top_gap)
+                    val area = Rect(0, 0, window.decorView.width, window.decorView.height).apply {
+                        left += bars.insets.left + gap
+                        top += bars.insets.top + gap
+                        right -= bars.insets.right + gap
+                        bottom -= bars.insets.bottom + gap
                     }
+                    val drawer = floating(
+                        HomeBars.Panel(area, resources.getDimension(R.dimen.sheet_corner_radius), getColor(R.color.picker)) {
+                            LauncherTheme { Drawer(sheet = false) }
+                        },
+                        radius,
+                        R.style.SlipstreamAnimation_Drawer,
+                    )
+                    onDispose { drawer.dismiss() }
+                }
+            }
+            val side = bars.split.firstOrNull { it.index == picking }
+            if (side != null) {
+                DisposableEffect(bars, side.index) {
+                    val picker = floating(
+                        HomeBars.Panel(
+                            Rect(side.rect).apply { top += side.header },
+                            resources.getDimension(R.dimen.sheet_corner_radius), getColor(R.color.picker),
+                        ) { LauncherTheme { SidePicker(bars, side.index) } },
+                        radius,
+                        R.style.SlipstreamAnimation_Picker,
+                    )
+                    onDispose { picker.dismiss() }
+                }
+            }
+        }
+    }
+
+    /** What [side] shows: a widget, a shortcut or any app. */
+    @Composable
+    private fun SidePicker(bars: HomeBars.Bars, side: Int) {
+        val choices = listOf(
+            DrawerChoice(Prefs.SHORTCUTS, stringResource(R.string.shortcuts), io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_shortcuts) {
+                setSide(bars, side, Prefs.SHORTCUTS)
+            },
+            DrawerChoice(Prefs.NOTIFICATIONS, stringResource(R.string.notifications), io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_bell) {
+                setSide(bars, side, Prefs.NOTIFICATIONS)
+            },
+            DrawerChoice(Prefs.INFO_PANEL, stringResource(R.string.info_panel), io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_clock) {
+                setSide(bars, side, Prefs.INFO_PANEL)
+            },
+            DrawerChoice(Prefs.APPS, stringResource(R.string.apps), io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_apps) {
+                setSide(bars, side, Prefs.APPS)
+            },
+        )
+        AppDrawer(stringResource(R.string.pick_an_app), apps, { pick(bars, null) }, choices, shortcuts, sheet = false, rows = true) {
+            setSide(bars, side, it.component.packageName)
+        }
+    }
+
+    /** In a window of its own, so the system blurs home under it; keys stay with the apps. */
+    private fun floating(panel: HomeBars.Panel, blur: Int, animation: Int? = null) = ComponentDialog(this, R.style.SlipstreamTheme_Panel).apply {
+        setContentView(ComposeView(context).apply { setContent { panel.content() } })
+        window?.run {
+            animation?.let(::setWindowAnimations)
+            setBackgroundDrawable(GradientDrawable().apply {
+                cornerRadius = panel.corner
+                setColor(panel.tint)
+            })
+            addFlags(
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            )
+            setBackgroundBlurRadius(blur)
+            setGravity(Gravity.TOP or Gravity.START)
+            attributes = attributes.apply {
+                x = panel.rect.left
+                y = panel.rect.top
+            }
+            setLayout(panel.rect.width(), panel.rect.height())
+        }
+        show()
+    }
+
+    @Composable
+    private fun Wallpaper(modifier: Modifier) {
+        DrawableImage(
+            shownWallpaper,
+            modifier.onGloballyPositioned {
+                if (it.size != wallpaperSize) {
+                    wallpaperSize = it.size
+                    wallpaperAt = it.positionInWindow()
+                    shownWallpaper?.let(::showWallpaper)
+                    loadWallpaper()
+                }
+            },
+            crop = true,
+        )
+    }
+
+    @Composable
+    private fun Screen(open: Boolean, blur: Dp, bars: HomeBars.Bars?) {
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().then(if (blur > 0.dp) Modifier.blur(blur) else Modifier)) {
+                HomeContent(bars)
+            }
+            AnimatedVisibility(
+                open,
+                enter = fadeIn(tween(DRAWER_MS)) +
+                    scaleIn(tween(DRAWER_MS, easing = FastOutSlowInEasing), initialScale = DRAWER_START_SCALE),
+                exit = fadeOut(tween(DRAWER_MS)) +
+                    scaleOut(tween(DRAWER_MS, easing = FastOutSlowInEasing), targetScale = DRAWER_START_SCALE),
+            ) {
+                // Over the shortcuts it was opened from: an app may have the rest.
+                val shortcuts = bars?.split?.firstOrNull { it.value == Prefs.SHORTCUTS }
+                if (shortcuts != null) {
+                    Box(Modifier.at(bars.body(shortcuts))) { Drawer() }
+                } else {
+                    Drawer()
                 }
             }
         }
     }
 
     @Composable
-    private fun Drawer() {
-        AppDrawer(
-            stringResource(if (drawerShown >= 0) R.string.pick_an_app else R.string.all_apps),
-            apps, ::closeDrawer, ::choose,
-        )
+    private fun HomeContent(bars: HomeBars.Bars?) {
+        LaunchedEffect(shownWallpaper, entered) {
+            if (shownWallpaper == null || !entered) return@LaunchedEffect
+            // The frame after next has the wallpaper on screen.
+            withFrameNanos {}
+            withFrameNanos {}
+            LauncherPreview.profile?.let { id -> LauncherPreview.drawn.forEach { it(id) } }
+        }
+        Box(Modifier.fillMaxSize()) {
+            if (bars != null && bars.split.isNotEmpty()) {
+                Dashboard(bars)
+            } else {
+                Shortcuts(Modifier.fillMaxSize().systemBarsPadding(), withInfo = true)
+            }
+        }
+    }
+
+    /** The shortcut grid, under the clock, weather and media [withInfo]. */
+    @Composable
+    private fun Shortcuts(modifier: Modifier, withInfo: Boolean = false) {
+        Column(modifier) {
+            if (withInfo && (HomePart.CLOCK in parts || HomePart.WEATHER in parts)) Status()
+            if (withInfo && HomePart.MEDIA in parts) NowPlayingPanel(nowPlaying)
+            Grid(Modifier.weight(1f))
+            if (appsButton) AppsBar()
+        }
+    }
+
+    /** Where a side's content goes, under its header; relative to home's content. */
+    private fun HomeBars.Bars.body(side: HomeBars.Side) =
+        Rect(side.rect).apply { top += side.header; offset(-insets.left, -insets.top) }
+
+    @Composable
+    private fun Modifier.at(r: Rect) = with(LocalDensity.current) {
+        offset(r.left.toDp(), r.top.toDp()).size(r.width().toDp(), r.height().toDp())
+    }
+
+    /** Apps open over their sides, under each side's header; a side's tile shows while its app is closed. */
+    @Composable
+    private fun Dashboard(bars: HomeBars.Bars) {
+        val inset = bars.insets
+        for (side in bars.split) {
+            val pick = { pick(bars, if (picking == side.index) null else side.index) }
+            val head = Rect(side.rect).apply { bottom = top + side.header; offset(-inset.left, -inset.top) }
+            val body = bars.body(side)
+            Row(
+                Modifier.at(head),
+                horizontalArrangement = Arrangement.spacedBy(dimensionResource(R.dimen.status_icon_gap), Alignment.CenterHorizontally),
+            ) {
+                SideButton(side.value, pick)
+                if (side.expanded || bars.split.size > 1) {
+                    ExpandButton(side.expanded) {
+                        Prefs.setExpanded(this@HomeActivity, if (side.expanded) Prefs.NONE_EXPANDED else side.index)
+                        Thread(bars.relayout, "slipstream-split").start()
+                    }
+                }
+            }
+            when (side.value) {
+                Prefs.SHORTCUTS -> Shortcuts(Modifier.at(body))
+                Prefs.INFO_PANEL -> Column(Modifier.at(body)) {
+                    if (HomePart.CLOCK in parts || HomePart.WEATHER in parts) Status(stacked = body.width() < body.height() * 1.5f)
+                    if (HomePart.MEDIA in parts) NowPlayingPanel(nowPlaying)
+                }
+                Prefs.NOTIFICATIONS -> NotificationList(Modifier.at(body), bars.displayId)
+                Prefs.APPS -> Box(Modifier.at(body)) {
+                    LaunchedEffect(Unit) { loadApps() }
+                    AppDrawer(stringResource(R.string.apps), apps, {}, sheet = false, titled = false, onChoose = ::choose)
+                }
+                else -> SideTile(side.value, Modifier.at(body), onPick = pick) {
+                    Thread(bars.openSplit, "slipstream-split").start()
+                }
+            }
+        }
+    }
+
+    /** Fills home with a side, or returns it to the split. */
+    @Composable
+    private fun ExpandButton(expanded: Boolean, onClick: () -> Unit) {
+        Box(
+            Modifier
+                .size(dimensionResource(R.dimen.side_button_height))
+                .background(Color(0x8C000000), CircleShape)
+                .tappable(CircleShape, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(
+                    if (expanded) io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_close_full else io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_open_full,
+                ),
+                stringResource(if (expanded) R.string.split_side else R.string.expand_side),
+                Modifier.size(dimensionResource(R.dimen.side_button_icon_size) * 0.85f), tint = Palette.text,
+            )
+        }
+    }
+
+    /** What a side shows, as a dropdown that picks another. */
+    @Composable
+    private fun SideButton(value: String?, onClick: () -> Unit) {
+        val pm = packageManager
+        val app = remember(value) {
+            value?.takeUnless { Prefs.isPanel(it) }?.let { runCatching { pm.getApplicationInfo(it, 0) }.getOrNull() }
+        }
+        val label = when {
+            value == Prefs.SHORTCUTS -> stringResource(R.string.shortcuts)
+            value == Prefs.NOTIFICATIONS -> stringResource(R.string.notifications)
+            value == Prefs.INFO_PANEL -> stringResource(R.string.info_panel)
+            value == Prefs.APPS -> stringResource(R.string.apps)
+            app != null -> remember(app) { app.loadLabel(pm).toString() }
+            else -> stringResource(R.string.choose_app)
+        }
+        val gap = dimensionResource(R.dimen.status_icon_gap)
+        val icon = Modifier.size(dimensionResource(R.dimen.side_button_icon_size))
+        Row(
+            Modifier
+                .height(dimensionResource(R.dimen.side_button_height))
+                .background(Color(0x8C000000), CircleShape)
+                .tappable(CircleShape, onClick = onClick)
+                .padding(start = gap * 1.5f, end = gap),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val panelIcon = when (value) {
+                Prefs.SHORTCUTS -> io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_shortcuts
+                Prefs.NOTIFICATIONS -> io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_bell
+                Prefs.INFO_PANEL -> io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_clock
+                Prefs.APPS -> io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_apps
+                else -> null
+            }
+            when {
+                app != null -> DrawableImage(remember(app) { app.loadIcon(pm) }, icon)
+                panelIcon != null -> Icon(painterResource(panelIcon), null, icon, tint = Palette.text)
+            }
+            Spacer(Modifier.width(gap))
+            Text(label, style = hudText(sp(R.dimen.side_button_text_size)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(
+                painterResource(io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_expand), null,
+                Modifier.size(dimensionResource(R.dimen.side_button_icon_size)), tint = Palette.text,
+            )
+        }
     }
 
     @Composable
-    private fun AppsBar(slim: Boolean) {
+    private fun NotificationList(modifier: Modifier, displayId: Int) {
+        val items = Notifications.items
+        if (items.isEmpty()) {
+            Box(modifier, contentAlignment = Alignment.Center) {
+                Text(stringResource(R.string.no_notifications), style = hudCaption())
+            }
+            return
+        }
+        val gap = dimensionResource(R.dimen.status_icon_gap)
+        LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
+            items(items, key = { it.key }) { item ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(CardShape)
+                        .background(Color(0x59000000))
+                        .tappable(CardShape) { open(item, displayId) }
+                        .padding(gap),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    item.icon?.let { DrawableImage(it, Modifier.size(dimensionResource(R.dimen.notification_icon_size))) }
+                    Spacer(Modifier.width(gap))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            item.title, style = hudText(sp(R.dimen.notification_title_size), FontWeight.SemiBold),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        if (item.text.isNotEmpty()) {
+                            Text(
+                                item.text, style = hudText(sp(R.dimen.notification_text_size), color = Palette.textSecondary),
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Icon(
+                        painterResource(io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_close),
+                        contentDescription = stringResource(R.string.dismiss),
+                        tint = Palette.text,
+                        modifier = Modifier
+                            .size(dimensionResource(R.dimen.taskbar_button_size))
+                            .tappable(CircleShape) { Notifications.dismiss(item) }
+                            .padding(dimensionResource(R.dimen.icon_button_padding)),
+                    )
+                }
+            }
+        }
+    }
+
+    /** On the head unit, where it's tapped. */
+    private fun open(item: Notifications.Item, displayId: Int) {
+        val intent = item.open ?: return
+        val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
+        if (Build.VERSION.SDK_INT >= 34) {
+            options.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+        }
+        runCatching { intent.send(this, 0, null, null, null, null, options.toBundle()) }
+    }
+
+    /** [pkg]'s icon, or a prompt to pick one. */
+    @Composable
+    private fun SideTile(pkg: String?, modifier: Modifier, onPick: () -> Unit, onOpen: () -> Unit) {
+        val pm = packageManager
+        val app = remember(pkg) { pkg?.let { runCatching { pm.getApplicationInfo(it, 0) }.getOrNull() } }
+        Column(
+            modifier.clip(CardShape).background(Color(0x59000000))
+                .tappable(CardShape, onClick = if (app != null) onOpen else onPick),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (app != null) {
+                DrawableImage(remember(app) { app.loadIcon(pm) }, Modifier.size(dimensionResource(R.dimen.status_clock_height) * 1.5f))
+                Spacer(Modifier.height(dimensionResource(R.dimen.status_icon_gap)))
+                Text(remember(app) { app.loadLabel(pm).toString() }, style = hudCaption())
+            } else {
+                Image(
+                    painterResource(io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_add), null,
+                    colorFilter = ColorFilter.tint(Palette.text),
+                    modifier = Modifier.size(dimensionResource(R.dimen.status_clock_height)),
+                )
+                Spacer(Modifier.height(dimensionResource(R.dimen.status_icon_gap)))
+                Text(stringResource(R.string.choose_app), style = hudCaption())
+            }
+        }
+    }
+
+    @Composable
+    private fun Drawer(sheet: Boolean = true) {
+        AppDrawer(stringResource(R.string.all_apps), apps, ::closeDrawer, sheet = sheet, onChoose = ::choose)
+    }
+
+    @Composable
+    private fun AppsBar() {
         val margin = dimensionResource(R.dimen.taskbar_margin)
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(start = margin, end = margin, bottom = if (slim) 0.dp else margin)
-                .height(dimensionResource(if (slim) R.dimen.taskbar_button_size else R.dimen.taskbar_height)),
+                .padding(start = margin, end = margin, bottom = margin)
+                .height(dimensionResource(R.dimen.taskbar_height)),
             contentAlignment = Alignment.Center,
         ) { AppsButton() }
     }
@@ -407,7 +731,7 @@ class HomeActivity : ComponentActivity() {
         Row(
             Modifier
                 .height(dimensionResource(R.dimen.taskbar_button_size))
-                .tappable(CardShape) { openDrawer(BROWSING) }
+                .tappable(CardShape) { openDrawer() }
                 .padding(horizontal = dimensionResource(R.dimen.taskbar_button_padding)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -425,8 +749,35 @@ class HomeActivity : ComponentActivity() {
         }
     }
 
+    /** The weather goes under the clock when [stacked]. */
     @Composable
-    private fun Status() {
+    private fun Status(stacked: Boolean = false) {
+        val padding = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = dimensionResource(R.dimen.status_padding),
+                end = dimensionResource(R.dimen.status_padding),
+                top = dimensionResource(R.dimen.status_padding_vertical),
+            )
+        if (stacked) {
+            Column(padding) {
+                if (HomePart.CLOCK in parts) Clock(Modifier.fillMaxWidth())
+                if (HomePart.WEATHER in parts) {
+                    Spacer(Modifier.height(dimensionResource(R.dimen.status_padding_vertical)))
+                    Weather(Alignment.Start)
+                }
+            }
+            return
+        }
+        Row(padding, verticalAlignment = Alignment.CenterVertically) {
+            if (HomePart.CLOCK !in parts) Spacer(Modifier.weight(1f))
+            if (HomePart.CLOCK in parts) Clock(Modifier.weight(1f))
+            if (HomePart.WEATHER in parts) Weather(Alignment.End)
+        }
+    }
+
+    @Composable
+    private fun Clock(modifier: Modifier) {
         val now = rememberMinute()
         val context = LocalContext.current
         val locale = Locale.getDefault()
@@ -438,64 +789,53 @@ class HomeActivity : ComponentActivity() {
         ).format(Date(now))
         val date = SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, "EEEEdMMMM"), locale)
             .format(Date(now))
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = dimensionResource(R.dimen.status_padding),
-                    end = dimensionResource(R.dimen.status_padding),
-                    top = dimensionResource(R.dimen.status_padding_vertical),
+        Column(modifier) {
+            BasicText(
+                time,
+                style = hudText(sp(R.dimen.status_clock_max), FontWeight.SemiBold),
+                maxLines = 1,
+                autoSize = TextAutoSize.StepBased(
+                    sp(R.dimen.status_clock_min),
+                    sp(R.dimen.status_clock_max),
                 ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (HomePart.CLOCK !in parts) Spacer(Modifier.weight(1f))
-            if (HomePart.CLOCK in parts) Column(Modifier.weight(1f)) {
-                BasicText(
-                    time,
-                    style = hudText(sp(R.dimen.status_clock_max), FontWeight.SemiBold),
-                    maxLines = 1,
-                    autoSize = TextAutoSize.StepBased(
-                        sp(R.dimen.status_clock_min),
-                        sp(R.dimen.status_clock_max),
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(dimensionResource(R.dimen.status_clock_height))
-                        .wrapContentHeight(Alignment.CenterVertically),
-                )
-                Text(
-                    date.uppercase(locale),
-                    style = hudCaption(),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (HomePart.WEATHER in parts) Column(horizontalAlignment = Alignment.End) {
-                weather?.let { now ->
-                    Row(
-                        Modifier.height(dimensionResource(R.dimen.status_clock_height)),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            painterResource(now.icon),
-                            contentDescription = null,
-                            tint = Palette.accent,
-                            modifier = Modifier.size(dimensionResource(R.dimen.status_icon_size)),
-                        )
-                        Spacer(Modifier.width(dimensionResource(R.dimen.status_icon_gap)))
-                        Text(
-                            stringResource(R.string.status_temperature, now.temperature),
-                            style = hudText(sp(R.dimen.status_temperature_size), FontWeight.SemiBold),
-                        )
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val sky = weather?.sky.orEmpty()
-                    if (sky.isNotEmpty()) {
-                        Text(sky.uppercase(locale), style = hudCaption(), maxLines = 1)
-                    }
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(dimensionResource(R.dimen.status_clock_height))
+                    .wrapContentHeight(Alignment.CenterVertically),
+            )
+            Text(
+                date.uppercase(locale),
+                style = hudCaption(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+
+    @Composable
+    private fun Weather(alignment: Alignment.Horizontal) {
+        val locale = Locale.getDefault()
+        Column(horizontalAlignment = alignment) {
+            weather?.let { now ->
+                Row(
+                    Modifier.height(dimensionResource(R.dimen.status_clock_height)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        painterResource(now.icon),
+                        contentDescription = null,
+                        tint = Palette.accent,
+                        modifier = Modifier.size(dimensionResource(R.dimen.status_icon_size)),
+                    )
+                    Spacer(Modifier.width(dimensionResource(R.dimen.status_icon_gap)))
+                    Text(
+                        stringResource(R.string.status_temperature, now.temperature),
+                        style = hudText(sp(R.dimen.status_temperature_size), FontWeight.SemiBold),
+                    )
                 }
             }
+            val sky = weather?.sky.orEmpty()
+            if (sky.isNotEmpty()) Text(sky.uppercase(locale), style = hudCaption(), maxLines = 1)
         }
     }
 
@@ -503,19 +843,16 @@ class HomeActivity : ComponentActivity() {
     @Composable
     private fun Grid(modifier: Modifier) {
         val margin = dimensionResource(R.dimen.shortcut_margin)
-        Column(modifier.fillMaxWidth().padding(dimensionResource(R.dimen.grid_padding))) {
-            slots.chunked(columns.coerceAtLeast(1)).forEachIndexed { row, line ->
-                Row(Modifier.weight(1f).fillMaxWidth()) {
-                    line.forEachIndexed { column, entry ->
-                        Slot(
-                            row * columns + column,
-                            entry,
-                            Modifier.weight(1f).fillMaxHeight().padding(margin),
-                        )
-                    }
-                }
-            }
-        }
+        val chrome = (margin + dimensionResource(R.dimen.shortcut_padding)) * 2
+        val labelHeight = with(LocalDensity.current) { (sp(R.dimen.shortcut_label_size) * LABEL_LINE).toDp() }
+        ShortcutGrid.Fitted(
+            shortcuts,
+            minWidth = dimensionResource(R.dimen.shortcut_cell_min_width),
+            // A comfortable icon over its label.
+            minHeight = dimensionResource(R.dimen.shortcut_icon_fit) + dimensionResource(R.dimen.shortcut_label_top) + labelHeight + chrome,
+            dot = Palette.text,
+            modifier = modifier.fillMaxWidth().padding(dimensionResource(R.dimen.grid_padding)),
+        ) { entry, cell -> Slot(entry, cell.padding(margin)) }
     }
 
     /** The least a slot's content needs for its label under its icon. */
@@ -526,37 +863,19 @@ class HomeActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Slot(index: Int, entry: AppEntry?, modifier: Modifier) {
+    private fun Slot(entry: AppEntry?, modifier: Modifier) {
         val labelStyle = hudText(sp(R.dimen.shortcut_label_size)).copy(letterSpacing = 0.04.em)
         val labelTop = dimensionResource(R.dimen.shortcut_label_top)
         val iconMax = dimensionResource(R.dimen.shortcut_icon_size)
         val stack = stackHeight()
         val pad = dimensionResource(R.dimen.shortcut_padding)
         if (entry == null) {
-            BoxWithConstraints(
-                modifier.tappable(CardShape) { pickFor(index) }.padding(pad).alpha(0.75f),
-                contentAlignment = Alignment.Center,
-            ) {
-                val stacks = maxHeight >= stack
-                // Where a short cell's app icon sits.
-                Box(
-                    if (stacks) Modifier else Modifier.align(Alignment.CenterStart).fillMaxHeight().aspectRatio(1f),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Image(
-                        painterResource(R.drawable.ic_add_slot),
-                        contentDescription = stringResource(R.string.empty_slot),
-                        modifier = Modifier.size(dimensionResource(R.dimen.add_slot_size)),
-                    )
-                }
-            }
+            Box(modifier)
             return
         }
         BoxWithConstraints(
             modifier
-                .tappable(CardShape, onLongClick = { slotMenu = index to entry.label }) {
-                    AppRepository.launch(this, entry.component)
-                }
+                .tappable(CardShape) { AppRepository.launch(this, entry.component) }
                 .padding(pad),
             contentAlignment = Alignment.Center,
         ) {
@@ -588,27 +907,6 @@ class HomeActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    @Composable
-    private fun SlotMenu(index: Int, label: String) {
-        AlertDialog(
-            onDismissRequest = { slotMenu = null },
-            title = { Text(label) },
-            confirmButton = {
-                TextButton(onClick = {
-                    slotMenu = null
-                    pickFor(index)
-                }) { Text(stringResource(R.string.change_app)) }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    slotMenu = null
-                    ShortcutStore.clear(this, index)
-                    refreshGrid()
-                }) { Text(stringResource(R.string.remove_shortcut)) }
-            },
-        )
     }
 
 }

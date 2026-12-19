@@ -20,6 +20,21 @@ object Shell {
     /** Set while a display is up. */
     @Volatile var active: IDisplayService? = null
 
+    @Volatile var displayId: Int? = null
+        private set
+
+    /**
+     * Blocks. Relative to the display: [apps], null for all of it; [home] ("pkg/class") fills it;
+     * each of [docked] (packages) sits in its [docks] rect while home is up.
+     */
+    fun setBounds(apps: Rect?, home: String = "", docks: List<Rect> = emptyList(), docked: List<String> = emptyList()) {
+        fun Rect.ints() = intArrayOf(left, top, right, bottom)
+        try {
+            active?.setBounds(apps?.ints() ?: IntArray(0), home, docks.flatMap { it.ints().asList() }.toIntArray(), docked.toTypedArray())
+        } catch (ignored: RemoteException) {
+        }
+    }
+
     /** Waits a few seconds for the server where it's unknown, except on the main thread. */
     fun available(): Boolean =
         (if (Looper.myLooper() == Looper.getMainLooper()) Server.current() else Server.get()) != null
@@ -44,16 +59,21 @@ object Shell {
     fun open(target: Surface, width: Int, height: Int, density: Int, app: String, home: String): Runnable? {
         val s = bind() ?: return null
         return try {
-            if (s.resume(target, width, height, density) >= 0) {
+            var id = s.resume(target, width, height, density)
+            if (id >= 0) {
                 Log.i(TAG, "Display back as the last session left it")
             } else {
-                if (s.create(target, width, height, density) < 0) return null
+                id = s.create(target, width, height, density)
+                if (id < 0) return null
                 s.launch(home)
                 if (app != home) s.launch(app)
-                Log.i(TAG, "Display up")            }
+                Log.i(TAG, "Display up")
+            }
+            displayId = id
             active = s
             Runnable {
                 active = null
+                displayId = null
                 try {
                     s.detach()
                 } catch (ignored: RemoteException) {
@@ -69,11 +89,14 @@ object Shell {
     fun openPreview(target: Surface, width: Int, height: Int, density: Int, app: String): Runnable? {
         val s = bind() ?: return null
         return try {
-            if (s.create(target, width, height, density) < 0) return null
+            val id = s.create(target, width, height, density)
+            if (id < 0) return null
             s.launchExitingOnBack(app)
+            displayId = id
             active = s
             Runnable {
                 active = null
+                displayId = null
                 try {
                     s.release()
                 } catch (ignored: RemoteException) {

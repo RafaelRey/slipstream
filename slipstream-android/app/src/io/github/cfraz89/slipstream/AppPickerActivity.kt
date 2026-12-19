@@ -20,12 +20,14 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import io.github.cfraz89.slipstream.ui.R
 
-/** Picks the app to open on connect. */
+/** Picks an app: by default, the one to open on connect. */
 class AppPickerActivity : ComponentActivity(), ProfileEditor {
     override val editingProfile: String? get() = intent.getStringExtra(Profiles.EXTRA_PROFILE)
 
     companion object {
         const val EXTRA_PACKAGE = "package"
+        /** The package shown as chosen, when not the on-connect app. */
+        const val EXTRA_CURRENT = "current"
     }
 
     private class App(val pkg: String, val label: String, val icon: Drawable)
@@ -39,7 +41,7 @@ class AppPickerActivity : ComponentActivity(), ProfileEditor {
             val found = load()
             runOnUiThread { if (!isDestroyed) apps = found }
         }, "slipstream-apps").start()
-        val current = Choices.current(this).split("/")[0]
+        val current = if (intent.hasExtra(EXTRA_CURRENT)) intent.getStringExtra(EXTRA_CURRENT) else Choices.current(this).split("/")[0]
         setContent {
             SlipstreamTheme {
                 Page({ TopBar("Choose an app", onBack = { finish() }) }) {

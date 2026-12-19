@@ -5,7 +5,7 @@ import android.content.Context
 /** Tiles the phone remote can show. */
 enum class RemoteControl(private val legacyPrefs: List<String>, val title: String, val icon: Int, private val byDefault: Boolean) {
     /** Slipstream mode only; always a row of its own. */
-    APPS(listOf("remote_apps"), "Apps", R.drawable.ic_sl_apps, true),
+    APPS(listOf("remote_apps"), "Shortcuts", R.drawable.ic_sl_shortcuts, true),
     /** D-pads and buttons; see [RemoteLayout]. */
     REMOTE(listOf("remote_dpad", "remote_buttons_shown"), "Remote", R.drawable.ic_sl_remote, false),
     MEDIA(listOf("remote_media"), "Media buttons", R.drawable.ic_sl_music, false),

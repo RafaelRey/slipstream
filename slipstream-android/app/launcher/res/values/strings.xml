@@ -4,9 +4,14 @@
     <string name="all_apps">All apps</string>
     <string name="apps">Apps</string>
     <string name="pick_an_app">Pick an app</string>
-    <string name="empty_slot">Add</string>
-    <string name="change_app">Change app</string>
-    <string name="remove_shortcut">Remove shortcut</string>
+    <string name="choose_app">Choose an app</string>
+    <string name="info_panel">Info panel</string>
+    <string name="shortcuts">Shortcuts</string>
+    <string name="expand_side">Fill the screen</string>
+    <string name="split_side">Back to the split</string>
+    <string name="notifications">Notifications</string>
+    <string name="no_notifications">No notifications</string>
+    <string name="dismiss">Dismiss</string>
     <string name="close">Close</string>
     <string name="status_temperature">%1$d°</string>
     <string name="playing_previous">Previous</string>

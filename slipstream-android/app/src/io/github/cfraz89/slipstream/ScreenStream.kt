@@ -53,10 +53,6 @@ class ScreenStream(
         const val LABEL_FRACTION = 0.09f
         const val FLASH_MS = 1200L
         /** So a quick tap still shows. */
-        const val BAR_LIT_MS = 150L
-        const val BAR_REFRESH_MS = 10_000L
-        const val TASKBAR_REFRESH_MS = 1_000L
-        const val TASKBAR_TAPPED_MS = 300L
         /** Encoder buffers saved from each session's start: the config and ~6 s. */
         const val SAMPLE_BUFFERS = 60
         const val KEPT_SAMPLES = 6
@@ -178,6 +174,7 @@ class ScreenStream(
     private val thread = HandlerThread("slipstream-encoder")
     @Volatile private var codec: MediaCodec? = null
     private var closeDisplay: Runnable? = null
+    private var closeBars: Runnable? = null
     private var relay: Relay? = null
     /** Off the encoder thread, which it watches. */
     private val watchdogHandler = Handler(Looper.getMainLooper())
@@ -298,25 +295,25 @@ class ScreenStream(
         c.start()
 
         // The relay also keeps a still screen sending.
-        val bar = layout.bar
-        val taskbar = layout.taskbar
+        val bar = layout.bar.takeUnless { Variant.barsInDisplay(context) }
+        val strip = bar?.let { SystemBar.strip(context, it) }
         val overlays = listOfNotNull(
-            bar?.let { Relay.Overlay(it.rect, SystemBar.render(it, SystemBar.parts(context), SystemBar.status(context))) },
-            taskbar?.let { Relay.Overlay(it.rect, Taskbar.render(context, it, emptyList(), null)) },
+            strip?.let { Relay.Overlay(it, Bitmap.createBitmap(it.width(), it.height(), Bitmap.Config.ARGB_8888)) },
         )
         val r = Relay(input, width, height, layout.display, overlays, fps)
         relay = r
-        this.bar = bar
-        this.taskbar = taskbar
-        taskbarIndex = if (bar == null) 0 else 1
         r.start()
-        if (bar != null) watchdogHandler.post(refreshBar)
-        if (taskbar != null) watchdogHandler.post(refreshTaskbar)
+        if (bar != null && strip != null) {
+            showBar = { Variant.relayBar(context, strip, bar) { r.overlay(0, it) } }
+            relayBar = showBar?.invoke()
+        }
         val cueSize = (viewHeight * CUE_FRACTION).roundToInt()
         backCue = Cues.back(cueSize)
         selectCue = Cues.select(cueSize)
         labelHeight = (viewHeight * LABEL_FRACTION).roundToInt()
         reopen = {
+            closeBars?.run()
+            closeBars = null
             closeDisplay?.run()
             closeDisplay = null
             r.crop(1f, 1f)
@@ -324,6 +321,13 @@ class ScreenStream(
             // Fresh, for a scale changed since.
             val now = density(context)
             closeDisplay = Variant.openDisplay(context, viewWidth, viewHeight, now, r.newInputSurface())
+            if (closeDisplay != null) closeBars = Variant.showBars(context, layout)
+        }
+        reshowBars = {
+            if (closeDisplay != null) {
+                closeBars?.run()
+                closeBars = Variant.showBars(context, layout)
+            }
         }
         // Set before opening: Android Auto crops through it on connect.
         current = this
@@ -340,6 +344,13 @@ class ScreenStream(
         Handler(thread.looper).post { reopen?.invoke() }
     }
 
+    private var reshowBars: (() -> Unit)? = null
+
+    /** Bars and docks again, on the same display. */
+    fun reshowBars() {
+        Handler(thread.looper).post { reshowBars?.invoke() }
+    }
+
     fun newInputSurface(): Surface? = relay?.newInputSurface()
 
     fun crop(width: Float, height: Float) {
@@ -353,121 +364,20 @@ class ScreenStream(
     }
 
     private var labelHeight = 0
-    private var bar: SystemBar.Bar? = null
-    private var barLitAt = 0L
-    /** Main thread. */
-    private var barPressed = SystemBar.NONE
-    private var barStatus: SystemBar.Status? = null
+    private var showBar: (() -> RelayBar?)? = null
+    @Volatile private var relayBar: RelayBar? = null
 
-    private fun drawBar() {
-        val bar = bar ?: return
-        val status = barStatus ?: SystemBar.status(context).also { barStatus = it }
-        relay?.overlay(0, SystemBar.render(bar, SystemBar.parts(context), status, barPressed))
-    }
-
-    private var taskbar: SystemBar.Bar? = null
-    private var taskbarIndex = 0
-    /** In cell order. */
-    @Volatile private var taskbarApps = emptyList<String>()
-    private var taskbarActive: String? = null
-    private var taskbarPressed = Taskbar.NONE
-    private var taskbarLitAt = 0L
-
-    private fun drawTaskbar() {
-        val taskbar = taskbar ?: return
-        val clear = Taskbar.seeThrough(taskbar, taskbarActive, context.packageName)
-        relay?.overlay(taskbarIndex, Taskbar.render(context, taskbar, taskbarApps, taskbarActive, taskbarPressed, clear), clear)
-    }
-
-    /** Apps open and close without telling us. */
-    private val refreshTaskbar = object : Runnable {
-        override fun run() {
-            val taskbar = taskbar ?: return
-            val recent = Variant.recentApps()
-            val apps = Taskbar.arrange(taskbarApps, Variant.pinnedApps(context), recent, Taskbar.capacity(taskbar))
-            val active = Variant.topPackage()
-            if (apps != taskbarApps || active != taskbarActive) {
-                taskbarApps = apps
-                taskbarActive = active
-                drawTaskbar()
-            }
-            watchdogHandler.postDelayed(this, TASKBAR_REFRESH_MS)
-        }
-    }
-
-    private val unlightTaskbar = Runnable {
-        taskbarPressed = Taskbar.NONE
-        drawTaskbar()
-    }
-
-    /** Held for [BAR_LIT_MS] so a quick tap shows. */
-    fun showTaskbar(cell: Int) {
-        watchdogHandler.post {
-            if (taskbar == null) return@post
-            watchdogHandler.removeCallbacks(unlightTaskbar)
-            if (cell == Taskbar.NONE) {
-                val left = BAR_LIT_MS - (SystemClock.uptimeMillis() - taskbarLitAt)
-                watchdogHandler.postDelayed(unlightTaskbar, maxOf(0L, left))
-                return@post
-            }
-            taskbarLitAt = SystemClock.uptimeMillis()
-            taskbarPressed = cell
-            drawTaskbar()
-        }
-    }
-
-    fun tapTaskbar(cell: Int) {
-        if (cell == Taskbar.ALL_APPS) {
-            Thread({ Variant.allApps() }, "slipstream-all-apps").start()
-        } else {
-            taskbarApps.getOrNull(cell - 1)?.let { Variant.switchTo(context, it) }
-        }
-        // Shows the switch without waiting for the next poll.
-        watchdogHandler.removeCallbacks(refreshTaskbar)
-        watchdogHandler.postDelayed(refreshTaskbar, TASKBAR_TAPPED_MS)
-    }
-
-    private val unlightBar = Runnable {
-        barPressed = SystemBar.NONE
-        drawBar()
-    }
-
-    /** Temperature is read off the main thread. */
-    private val refreshBar = object : Runnable {
-        override fun run() {
-            barStatus = SystemBar.status(context)
-            drawBar()
-            if (SystemBar.Part.TEMPERATURE in SystemBar.parts(context)) {
-                Thread({
-                    SystemBar.refreshTemperature(context)
-                    watchdogHandler.post {
-                        barStatus = SystemBar.status(context)
-                        drawBar()
-                    }
-                }, "slipstream-temperature").start()
-            }
-            watchdogHandler.postDelayed(this, BAR_REFRESH_MS)
-        }
-    }
-
+    /** Rebuilt, for its parts. */
     fun redrawBar() {
-        watchdogHandler.post(refreshBar.also { watchdogHandler.removeCallbacks(it) })
+        watchdogHandler.post {
+            relayBar?.close()
+            relayBar = showBar?.invoke()
+        }
     }
 
-    /** Held for [BAR_LIT_MS] so a quick tap shows. */
-    fun showBar(button: Int) {
-        watchdogHandler.post {
-            if (bar == null) return@post
-            watchdogHandler.removeCallbacks(unlightBar)
-            if (button == SystemBar.NONE) {
-                val left = BAR_LIT_MS - (SystemClock.uptimeMillis() - barLitAt)
-                watchdogHandler.postDelayed(unlightBar, maxOf(0L, left))
-                return@post
-            }
-            barLitAt = SystemClock.uptimeMillis()
-            barPressed = button
-            drawBar()
-        }
+    /** Panel pixels in the bar's [SystemBar.strip]. */
+    fun touchBar(action: Int, pointer: Int, panelX: Float, panelY: Float) {
+        relayBar?.touch(action, pointer, panelX, panelY)
     }
 
     fun flash(text: String) {
@@ -518,11 +428,13 @@ class ScreenStream(
         if (current === this) current = null
         watchdogHandler.removeCallbacks(watchdog)
         watchdogHandler.removeCallbacks(preview)
-        watchdogHandler.removeCallbacks(unlightBar)
-        watchdogHandler.removeCallbacks(refreshBar)
-        watchdogHandler.removeCallbacks(refreshTaskbar)
-        watchdogHandler.removeCallbacks(unlightTaskbar)
+        showBar = null
+        relayBar?.close()
+        relayBar = null
         reopen = null
+        reshowBars = null
+        closeBars?.run()
+        closeBars = null
         closeDisplay?.run()
         closeDisplay = null
         relay?.stop()

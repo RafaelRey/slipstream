@@ -11,6 +11,8 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Handler
@@ -23,6 +25,8 @@ import android.view.KeyEvent
 import android.view.Surface
 import io.github.cfraz89.slipstream.aa.AndroidAuto
 import io.github.cfraz89.slipstream.launcher.AllAppsActivity
+import io.github.cfraz89.slipstream.launcher.HomeBars
+import io.github.cfraz89.slipstream.launcher.SplitLayout
 import io.github.cfraz89.slipstream.launcher.ShortcutStore
 import io.github.cfraz89.slipstream.launcher.Prefs as LauncherPrefs
 import java.io.File
@@ -146,7 +150,7 @@ object Variant {
         PhoneRemoteActivity.discovered = device
     }
 
-    /** Apps can't see the ACL link; the phone's own profiles reconnect a bonded unit. */
+    /** Apps can't see the ACL link; the phone's profiles reconnect a bonded unit. */
     fun isConnected(device: BluetoothDevice) = true
 
     fun connect(device: BluetoothDevice) = false
@@ -247,17 +251,18 @@ object Variant {
 
     fun launcherIcon(context: Context): Drawable? = context.getDrawable(R.drawable.ic_launcher)
 
-    /** Falls back to the launcher if the chosen app is uninstalled. */
     private fun appFor(context: Context): String {
+        homeAppToLayout(context)
+        return LAUNCHER
+    }
+
+    /** An app chosen for home becomes the launcher's single pane. */
+    fun homeAppToLayout(context: Context) {
         val app = Choices.current(context)
-        if (app.isEmpty()) return LAUNCHER
-        return try {
-            context.packageManager.getPackageInfo(app.substringBefore('/'), 0)
-            app
-        } catch (e: PackageManager.NameNotFoundException) {
-            Log.w(TAG, "$app isn't installed; the head unit gets the launcher")
-            LAUNCHER
-        }
+        if (!Choices.isApp(app)) return
+        LauncherPrefs.setSide(context, 0, app.substringBefore('/'))
+        LauncherPrefs.setSplitLayout(context, SplitLayout.SINGLE)
+        Choices.choose(context, Choices.LAUNCHER)
     }
 
     /** Null without the shell server in Slipstream mode. */
@@ -393,19 +398,33 @@ object Variant {
         Shell.launch(LAUNCHER)
     }
 
-    const val TASKBAR = true
+    /** Freeform windows keep apps clear of strips of the display that the launcher draws the bars in. */
+    fun barsInDisplay(context: Context) =
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT) ||
+            android.provider.Settings.Global.getInt(context.contentResolver, "enable_freeform_support", 0) != 0
+
+    fun relayBar(context: Context, strip: Rect, bar: SystemBar.Bar, draw: (Bitmap) -> Unit): RelayBar? =
+        PresentedBar(context, strip, bar, draw)
+
+    /** Off the main thread. */
+    fun showBars(context: Context, layout: SystemBar.Layout): Runnable? {
+        if (barsInDisplay(context)) return BarWindow.show(context, layout)
+        Shell.setBounds(null)
+        return null
+    }
 
     /** Blocks. */
     fun recentApps(): List<String> = Shell.recentApps()
 
-    /** Toggles the app drawer over whatever's on the display. */
+    /** Toggles home's app drawer; without home there, one over whatever's on the display. */
     fun allApps() {
+        HomeBars.toggleDrawer?.let { return it() }
         if (!AllAppsActivity.close()) Shell.launch("$APP_ID/${AllAppsActivity::class.java.name}")
     }
 
     /** The launcher's shortcuts, in slot order. */
     fun pinnedApps(context: Context): List<ComponentName> =
-        (0 until LauncherPrefs.slotCount(context)).mapNotNull { ShortcutStore.get(context, it) }.distinct()
+        ShortcutStore.all(context).distinct()
 
     /** [app] is a package or a component; as a launcher icon does, an open task comes to the front. */
     fun switchTo(context: Context, app: String) {

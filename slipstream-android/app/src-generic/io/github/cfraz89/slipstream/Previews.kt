@@ -107,22 +107,7 @@ object PreviewDisplay {
         val address = previewScreens(context, Profiles.currentId(context)).firstOrNull { it.size == width to height }?.address
         val layout = SystemBar.layout(context, Rect(0, 0, width, height), address, scale)
         val d = layout.display
-        val bar = layout.bar
-        val taskbar = layout.taskbar
-        val parts = SystemBar.parts(context)
-        val relay = Relay(
-            out, width, height, d,
-            listOfNotNull(
-                bar?.let { Relay.Overlay(it.rect, SystemBar.render(it, parts, SystemBar.status(context))) },
-                taskbar?.let {
-                    val pinned = Taskbar.arrange(emptyList(), Variant.pinnedApps(context), emptyList(), Taskbar.capacity(it))
-                    // Previews show the home screen.
-                    val clear = !it.embedded
-                    Relay.Overlay(it.rect, Taskbar.render(context, it, pinned, null, seeThrough = clear), clear)
-                },
-            ),
-            60,
-        )
+        val relay = Relay(out, width, height, d, emptyList(), 60)
         LauncherPreview.profile = Profiles.currentId(context)
         val density = ScreenStream.density(context, address, scale)
         val close = Variant.openPreview(context, d.width(), d.height(), density, relay.start())
@@ -131,28 +116,13 @@ object PreviewDisplay {
             LauncherPreview.profile = null
             return null
         }
-        val display = Variant.touch(context, d.left, d.top, d.width(), d.height())
-        val withBar = if (bar == null) {
-            display
-        } else {
-            SystemBar.touch(
-                display, bar, SystemBar.Part.BUTTONS in parts,
-                { Variant.key(context, SystemBar.KEYCODE_BACK) },
-                { Variant.goHome(context) },
-                { relay.overlay(0, SystemBar.render(bar, parts, SystemBar.status(context), it)) },
-            )
-        }
-        // It acts on the head unit's display, so a preview only shows it.
-        val touch = if (taskbar == null) withBar else Taskbar.touch(withBar, taskbar, {})
-        // Temperature may wait on the network.
-        if (bar != null && SystemBar.Part.TEMPERATURE in parts) {
-            SystemBar.refreshTemperature(context)
-            relay.overlay(0, SystemBar.render(bar, parts, SystemBar.status(context)))
-        }
+        val bars = Variant.showBars(context, layout)
+        val touch = Variant.touch(context, d.left, d.top, d.width(), d.height())
         val token = Any()
         latest = token
         return Open(Runnable {
             relay.stop()
+            bars?.run()
             if (latest === token) {
                 latest = null
                 close.run()

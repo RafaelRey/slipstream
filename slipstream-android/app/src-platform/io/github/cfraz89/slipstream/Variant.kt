@@ -272,8 +272,14 @@ object Variant {
         key(context, 3 /* KEYCODE_HOME */)
     }
 
-    /** The head unit mirrors the phone, which has its own. */
-    const val TASKBAR = false
+    /** The display mirrors the phone's and its taskbar, so the relay draws the system bar beside it. */
+    fun barsInDisplay(context: Context) = false
+
+    fun showBars(context: Context, layout: SystemBar.Layout): Runnable? = null
+
+    fun relayBar(
+        context: Context, strip: android.graphics.Rect, bar: SystemBar.Bar, draw: (android.graphics.Bitmap) -> Unit,
+    ): RelayBar? = null
 
     fun recentApps(): List<String> = emptyList()
 

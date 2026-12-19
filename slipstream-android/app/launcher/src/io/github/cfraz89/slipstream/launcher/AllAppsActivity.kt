@@ -3,12 +3,6 @@ package io.github.cfraz89.slipstream.launcher
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.scaleIn
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -18,9 +12,6 @@ import java.lang.ref.WeakReference
 /** The app drawer over whatever's on the display, opened from Slipstream's taskbar. */
 class AllAppsActivity : ComponentActivity() {
     companion object {
-        private const val SHOW_MS = 220
-        private const val START_SCALE = 1.06f
-
         @Volatile private var showing = WeakReference<AllAppsActivity>(null)
 
         /** False where it isn't showing. */
@@ -32,10 +23,11 @@ class AllAppsActivity : ComponentActivity() {
     }
 
     private var apps by mutableStateOf(emptyList<AppEntry>())
-    private var shown by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, R.anim.drawer_enter, 0)
+        overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, R.anim.drawer_exit)
         window.setDecorFitsSystemWindows(false)
         Thread({
             val all = AppRepository.launchableApps(this)
@@ -43,15 +35,8 @@ class AllAppsActivity : ComponentActivity() {
         }, "slipstream-apps").start()
         setContent {
             LauncherTheme {
-                LaunchedEffect(Unit) { shown = true }
-                AnimatedVisibility(
-                    shown,
-                    enter = fadeIn(tween(SHOW_MS)) +
-                        scaleIn(tween(SHOW_MS, easing = FastOutSlowInEasing), initialScale = START_SCALE),
-                ) {
-                    AppDrawer(stringResource(R.string.all_apps), apps, ::finish) {
-                        if (AppRepository.launch(this@AllAppsActivity, it.component)) finish()
-                    }
+                AppDrawer(stringResource(R.string.all_apps), apps, ::finish) {
+                    if (AppRepository.launch(this@AllAppsActivity, it.component)) finish()
                 }
             }
         }

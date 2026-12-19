@@ -203,17 +203,15 @@ class Session(
     private fun touchFor(layout: SystemBar.Layout): Touch {
         val d = layout.display
         val display = Variant.touch(context, d.left, d.top, d.width(), d.height())
-        val withBar = layout.bar?.let { bar ->
-            SystemBar.touch(
-                display, bar,
-                SystemBar.Part.BUTTONS in SystemBar.parts(context),
-                { Variant.key(context, SystemBar.KEYCODE_BACK) },
-                { Variant.goHome(context) },
-                { stream?.showBar(it) },
-            )
-        } ?: display
-        val taskbar = layout.taskbar ?: return withBar
-        return Taskbar.touch(withBar, taskbar, { stream?.tapTaskbar(it) }, { stream?.showTaskbar(it) })
+        val bar = layout.bar.takeUnless { Variant.barsInDisplay(context) } ?: return display
+        val strip = SystemBar.strip(context, bar)
+        // A pointer stays with whichever it went down on.
+        val onBar = BooleanArray(16)
+        return Touch { action, pointer, x, y ->
+            val slot = Math.floorMod(pointer, onBar.size)
+            if (action == Touch.DOWN) onBar[slot] = strip.contains(x.toInt(), y.toInt())
+            if (onBar[slot]) stream?.touchBar(action, pointer, x, y) else display.touch(action, pointer, x, y)
+        }
     }
 
     /** Rebuilds the stream if the view or the bar's layout changes, since they resize the display. */
@@ -232,6 +230,11 @@ class Session(
             stream = null
             open(raw)
         }
+    }
+
+    /** The dashboard's sides changed, which leaves the display as it is. */
+    fun splitChanged() {
+        handler.post { stream?.reshowBars() }
     }
 
     fun systemBarChanged() {

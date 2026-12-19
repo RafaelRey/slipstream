@@ -8,6 +8,8 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Process
 import android.util.Log
+import io.github.cfraz89.slipstream.hidden.ActivityManager
+import io.github.cfraz89.slipstream.hidden.ActivityThread
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -74,10 +76,7 @@ object ShellServer {
     }
 
     private fun context(): Context {
-        val activityThread = Class.forName("android.app.ActivityThread")
-        val thread = activityThread.getMethod("systemMain").invoke(null)
-        val system = activityThread.getMethod("getSystemContext").invoke(thread) as Context
-        return system.createPackageContext(
+        return ActivityThread.systemMain().getSystemContext().createPackageContext(
             Variant.APP_ID, Context.CONTEXT_INCLUDE_CODE or Context.CONTEXT_IGNORE_SECURITY,
         )
     }
@@ -103,8 +102,6 @@ object ShellServer {
                 socket.close()
                 service.destroy()
             }
-        } catch (e: ReflectiveOperationException) {
-            Log.w(TAG, "Couldn't hand Slipstream the server", e)
         } catch (e: RuntimeException) {
             Log.w(TAG, "Couldn't hand Slipstream the server", e)
         }
@@ -112,29 +109,18 @@ object ShellServer {
 
     /** Through the provider, which also starts Slipstream's process where it isn't running. */
     private fun send(binder: IBinder, token: String?): Bundle? {
-        val am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null)!!
-        val amClass = Class.forName("android.app.IActivityManager")
-        val holder = amClass.getMethod(
-            "getContentProviderExternal",
-            String::class.java, Int::class.javaPrimitiveType, IBinder::class.java, String::class.java,
-        ).invoke(am, AUTHORITY, 0, null, AUTHORITY) ?: throw IllegalStateException("No provider")
+        val am = ActivityManager.getService()
+        val holder = am.getContentProviderExternal(AUTHORITY, 0, null, AUTHORITY)
+            ?: throw IllegalStateException("No provider")
         return try {
-            val provider = holder.javaClass.getField("provider").get(holder)
             val attribution = AttributionSource.Builder(Process.myUid()).setPackageName("com.android.shell").build()
             val extras = Bundle().apply {
                 putBinder(EXTRA_BINDER, binder)
                 putString(EXTRA_TOKEN, token)
             }
-            Class.forName("android.content.IContentProvider").getMethod(
-                "call",
-                AttributionSource::class.java, String::class.java, String::class.java, String::class.java,
-                Bundle::class.java,
-            ).invoke(provider, attribution, AUTHORITY, METHOD, null, extras) as Bundle?
+            holder.provider.call(attribution, AUTHORITY, METHOD, null, extras)
         } finally {
-            amClass.getMethod(
-                "removeContentProviderExternalAsUser",
-                String::class.java, IBinder::class.java, Int::class.javaPrimitiveType,
-            ).invoke(am, AUTHORITY, null, 0)
+            am.removeContentProviderExternalAsUser(AUTHORITY, null, 0)
         }
     }
 }

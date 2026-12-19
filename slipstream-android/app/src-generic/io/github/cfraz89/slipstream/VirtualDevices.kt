@@ -7,10 +7,13 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.hardware.display.VirtualDisplay
 import android.hardware.display.VirtualDisplayConfig
-import android.os.IBinder
 import android.os.Process
 import android.util.Log
 import android.view.Surface
+import io.github.cfraz89.slipstream.hidden.Hidden
+import io.github.cfraz89.slipstream.hidden.ICompanionDeviceManager
+import io.github.cfraz89.slipstream.hidden.VirtualDeviceManager
+import io.github.cfraz89.slipstream.hidden.VirtualDeviceParamsBuilder
 
 /**
  * A VirtualDevice display has its own display and power group, so it stays awake and unlocked
@@ -49,9 +52,6 @@ class VirtualDevices(private val context: Context) {
         } else {
             createOn(association, name, width, height, density, surface, flags)
         }
-    } catch (e: ReflectiveOperationException) {
-        Log.w(TAG, "No VirtualDevice display", e)
-        null
     } catch (e: java.io.IOException) {
         Log.w(TAG, "No VirtualDevice display", e)
         null
@@ -63,37 +63,25 @@ class VirtualDevices(private val context: Context) {
     private fun createOn(
         association: Int, name: String, width: Int, height: Int, density: Int, surface: Surface, flags: Int,
     ): Created? {
-        val managerClass = Class.forName("android.companion.virtual.VirtualDeviceManager")
-        val serviceClass = Class.forName("android.companion.virtual.IVirtualDeviceManager")
-        val service = Class.forName("android.companion.virtual.IVirtualDeviceManager\$Stub")
-            .getMethod("asInterface", IBinder::class.java).invoke(null, binder("virtualdevice"))
-        val manager = managerClass.getDeclaredConstructor(serviceClass, Context::class.java)
-            .apply { isAccessible = true }.newInstance(service, ShellContext(context))
+        val service = Hidden.binder("virtualdevice", "android.companion.virtual.IVirtualDeviceManager")
+        val manager = Hidden.new<VirtualDeviceManager>(
+            "android.companion.virtual.VirtualDeviceManager", service, ShellContext(context),
+        )
 
-        val builderClass = Class.forName("android.companion.virtual.VirtualDeviceParams\$Builder")
-        val builder = builderClass.getConstructor().newInstance()
-        builderClass.getMethod("setLockState", Int::class.javaPrimitiveType).invoke(builder, LOCK_STATE_ALWAYS_UNLOCKED)
+        val builder = Hidden.new<VirtualDeviceParamsBuilder>("android.companion.virtual.VirtualDeviceParams\$Builder")
+        builder.setLockState(LOCK_STATE_ALWAYS_UNLOCKED)
         // Out of the phone's Recents, where tapping a task would pull it onto the phone.
-        builderClass.getMethod("setDevicePolicy", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-            .invoke(builder, POLICY_TYPE_RECENTS, DEVICE_POLICY_CUSTOM)
-        val params = builderClass.getMethod("build").invoke(builder)
-        val paramsClass = Class.forName("android.companion.virtual.VirtualDeviceParams")
-        val device = managerClass.getMethod("createVirtualDevice", Int::class.javaPrimitiveType, paramsClass)
-            .invoke(manager, association, params)!!
-        val close = { device.javaClass.getMethod("close").invoke(device); Unit }
+        builder.setDevicePolicy(POLICY_TYPE_RECENTS, DEVICE_POLICY_CUSTOM)
+        val device = manager.createVirtualDevice(association, builder.build())
+        val close = { device.close() }
 
         val config = VirtualDisplayConfig.Builder(name, width, height, density)
             .setSurface(surface)
             .setFlags(flags)
             .build()
         val display = try {
-            device.javaClass.getMethod(
-                "createVirtualDisplay",
-                VirtualDisplayConfig::class.java,
-                java.util.concurrent.Executor::class.java,
-                VirtualDisplay.Callback::class.java,
-            ).invoke(device, config, null, null) as VirtualDisplay?
-        } catch (e: ReflectiveOperationException) {
+            device.createVirtualDisplay(config, null, null)
+        } catch (e: RuntimeException) {
             close()
             throw e
         }
@@ -105,16 +93,12 @@ class VirtualDevices(private val context: Context) {
     }
 
     private fun association(): Int? {
-        val cdm = Class.forName("android.companion.ICompanionDeviceManager\$Stub")
-            .getMethod("asInterface", IBinder::class.java).invoke(null, binder(Context.COMPANION_DEVICE_SERVICE))!!
-        val list = cdm.javaClass.getMethod("getAssociations", String::class.java, Int::class.javaPrimitiveType)
-            .invoke(cdm, SHELL, userId) as List<*>
-        for (info in list) {
-            info ?: continue
-            val mac = info.javaClass.getMethod("getDeviceMacAddress").invoke(info)?.toString()
-            if (mac.equals(MAC, ignoreCase = true)) return info.javaClass.getMethod("getId").invoke(info) as Int
-        }
-        return null
+        val cdm = Hidden.service<ICompanionDeviceManager>(
+            Context.COMPANION_DEVICE_SERVICE, "android.companion.ICompanionDeviceManager",
+        )
+        return cdm.getAssociations(SHELL, userId)
+            .firstOrNull { it.getDeviceMacAddress()?.toString().equals(MAC, ignoreCase = true) }
+            ?.getId()
     }
 
     /** Polls: the command returns before the association is stored. */
@@ -130,9 +114,6 @@ class VirtualDevices(private val context: Context) {
         }
         return null
     }
-
-    private fun binder(name: String) = Class.forName("android.os.ServiceManager")
-        .getMethod("getService", String::class.java).invoke(null, name) as IBinder
 
     /** Reports the shell's package however the VirtualDevice service asks. */
     private class ShellContext(base: Context) : ContextWrapper(base) {

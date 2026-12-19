@@ -81,6 +81,7 @@ class SlipstreamService : Service() {
     private var waitingSince = 0L
     /** 0 when not scanning. */
     private var lastScan = 0L
+    private var lastSkipLogged = 0L
     /** Scanning slows a unit reconnecting after a session, relink or retry. */
     private var scanQuietUntil = 0L
 
@@ -151,6 +152,7 @@ class SlipstreamService : Service() {
                 }, UNIT_DIAL_GRACE_MS)
             }
         }
+        bluetooth.setOnDisabledFound { unit -> handler.post { offer(unit) } }
         bluetooth.setOnUnitUnlinked { unit ->
             if (offered.remove(unit.address.uppercase())) Variant.deviceWaiting(this, null, null)
             if (session == null && gaveUpOn == null && !bluetooth.renewing) status(WAITING)
@@ -216,7 +218,7 @@ class SlipstreamService : Service() {
         offerWait = OFFER_WAIT_MS
         // A unit that offered while disabled won't offer again on this link.
         waitingSince = now() - offerWait
-        if (bluetooth.isLinked(unit)) renewLink(unit)
+        if (bluetooth.isLinked(unit)) renewLink(unit) else bluetooth.dial(unit)
     }
 
     private fun disconnect() {
@@ -366,9 +368,15 @@ class SlipstreamService : Service() {
                         bluetooth.discover()
                         lastScan = now()
                     }
-                } else if (lastScan != 0L) {
-                    bluetooth.stopDiscovery()
-                    lastScan = 0
+                } else {
+                    if (Bluetooth.scanWanted && now() - lastSkipLogged >= Bluetooth.DISCOVERY_INTERVAL_MS) {
+                        Log.i(TAG, "Not scanning: linked $linked, paused ${bluetooth.paused}, quiet ${scanQuietUntil - now()} ms")
+                        lastSkipLogged = now()
+                    }
+                    if (lastScan != 0L) {
+                        bluetooth.stopDiscovery()
+                        lastScan = 0
+                    }
                 }
                 return
             }

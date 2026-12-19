@@ -37,11 +37,8 @@ class ScreenStream(
             private set
 
         private const val TAG = "slipstream"
-        /** For units that report none; head units are commonly 120-200. */
-        const val DEFAULT_DPI = 160f
-        private val PLAUSIBLE_DPI = 80f..400f
-        /** The physical dpi a unit last reported. */
-        const val KEY_DPI = "dpi"
+        /** Every unit's at scale 1; reported physical sizes are too often wrong to go by. */
+        const val DENSITY = 220
         const val REPEAT_FRAME_US = 100_000L
         const val DEFAULT_BITRATE = 8_000_000
         const val QP_MIN = 26
@@ -76,16 +73,10 @@ class ScreenStream(
         fun scale(context: Context, address: String? = UnitSettings.current(context)): Int =
             UnitSettings.get(context, address, KEY_SCALE, "").toIntOrNull() ?: 100
 
-        /** The physical dpi [address] reports, where plausible. */
-        fun unitDpi(context: Context, address: String?): Float =
-            UnitSettings.get(context, address, KEY_DPI, "").toFloatOrNull()?.takeIf { it in PLAUSIBLE_DPI }
-                ?: DEFAULT_DPI
-
         /** [scale] overrides [address]'s setting. */
         fun density(context: Context, address: String? = UnitSettings.current(context), scale: Int? = null): Int {
-            val automatic = unitDpi(context, address).roundToInt()
-            (scale ?: UnitSettings.get(context, address, KEY_SCALE, "").toIntOrNull())?.let { return automatic * it / 100 }
-            return UnitSettings.get(context, address, KEY_DENSITY, "").toIntOrNull() ?: automatic
+            (scale ?: UnitSettings.get(context, address, KEY_SCALE, "").toIntOrNull())?.let { return DENSITY * it / 100 }
+            return UnitSettings.get(context, address, KEY_DENSITY, "").toIntOrNull() ?: DENSITY
         }
 
         /**

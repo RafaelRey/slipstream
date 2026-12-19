@@ -197,7 +197,7 @@ async fn discover_airplay_endpoint(
         .map_err(|e| eyre!("Accessory neither invited us nor named an AirPlay receiver: {e}"))
 }
 
-/// Before the handover, any end of the CarPlay task ends the session.
+/// Until the WiFi credentials arrive, any end of the CarPlay task ends the session.
 fn carplay_ended(result: Result<Result<()>, tokio::task::JoinError>) -> eyre::Report {
     match result {
         Ok(Ok(())) => Ended("CarPlay session ended before it was ready".into()).into(),
@@ -275,13 +275,13 @@ pub async fn run(
         };
         offer(creds, &mut join);
     }
-    let join = join.take().ok_or_else(|| eyre!("No WiFi join started"))?;
-    let wifi = tokio::select! {
-        result = &mut carplay => return Err(carplay_ended(result)),
-        joined = join => joined
-            .map_err(|_| Ended("WiFi join abandoned".into()))?
-            .map_err(|e| Ended(format!("WiFi join failed: {e}")))?,
-    };
+    // With the credentials in hand the join outlives the iAP link, which some units reset here.
+    let wifi = join
+        .take()
+        .ok_or_else(|| eyre!("No WiFi join started"))?
+        .await
+        .map_err(|_| Ended("WiFi join abandoned".into()))?
+        .map_err(|e| Ended(format!("WiFi join failed: {e}")))?;
     tracing::info!(iface = %wifi.iface, mac = %wifi.mac, "On the accessory's WiFi");
     handover.cancel();
 

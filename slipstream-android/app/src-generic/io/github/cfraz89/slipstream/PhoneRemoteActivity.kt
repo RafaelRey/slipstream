@@ -294,7 +294,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
 
     override fun onStart() {
         super.onStart()
-        if (!preview) Bluetooth.scanWanted = true
+        if (!preview) Bluetooth.remoteShown(true)
         // Run now so it's queued ahead of onResume's slower background work.
         main.removeCallbacks(pollHeadUnit)
         pollHeadUnit.run()
@@ -359,7 +359,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     override fun onStop() {
         main.removeCallbacks(pollHeadUnit)
         if (!preview) {
-            Bluetooth.scanWanted = false
+            Bluetooth.remoteShown(false)
             discovered = null
         }
         super.onStop()
@@ -667,7 +667,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
             Box(Modifier.padding(horizontal = 16.dp)) {
                 Notice(
                     aaProblem, "Open",
-                    icon = UiR.drawable.ic_sl_warning, top = 0.dp,
+                    icon = UiR.drawable.ic_sl_warning,
                 ) {
                     startActivity(AndroidAuto.settings().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
@@ -696,6 +696,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     private fun Connect(shared: Shared) {
         val home = Home.state(
             this, status, retryable, Bluetooth.pausedFor, issues.map { it.issue.text }, listenedFor, loaded, listening,
+            pairing?.let { Devices.title(this, it.address, deviceName(it)) },
         )
         Column(Modifier.fillMaxSize().background(surface).safeDrawingPadding()) {
             HudAppBar(
@@ -798,33 +799,42 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 }
             }
         }
+        Spacer(Modifier.height(48.dp))
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            Actions(home)
+        }
+    }
+
+    /** The notices, button and cards below the hint. */
+    @Composable
+    private fun Actions(home: HomeState) {
         val found = discovered?.takeIf { it.bondState == BluetoothDevice.BOND_NONE }
-        val bonding = pairing
         val asking = waitingDevice
         when {
             home.mode != HomeMode.WAITING -> {}
-            bonding != null -> Notice("Pairing with ${deviceName(bonding)}. Check the code matches on both screens, then confirm.")
-            asking != null -> {
-                val icon = Devices.all(this@PhoneRemoteActivity)
-                    .firstOrNull { it.address.equals(asking.first, ignoreCase = true) }?.shownIcon
-                    ?: DeviceIcon.guess(asking.second)
-                Notice(asking.second, "Enable and connect", icon = icon.res) { enableDevice(asking.first) }
-            }
-            found != null -> Notice("CarPlay device discovered: ${deviceName(found)}. Tap to pair.") {
-                try {
-                    if (found.createBond()) {
-                        pairing = found
-                        // Pairing from here is consent to connect.
-                        Devices.setEnabled(this@PhoneRemoteActivity, found.address, deviceName(found), true)
-                    }
-                } catch (e: SecurityException) {
-                    Log.w("slipstream", "Can't pair with ${found.address}: ${e.message}")
+            asking != null ->
+                Notice(asking.second, "Enable and connect", icon = unitIcon(asking.first, asking.second)) {
+                    enableDevice(asking.first)
                 }
-                discovered = null
+            found != null -> {
+                val name = Devices.title(this@PhoneRemoteActivity, found.address, deviceName(found))
+                Notice(name, "Pair and connect", icon = unitIcon(found.address, name)) {
+                    // Android Auto takes a unit the moment it pairs.
+                    Variant.carPlayBusy(this@PhoneRemoteActivity, true)
+                    try {
+                        if (found.createBond()) {
+                            pairing = found
+                            // Pairing from here is consent to connect.
+                            Devices.setEnabled(this@PhoneRemoteActivity, found.address, deviceName(found), true)
+                        }
+                    } catch (e: SecurityException) {
+                        Log.w("slipstream", "Can't pair with ${found.address}: ${e.message}")
+                    }
+                    discovered = null
+                }
             }
         }
         home.action?.let { action ->
-            Spacer(Modifier.height(48.dp))
             Pill(action.label, icon = action.icon) {
                 when (action) {
                     HomeAction.RESUME -> Bluetooth.unpause()
@@ -836,7 +846,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
             }
         }
         if (loaded && issues.isNotEmpty()) {
-            Spacer(Modifier.height(24.dp))
             Column(
                 Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(sheet)
                     .padding(16.dp),
@@ -867,7 +876,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
             }
         }
         update?.takeIf { loaded }?.let { release ->
-            Spacer(Modifier.height(24.dp))
             Row(
                 Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(sheet)
                     .padding(16.dp),
@@ -901,6 +909,9 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         }
     }
 
+    private fun unitIcon(address: String, name: String): Int =
+        (Devices.all(this).firstOrNull { it.address.equals(address, ignoreCase = true) }?.shownIcon ?: DeviceIcon.guess(name)).res
+
     private fun deviceName(device: BluetoothDevice): String = try {
         device.name ?: device.address
     } catch (e: SecurityException) {
@@ -913,10 +924,8 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         text: String,
         action: String? = null,
         icon: Int = UiR.drawable.ic_sl_bluetooth,
-        top: Dp = 24.dp,
         onTap: (() -> Unit)? = null,
     ) {
-        Spacer(Modifier.height(top))
         Row(
             Modifier.widthIn(max = 420.dp).fillMaxWidth()
                 .then(if (onTap != null && action == null) Modifier.tappable(RoundedCornerShape(20.dp), onClick = onTap) else Modifier)
@@ -935,7 +944,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                         .padding(horizontal = 18.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(action.uppercase(), style = hudText(14.sp, FontWeight.SemiBold, primaryContainer), maxLines = 1)
+                    Text(action.uppercase(), style = hudText(14.sp, FontWeight.SemiBold, primaryContainer).copy(shadow = null), maxLines = 1)
                 }
             }
         }
@@ -1004,7 +1013,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                         Icon(painterResource(icon), null, tint = onPrimaryContainer, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text(label.uppercase(), style = hudText(17.sp, FontWeight.SemiBold, onPrimaryContainer))
+                    Text(label.uppercase(), style = hudText(17.sp, FontWeight.SemiBold, onPrimaryContainer).copy(shadow = null))
                 }
             }
         }

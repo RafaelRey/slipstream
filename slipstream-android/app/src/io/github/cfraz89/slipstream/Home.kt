@@ -32,6 +32,7 @@ object Home {
         units: List<String>?,
         loaded: Boolean = true,
         enabled: Boolean = true,
+        pairing: String? = null,
     ): HomeState = when {
         !loaded -> HomeState(HomeMode.LOADING, "", null)
         !enabled -> HomeState(HomeMode.OFF, "Slipstream disabled", null)
@@ -39,6 +40,7 @@ object Home {
         retryable -> HomeState(HomeMode.FAILED, status, null)
         status != SlipstreamService.WAITING && !status.startsWith("Session ended") ->
             HomeState(HomeMode.CONNECTING, status, null)
+        pairing != null -> HomeState(HomeMode.CONNECTING, "Pairing with $pairing", null)
         issues.isNotEmpty() -> HomeState(HomeMode.WAITING, "Setup needed", issues.joinToString("\n"))
         else -> HomeState(HomeMode.WAITING, status, units?.let(::waiting))
     }

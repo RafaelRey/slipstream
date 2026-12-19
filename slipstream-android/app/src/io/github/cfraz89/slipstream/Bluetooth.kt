@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /** iAP listeners, head unit discovery and paging. */
 class Bluetooth(
@@ -56,8 +57,16 @@ class Bluetooth(
         private const val PROBE_RETRY_MS = 60000L
         private const val LE_SCAN_MS = 12000L
 
-        /** Set while a screen offers pairing; scanning costs battery and interrupts BT audio. */
-        @Volatile var scanWanted = false
+        /**
+         * Scans only while a screen offers pairing; scanning costs battery and interrupts BT audio.
+         * Counted, as a recreated remote starts before the old one stops.
+         */
+        private val remotesShown = AtomicInteger()
+        val scanWanted get() = remotesShown.get() > 0
+
+        fun remoteShown(shown: Boolean) {
+            if (shown) remotesShown.incrementAndGet() else remotesShown.updateAndGet { maxOf(0, it - 1) }
+        }
 
         /** A linked disabled Android Auto unit, left to Android Auto with our CarPlay records withdrawn. */
         var pausedFor by mutableStateOf<BluetoothDevice?>(null)
@@ -229,6 +238,13 @@ class Bluetooth(
 
     fun setOnUnitLinked(listener: (BluetoothDevice) -> Unit) {
         onUnitLinked = listener
+    }
+
+    private var onDisabledFound: (BluetoothDevice) -> Unit = {}
+
+    /** A scan found a paired unit that's disabled. */
+    fun setOnDisabledFound(listener: (BluetoothDevice) -> Unit) {
+        onDisabledFound = listener
     }
 
     private var onUnitUnlinked: (BluetoothDevice) -> Unit = {}
@@ -582,7 +598,12 @@ class Bluetooth(
                     }
                 // iAP is RFCOMM, and SDP on an LE-only device runs GATT discovery.
                 BluetoothDevice.ACTION_FOUND -> {
-                    if (device == null || device.bondState != BluetoothDevice.BOND_NONE ||
+                    if (device == null) return
+                    if (device.bondState == BluetoothDevice.BOND_BONDED) {
+                        if (isTarget(device) && Devices.disabled(context, device.address)) onDisabledFound(device)
+                        return
+                    }
+                    if (device.bondState != BluetoothDevice.BOND_NONE ||
                         (device.type != BluetoothDevice.DEVICE_TYPE_CLASSIC && device.type != BluetoothDevice.DEVICE_TYPE_DUAL)
                     ) {
                         return
@@ -596,7 +617,8 @@ class Bluetooth(
                             "EIR services ${eir?.contentToString() ?: "none"}",
                     )
                     when {
-                        inProfile(device) || hostsIap(eir) -> pair(device)
+                        // Known units are offered even when SDP comes back empty, as some always do.
+                        inProfile(device) || hostsIap(eir) || Devices.known(context, device.address) -> pair(device)
                         cls?.deviceClass in CAR_CLASSES -> {
                             // Likely a head unit: stop the scan to probe it now.
                             queueProbe(device, true)

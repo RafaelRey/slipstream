@@ -148,7 +148,6 @@ class Session(
         } catch (e: SecurityException) {
             null
         } ?: socket.remoteDevice.address
-        if (dpi > 0) UnitSettings.put(context, socket.remoteDevice.address, ScreenStream.KEY_DPI, dpi.toString())
         status("Connected to $unit")
         streaming(true)
         val v = Video(width, height, fps, viewX, viewY, viewWidth, viewHeight, hevc, dpi)

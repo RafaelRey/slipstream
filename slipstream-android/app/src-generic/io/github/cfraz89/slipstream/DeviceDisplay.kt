@@ -129,8 +129,7 @@ private fun ScalePreview(context: Context, profile: Context, profileId: String, 
     val slipstream = SlipstreamMode.isOn(profile)
     val panel = device.screen
     val note = when {
-        live && slipstream -> null
-        live -> "Android Auto reconnects to apply"
+        live -> null
         !slipstream -> "Android Auto applies it from the next connection"
         panel == null -> "Previews once ${device.title} has connected"
         PhoneRemoteActivity.connected -> "Previews once the session ends"

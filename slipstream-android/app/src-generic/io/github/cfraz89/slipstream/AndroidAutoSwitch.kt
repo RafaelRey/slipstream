@@ -1,20 +1,27 @@
 package io.github.cfraz89.slipstream
 
 import android.content.Context
+import android.os.SystemClock
 import io.github.cfraz89.slipstream.aa.AndroidAuto
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 /**
- * Where [suppressing], keeps Android Auto off while connecting to or connected to a CarPlay unit,
- * since its wireless channel to a unit that offers both holds the unit off iAP. In Android Auto mode
- * it stays on: the mode needs its head unit server, which disabling stops.
+ * Where [suppressing], cuts Android Auto off Bluetooth during a CarPlay connection: its wireless
+ * channel to a unit that offers both holds the unit off iAP.
  */
 object AndroidAutoSwitch {
     private const val PREF = "android_auto_suppress"
+    private const val OP = "BLUETOOTH_CONNECT"
+    /** Held past the link dropping, which a reset or retry does briefly. */
+    private const val LINGER_MS = 60_000L
 
-    private val worker = Executors.newSingleThreadExecutor()
+    private val worker = Executors.newSingleThreadScheduledExecutor()
     @Volatile private var applied: Boolean? = null
     @Volatile private var busy = false
+    @Volatile private var busyAt = 0L
+    @Volatile private var release: ScheduledFuture<*>? = null
 
     fun suppressing(context: Context) = Profiles.global(context).getBoolean(PREF, true)
 
@@ -27,13 +34,20 @@ object AndroidAutoSwitch {
 
     /** [busy]: connecting to or connected to a CarPlay unit. */
     fun update(context: Context, busy: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (busy) busyAt = now
         this.busy = busy
         if (!AndroidAuto.installed(context)) return
-        val on = !SlipstreamMode.isOn(context) || !busy || !suppressing(context)
+        val lingering = !busy && busyAt != 0L && now - busyAt < LINGER_MS
+        if (lingering && release?.isDone != false) {
+            val app = context.applicationContext
+            release = worker.schedule({ refresh(app) }, LINGER_MS - (now - busyAt), TimeUnit.MILLISECONDS)
+        }
+        val on = !SlipstreamMode.isOn(context) || !(busy || lingering) || !suppressing(context)
         if (on == applied) return
         applied = on
         worker.execute {
-            if (!Shell.setPackageEnabled(AndroidAuto.PACKAGE, on)) applied = null
+            if (!Shell.setAppOp(AndroidAuto.PACKAGE, OP, on)) applied = null
         }
     }
 }

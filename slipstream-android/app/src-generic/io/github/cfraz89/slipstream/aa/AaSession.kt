@@ -42,6 +42,9 @@ class AaSession(
     @Volatile private var running = false
     @Volatile var handshook = false
         private set
+
+    /** Started and not yet ended, but short of a handshake. */
+    val handshaking get() = running && !handshook
     /** In press order, with last positions. */
     private val pointers = LinkedHashMap<Int, Pair<Int, Int>>()
 

@@ -20,6 +20,9 @@ import android.os.ParcelUuid
 import android.os.Parcelable
 import android.os.SystemClock
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -55,6 +58,27 @@ class Bluetooth(
 
         /** Set while a screen offers pairing; scanning costs battery and interrupts BT audio. */
         @Volatile var scanWanted = false
+
+        /** A linked disabled Android Auto unit, left to Android Auto with our CarPlay records withdrawn. */
+        var pausedFor by mutableStateOf<BluetoothDevice?>(null)
+            private set
+        /** Paused while Android Auto projects to it. */
+        var pausedOnAndroidAuto by mutableStateOf(false)
+            private set
+        /** Unpaused by the user, until it unlinks. */
+        @Volatile private var unpaused: String? = null
+
+        fun unpause() {
+            unpaused = pausedFor?.address
+            pausedFor = null
+            pausedOnAndroidAuto = false
+        }
+
+        val ANDROID_AUTO: UUID = UUID.fromString("4de17a00-52cb-11e6-bdf4-0800200c9a66")
+        /** How long a unit found by a scan keeps the records up. */
+        private const val SIGHTING_MS = 120_000L
+        /** How long the pause outlasts its unit's unlink, or Android Auto; seeing our records on relink, it dials CarPlay. */
+        private const val HOLD_MS = 60_000L
 
         fun hostsIap(uuids: Array<out Parcelable>?): Boolean =
             uuids?.any { it is ParcelUuid && it.uuid == IAP_ACCESSORY } == true
@@ -97,6 +121,62 @@ class Bluetooth(
     private var dialSocket: BluetoothSocket? = null
     /** Closed to stop their threads. */
     private val servers = ConcurrentHashMap.newKeySet<BluetoothServerSocket>()
+    /** Car devices with a link up, paired or not. */
+    private val links = ConcurrentHashMap.newKeySet<String>()
+    /** When a scan last found a CarPlay unit that isn't disabled. */
+    @Volatile private var sightedAt = 0L
+    @Volatile private var recordUp = true
+    /** The hold survives restarts. */
+    private val holdPrefs = context.getSharedPreferences("pause", Context.MODE_PRIVATE)
+    /** The paused unit that last unlinked, held until [heldUntil], wall clock. */
+    @Volatile private var held: String? = holdPrefs.getString("held", null)
+    @Volatile private var heldUntil = holdPrefs.getLong("until", 0L)
+
+    private fun hold(address: String?, until: Long) {
+        held = address
+        heldUntil = until
+        holdPrefs.edit().putString("held", address).putLong("until", until).apply()
+    }
+
+    val paused get() = !recordUp
+
+    /** Only while no other unit, linked or found, isn't disabled. */
+    private fun pauseFor(): BluetoothDevice? {
+        val linked = links.map(adapter::getRemoteDevice)
+        if (linked.any { !Devices.disabled(context, it.address) }) return null
+        if (SystemClock.elapsedRealtime() - sightedAt < SIGHTING_MS) return null
+        val now = System.currentTimeMillis()
+        held?.let {
+            // Projecting over WiFi, the unit drops its link; it relinks once Android Auto ends.
+            if (projecting) hold(it, now + HOLD_MS) else if (now >= heldUntil) hold(null, 0L)
+        }
+        val candidates = linked + listOfNotNull(held?.let(adapter::getRemoteDevice))
+        return candidates.firstOrNull { it.address != unpaused && it.uuids?.any { u -> u.uuid == ANDROID_AUTO } == true }
+    }
+
+    @Volatile private var projecting = false
+
+    /** Withdraws or restores the records to match [pauseFor]. */
+    @Synchronized
+    fun refreshRecord() {
+        projecting = Variant.nativeAndroidAuto(context)
+        val unit = pauseFor()
+        if (unit?.address != pausedFor?.address) pausedFor = unit
+        val onAndroidAuto = unit != null && projecting
+        if (onAndroidAuto != pausedOnAndroidAuto) pausedOnAndroidAuto = onAndroidAuto
+        val wanted = unit == null
+        if (wanted == recordUp) return
+        recordUp = wanted
+        Log.i(TAG, if (wanted) "Restoring our CarPlay records" else "Pausing for ${unit!!.address}, a disabled Android Auto unit")
+        if (!wanted) {
+            for (server in servers) {
+                try {
+                    server.close()
+                } catch (ignored: IOException) {
+                }
+            }
+        }
+    }
 
     fun start() {
         running = true
@@ -131,6 +211,7 @@ class Bluetooth(
             override fun onServiceConnected(which: Int, proxy: BluetoothProfile) {
                 try {
                     for (device in proxy.connectedDevices) {
+                        if (isTarget(device)) links.add(device.address)
                         if (lastLinked == null && isTarget(device)) {
                             Log.i(TAG, "Head unit ${device.address} is connected")
                             setLinked(device)
@@ -164,6 +245,8 @@ class Bluetooth(
             running = false
             dialSocket?.let(::closeQuietly)
         }
+        pausedFor = null
+        pausedOnAndroidAuto = false
         try {
             context.unregisterReceiver(receiver)
         } catch (ignored: IllegalArgumentException) {
@@ -185,21 +268,30 @@ class Bluetooth(
     private fun listen(uuid: UUID, name: String, onAccept: (BluetoothSocket) -> Unit) {
         val thread = Thread({
             while (running) {
+                if (!recordUp) {
+                    try {
+                        Thread.sleep(RELISTEN_OFF_MS)
+                    } catch (e: InterruptedException) {
+                        return@Thread
+                    }
+                    continue
+                }
                 try {
                     adapter.listenUsingRfcommWithServiceRecord(name, uuid).use { server ->
                         servers.add(server)
                         Log.i(TAG, "Listening for $name")
-                        while (running) {
+                        while (running && recordUp) {
                             val socket = server.accept()
                             Log.i(TAG, "$name connection from ${socket.remoteDevice}")
                             onAccept(socket)
                         }
                     }
                 } catch (e: IOException) {
-                    Log.w(TAG, "$name listener ended: ${e.message}")
+                    if (recordUp) Log.w(TAG, "$name listener ended: ${e.message}")
                 } catch (e: SecurityException) {
                     Log.w(TAG, "$name listener ended: ${e.message}")
                 }
+                if (!recordUp) continue
                 try {
                     // After a Bluetooth cycle the unit relinks within a second and won't dial in
                     // if our SDP record isn't back yet.
@@ -326,6 +418,10 @@ class Bluetooth(
 
     /** Bonds only on the platform build; on a phone the user pairs, and two bonds fail both. */
     private fun pair(device: BluetoothDevice) {
+        if (!Devices.disabled(context, device.address)) {
+            sightedAt = SystemClock.elapsedRealtime()
+            refreshRecord()
+        }
         if (!Variant.canPage()) {
             Log.i(TAG, "Found head unit ${device.address} (${device.name}); offering to pair")
             Variant.carPlayFound(device)
@@ -440,6 +536,18 @@ class Bluetooth(
             val device = intent.getParcelableExtra(
                 BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java,
             )?.let { adapter.getRemoteDevice(it.address) }
+            when (intent.action) {
+                BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED -> device?.let {
+                    if (intent.action == BluetoothDevice.ACTION_ACL_DISCONNECTED) {
+                        links.remove(it.address)
+                        if (it.address == unpaused) unpaused = null
+                        if (it.address == pausedFor?.address) hold(it.address, System.currentTimeMillis() + HOLD_MS)
+                    } else if (isTarget(it) || it.bluetoothClass?.deviceClass in CAR_CLASSES) {
+                        links.add(it.address)
+                    }
+                    refreshRecord()
+                }
+            }
             when (intent.action) {
                 // Dialling or cycling Bluetooth mid-pairing breaks it.
                 BluetoothDevice.ACTION_ACL_CONNECTED -> if (device != null && isTarget(device) &&

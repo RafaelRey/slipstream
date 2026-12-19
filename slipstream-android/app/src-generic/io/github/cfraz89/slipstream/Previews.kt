@@ -103,8 +103,9 @@ object PreviewDisplay {
      * without the service. On [worker].
      */
     fun open(context: Context, out: Surface, width: Int, height: Int, scale: Int? = null): Open? {
-        val bar = SystemBar.height(context, width, height)
-        val padding = SystemBar.padding(context, width, height)
+        val address = previewScreens(context, Profiles.currentId(context)).firstOrNull { it.size == width to height }?.address
+        val bar = SystemBar.height(context, address, scale)
+        val padding = SystemBar.padding(context, address, scale)
         val displayHeight = height - bar
         val parts = SystemBar.parts(context)
         val relay = Relay(
@@ -113,8 +114,7 @@ object PreviewDisplay {
             60,
         )
         LauncherPreview.profile = Profiles.currentId(context)
-        val address = previewScreens(context, Profiles.currentId(context)).firstOrNull { it.size == width to height }?.address
-        val density = ScreenStream.density(context, width, displayHeight, address, scale)
+        val density = ScreenStream.density(context, address, scale)
         val close = Variant.openPreview(context, width, displayHeight, density, relay.start())
         if (close == null) {
             relay.stop()

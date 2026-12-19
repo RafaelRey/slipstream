@@ -79,7 +79,9 @@ object Variant {
     fun interfaceMac(iface: String): String? = null
 
     /** Uses the STA+STA local-only join. */
-    fun joinPrimary(ssid: String, passphrase: String?) = false
+    fun joinPrimary(ssid: String, passphrase: String?): Boolean? = null
+
+    fun nativeAndroidAuto(context: Context): Boolean = false
 
     fun leavePrimary(ssid: String?) {}
 

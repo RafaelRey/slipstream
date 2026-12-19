@@ -43,6 +43,10 @@ object Devices {
     fun title(context: Context, address: String, name: String): String =
         read(context).firstOrNull { it.address.equals(address, ignoreCase = true) }?.label ?: name
 
+    /** Listed and switched off; an unknown device isn't. */
+    fun disabled(context: Context, address: String): Boolean =
+        Variant.APPROVES_DEVICES && read(context).any { it.address.equals(address, ignoreCase = true) && !it.enabled }
+
     fun enabled(context: Context, address: String): Boolean =
         !Variant.APPROVES_DEVICES || read(context).any { it.address.equals(address, ignoreCase = true) && it.enabled }
 

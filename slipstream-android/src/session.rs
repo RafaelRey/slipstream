@@ -197,6 +197,15 @@ async fn discover_airplay_endpoint(
         .map_err(|e| eyre!("Accessory neither invited us nor named an AirPlay receiver: {e}"))
 }
 
+/// Before the handover, any end of the CarPlay task ends the session.
+fn carplay_ended(result: Result<Result<()>, tokio::task::JoinError>) -> eyre::Report {
+    match result {
+        Ok(Ok(())) => Ended("CarPlay session ended before it was ready".into()).into(),
+        Ok(Err(e)) => Ended(format!("CarPlay session error: {e}")).into(),
+        Err(e) => eyre!("CarPlay task panicked: {e}"),
+    }
+}
+
 pub struct SessionParams {
     pub identity: DeviceIdentity,
     /// Upper-case colon form, the AirPlay device id and Bonjour id.
@@ -249,13 +258,7 @@ pub async fn run(
     loop {
         tokio::select! {
             biased;
-            result = &mut carplay => {
-                return Err(match result {
-                    Ok(Ok(())) => Ended("CarPlay session ended before it was ready".into()).into(),
-                    Ok(Err(e)) => Ended(format!("CarPlay session error: {e}")).into(),
-                    Err(e) => eyre!("CarPlay task panicked: {e}"),
-                });
-            }
+            result = &mut carplay => return Err(carplay_ended(result)),
             Some(creds) = creds_rx.recv() => offer(creds, &mut join),
             _ = async { ready_rx.as_mut()?.await.ok() } => {
                 tracing::info!("EA session ready");
@@ -264,18 +267,21 @@ pub async fn run(
         }
     }
     if join.is_none() {
-        let creds = creds_rx
-            .recv()
-            .await
-            .ok_or_else(|| eyre!("No WiFi credentials received from accessory"))?;
+        let creds = tokio::select! {
+            result = &mut carplay => return Err(carplay_ended(result)),
+            creds = creds_rx.recv() => {
+                creds.ok_or_else(|| eyre!("No WiFi credentials received from accessory"))?
+            }
+        };
         offer(creds, &mut join);
     }
-    let wifi = join
-        .take()
-        .ok_or_else(|| eyre!("No WiFi join started"))?
-        .await
-        .map_err(|_| Ended("WiFi join abandoned".into()))?
-        .map_err(|e| Ended(format!("WiFi join failed: {e}")))?;
+    let join = join.take().ok_or_else(|| eyre!("No WiFi join started"))?;
+    let wifi = tokio::select! {
+        result = &mut carplay => return Err(carplay_ended(result)),
+        joined = join => joined
+            .map_err(|_| Ended("WiFi join abandoned".into()))?
+            .map_err(|e| Ended(format!("WiFi join failed: {e}")))?,
+    };
     tracing::info!(iface = %wifi.iface, mac = %wifi.mac, "On the accessory's WiFi");
     handover.cancel();
 

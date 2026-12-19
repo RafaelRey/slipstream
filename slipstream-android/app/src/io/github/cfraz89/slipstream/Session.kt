@@ -148,6 +148,7 @@ class Session(
         } catch (e: SecurityException) {
             null
         } ?: socket.remoteDevice.address
+        if (dpi > 0) UnitSettings.put(context, socket.remoteDevice.address, ScreenStream.KEY_DPI, dpi.toString())
         status("Connected to $unit")
         streaming(true)
         val v = Video(width, height, fps, viewX, viewY, viewWidth, viewHeight, hevc, dpi)
@@ -182,7 +183,7 @@ class Session(
         handler.removeCallbacks(still)
         handler.postDelayed(still, FIRST_STILL_MS)
         // The bar takes the bottom of the view from the display.
-        bar = SystemBar.height(context, v.viewWidth, v.viewHeight)
+        bar = SystemBar.height(context)
         val displayHeight = v.viewHeight - bar
         touch = touchFor(v, displayHeight)
         val s = ScreenStream(context, handle) { stop() }
@@ -203,7 +204,7 @@ class Session(
         if (bar == 0) return display
         return SystemBar.touch(
             display, v.viewX, v.viewY + displayHeight, v.viewWidth, bar,
-            SystemBar.padding(context, v.viewWidth, v.viewHeight),
+            SystemBar.padding(context),
             SystemBar.Part.BUTTONS in SystemBar.parts(context),
             { Variant.key(context, SystemBar.KEYCODE_BACK) },
             { Variant.goHome(context) },
@@ -216,7 +217,7 @@ class Session(
         handler.post {
             val raw = video ?: return@post
             val v = overridden(raw)
-            if (v == opened && SystemBar.height(context, v.viewWidth, v.viewHeight) == bar) {
+            if (v == opened && SystemBar.height(context) == bar) {
                 touch = touchFor(v, v.viewHeight - bar)
                 stream?.redrawBar()
                 stream?.reopen()
@@ -232,7 +233,7 @@ class Session(
         handler.post {
             val raw = video ?: return@post
             val v = overridden(raw)
-            if (v == opened && SystemBar.height(context, v.viewWidth, v.viewHeight) == bar) {
+            if (v == opened && SystemBar.height(context) == bar) {
                 touch = touchFor(v, v.viewHeight - bar)
                 stream?.redrawBar()
                 return@post

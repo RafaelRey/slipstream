@@ -94,9 +94,6 @@ interface IDisplayService {
     /** A global setting as the shell reads it, including those Android 17 hides from apps. */
     String globalSetting(String name) = 34;
 
-    /** Enables or disables {@code pkg} for the current user. */
-    void setPackageEnabled(String pkg, boolean on) = 36;
-
     /** Drops the device's link and reconnects it, keeping the bond; false where it can't. Blocks. */
     boolean reconnectDevice(String address) = 37;
 
@@ -105,6 +102,9 @@ interface IDisplayService {
 
     /** Whether anything listens on the TCP port, on any address. */
     boolean listening(int port) = 39;
+
+    /** Sets {@code pkg}'s app op {@code op} to allow or ignore, leaving the app running. False on failure. */
+    boolean setAppOp(String pkg, String op, boolean allowed) = 40;
 
     /** Shizuku's teardown call. */
     void destroy() = 16777114;

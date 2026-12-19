@@ -11,6 +11,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Drawable
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -196,10 +197,26 @@ object Variant {
     fun interfaceMac(iface: String) = Shell.interfaceMac(iface)
 
     /**
-     * Joins the head unit's AP as the primary network, so the radio stays on one channel. False
+     * Joins the head unit's AP as the primary network, so the radio stays on one channel. Null
      * where it can't, for a local-only request instead. Blocks.
      */
-    fun joinPrimary(ssid: String, passphrase: String?) = Shell.joinPrimary(ssid, passphrase)
+    fun joinPrimary(ssid: String, passphrase: String?): Boolean? =
+        if (Shell.available()) Shell.joinPrimary(ssid, passphrase) else null
+
+    /** Android Auto projecting to a head unit natively, through the Car App Library's provider. */
+    fun nativeAndroidAuto(context: Context): Boolean {
+        if (AndroidAuto.active) return false
+        return try {
+            context.contentResolver.query(CAR_CONNECTION, arrayOf("CarConnectionState"), null, null, null)?.use {
+                it.moveToFirst() && it.getInt(0) == CAR_CONNECTION_PROJECTION
+            } == true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private val CAR_CONNECTION = Uri.parse("content://androidx.car.app.connection")
+    private const val CAR_CONNECTION_PROJECTION = 2
 
     /**
      * After a reboot away from known Wi-Fi, the head unit's is the first network wireless debugging

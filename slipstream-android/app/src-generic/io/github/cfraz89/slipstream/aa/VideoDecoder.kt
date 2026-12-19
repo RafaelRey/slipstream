@@ -82,6 +82,8 @@ class VideoDecoder(private val surface: () -> Surface?, private val width: Int, 
 
     @Synchronized
     private fun decode(buf: ByteArray, offset: Int, size: Int) {
+        val types = nalTypes(buf, offset, size)
+        if (codec == null && types.none { it == 5 || it == 7 }) return
         val c = codec ?: start() ?: return
         try {
             val index = c.dequeueInputBuffer(TIMEOUT_US * 30)
@@ -98,11 +100,28 @@ class VideoDecoder(private val surface: () -> Surface?, private val width: Int, 
                 index, 0, n, (System.nanoTime() - startNs) / 1000,
                 if (config) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0,
             )
-            lastInputMs = SystemClock.elapsedRealtime()
+            // Android Auto sends pictureless units while its screen is still.
+            if (types.any { it == 1 || it == 5 }) lastInputMs = SystemClock.elapsedRealtime()
         } catch (e: IllegalStateException) {
             AaLog.e("Decoder input failed", e)
             restart()
         }
+    }
+
+    /** NAL unit types in Annex B data. */
+    private fun nalTypes(buf: ByteArray, offset: Int, size: Int): List<Int> {
+        val types = mutableListOf<Int>()
+        val end = offset + size
+        var i = offset
+        while (i + 3 < end) {
+            if (buf[i].toInt() == 0 && buf[i + 1].toInt() == 0 && buf[i + 2].toInt() == 1) {
+                types += buf[i + 3].toInt() and 0x1F
+                i += 3
+            } else {
+                i++
+            }
+        }
+        return types
     }
 
     /** Starts with SPS or PPS. */

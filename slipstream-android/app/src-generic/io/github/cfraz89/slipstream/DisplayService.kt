@@ -558,9 +558,16 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         return (BluetoothManager::class.java.getDeclaredConstructor(Context::class.java).newInstance(ctx)).adapter
     }
 
-    override fun setPackageEnabled(pkg: String, on: Boolean) {
-        Log.i(TAG, "${if (on) "Enabling" else "Disabling"} $pkg")
-        run("pm", if (on) "enable" else "disable-user", "--user", "current", pkg)
+    override fun setAppOp(pkg: String, op: String, allowed: Boolean): Boolean {
+        val mode = if (allowed) "allow" else "ignore"
+        // Runtime permissions' ops are checked by uid.
+        val out = run("appops", "set", "--user", "current", "--uid", pkg, op, mode).trim()
+        if (out.isNotEmpty()) {
+            Log.e(TAG, "Couldn't set $pkg's $op to $mode: $out")
+            return false
+        }
+        Log.i(TAG, "Set $pkg's $op to $mode")
+        return true
     }
 
     /** HyperOS and MIUI refuse it until Developer options' "USB debugging (Security settings)" is on. */

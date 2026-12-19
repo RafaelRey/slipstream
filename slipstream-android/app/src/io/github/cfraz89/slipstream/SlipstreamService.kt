@@ -32,6 +32,7 @@ class SlipstreamService : Service() {
         /** Enables [EXTRA_ADDRESS] and connects to it. */
         const val ACTION_ENABLE = "io.github.cfraz89.slipstream.ENABLE"
         const val EXTRA_ADDRESS = "io.github.cfraz89.slipstream.ADDRESS"
+        const val ACTION_RESUME = "io.github.cfraz89.slipstream.RESUME"
         const val WAITING = "Ready to connect"
         private const val BLOCKED_CHANNEL = "blocked"
         private const val BLOCKED_ID = 4
@@ -97,6 +98,7 @@ class SlipstreamService : Service() {
     private lateinit var stopAction: Notification.Action
     private lateinit var retryAction: Notification.Action
     private lateinit var disconnectAction: Notification.Action
+    private lateinit var resumeAction: Notification.Action
     /** The session's head unit. */
     private var sessionUnit: BluetoothDevice? = null
     /** Disabled units already notified about while linked; they aren't again until they relink. */
@@ -110,6 +112,7 @@ class SlipstreamService : Service() {
         stopAction = action("Disable", ACTION_STOP, 0)
         retryAction = action("Retry", ACTION_RETRY, 1)
         disconnectAction = action("Disconnect", ACTION_DISCONNECT, 2)
+        resumeAction = action("Resume", ACTION_RESUME, 4)
         notification = Notification.Builder(this, CHANNEL)
             .setContentTitle(applicationInfo.loadLabel(packageManager))
             .setContentText(WAITING)
@@ -191,12 +194,11 @@ class SlipstreamService : Service() {
             OFFER_ID,
             Notification.Builder(this, OFFER_CHANNEL)
                 .setSmallIcon(Variant.NOTIFICATION_ICON)
-                .setContentTitle(shown(unit))
-                .setContentText("Wants to connect")
+                .setContentTitle("${shown(unit)} available")
+                .setContentText("Tap to enable and connect")
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
-                .setContentIntent(Variant.openApp(this))
-                .setActions(Notification.Action.Builder(null, "Enable and connect", enable).build())
+                .setContentIntent(enable)
                 .build(),
         )
     }
@@ -260,20 +262,28 @@ class SlipstreamService : Service() {
     /** Shown in place of the status outside a session. */
     private var setupIssues = emptyList<String>()
 
+    private var shown: List<Any?>? = null
+
+    /** Outside a session, mirrors the phone remote's headline and hint. */
     private fun show() = synchronized(notification) {
-        val issues = if (session == null) setupIssues else emptyList()
-        if (issues.isEmpty()) {
-            notification.setContentText(statusText).setStyle(null)
+        val (title, text, actions) = if (session != null) {
+            Triple(applicationInfo.loadLabel(packageManager), statusText, listOf(disconnectAction))
         } else {
-            val text = issues.singleOrNull() ?: "${issues.size} issues"
-            notification.setContentText(text)
-                .setStyle(Notification.BigTextStyle().bigText(issues.joinToString("\n")))
+            val pausedFor = Bluetooth.pausedFor.takeIf { ::bluetooth.isInitialized && bluetooth.paused }
+            val home = Home.state(this, statusText, statusRetryable, pausedFor, setupIssues, Home.enabledUnits(this))
+            val actions = when (home.action) {
+                HomeAction.RESUME -> listOf(resumeAction)
+                HomeAction.RETRY -> listOf(retryAction, stopAction)
+                null -> listOf(stopAction)
+            }
+            Triple(home.headline, home.hint, actions)
         }
-        when {
-            session != null -> notification.setActions(disconnectAction)
-            statusRetryable && issues.isEmpty() -> notification.setActions(retryAction, stopAction)
-            else -> notification.setActions(stopAction)
-        }
+        val content = listOf(title, text, actions)
+        if (content == shown) return
+        shown = content
+        notification.setContentTitle(title).setContentText(text?.substringBefore('\n'))
+            .setStyle(text?.takeIf { '\n' in it }?.let { Notification.BigTextStyle().bigText(it) })
+            .setActions(*actions.toTypedArray())
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification.build())
     }
 
@@ -333,6 +343,11 @@ class SlipstreamService : Service() {
     private val watch = object : Runnable {
         override fun run() {
             handler.postDelayed(this, 2000)
+            // Picks up units enabled or disabled since.
+            bluetooth.refreshRecord()
+            // The phone remote hides the offer while paused.
+            if (bluetooth.paused) getSystemService(NotificationManager::class.java).cancel(OFFER_ID)
+            show()
             val unit = bluetooth.headUnit()
             Variant.carPlayBusy(
                 this@SlipstreamService,
@@ -346,7 +361,7 @@ class SlipstreamService : Service() {
                 // Wait for the unit to link. One given up on waits for a relink or Retry.
                 val linked = unit != null && bluetooth.isLinked(unit)
                 if (linked && gaveUpOn == null) renewLink(unit!!)
-                if (!linked && Bluetooth.scanWanted && now() >= scanQuietUntil) {
+                if (!linked && !bluetooth.paused && Bluetooth.scanWanted && now() >= scanQuietUntil) {
                     if (now() - lastScan >= Bluetooth.DISCOVERY_INTERVAL_MS) {
                         bluetooth.discover()
                         lastScan = now()
@@ -494,6 +509,11 @@ class SlipstreamService : Service() {
                 handler.post(::disconnect)
             }
             ACTION_ENABLE -> intent.getStringExtra(EXTRA_ADDRESS)?.let { address -> handler.post { enable(address) } }
+            ACTION_RESUME -> handler.post {
+                Bluetooth.unpause()
+                bluetooth.refreshRecord()
+                show()
+            }
         }
         return Variant.onStartCommand(this, intent)
     }

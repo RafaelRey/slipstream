@@ -147,12 +147,6 @@ object Shell {
         }
     }
 
-    /** False without the server. Blocks. */
-    fun setPackageEnabled(pkg: String, on: Boolean): Boolean = withService(false) {
-        it.setPackageEnabled(pkg, on)
-        true
-    }
-
     fun interfaceMac(iface: String): String? =
         withService(null) { s -> s.interfaceMac(iface)?.takeIf { MAC.matches(it) } }
 
@@ -217,6 +211,14 @@ object Shell {
     fun inputBlocked(): Boolean = withService(false) { s ->
         try {
             s.inputBlocked()
+        } catch (e: RuntimeException) {
+            false
+        }
+    }
+
+    fun setAppOp(pkg: String, op: String, allowed: Boolean): Boolean = withService(false) { s ->
+        try {
+            s.setAppOp(pkg, op, allowed)
         } catch (e: RuntimeException) {
             false
         }

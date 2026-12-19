@@ -114,8 +114,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -383,7 +386,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     /** Names of the enabled head units. Null until read. */
     private var listenedFor by mutableStateOf<List<String>?>(null)
 
-    private fun listenedFor(): List<String> = Devices.all(this).filter { it.enabled }.map { it.title }
+    private fun listenedFor(): List<String> = Home.enabledUnits(this)
 
     private fun enableDevice(address: String) {
         startService(
@@ -691,13 +694,9 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
 
     @Composable
     private fun Connect(shared: Shared) {
-        val wait = when {
-            !listening -> Wait.OFF
-            !loaded -> Wait.LOADING
-            retryable -> Wait.FAILED
-            status == SlipstreamService.WAITING || status.startsWith("Session ended") -> Wait.WAITING
-            else -> Wait.CONNECTING
-        }
+        val home = Home.state(
+            this, status, retryable, Bluetooth.pausedFor, issues.map { it.issue.text }, listenedFor, loaded, listening,
+        )
         Column(Modifier.fillMaxSize().background(surface).safeDrawingPadding()) {
             HudAppBar(
                 tones,
@@ -723,7 +722,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                             Modifier.weight(1f).fillMaxHeight(),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Pulse(wait, shared, Modifier.weight(1f).fillMaxWidth())
+                            Pulse(home.mode, shared, Modifier.weight(1f).fillMaxWidth())
                         }
                         Spacer(Modifier.width(24.dp))
                         Column(
@@ -731,7 +730,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
-                            Waiting(wait, shared)
+                            Waiting(home, shared)
                         }
                     }
                 } else {
@@ -740,9 +739,9 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Pulse(wait, shared, Modifier.fillMaxWidth().height(PULSE))
+                        Pulse(home.mode, shared, Modifier.fillMaxWidth().height(PULSE))
                         Spacer(Modifier.height(24.dp))
-                        Waiting(wait, shared)
+                        Waiting(home, shared)
                     }
                 }
             }
@@ -776,16 +775,9 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     }
 
     @Composable
-    private fun Waiting(wait: Wait, shared: Shared) {
-        val headline = when {
-            !loaded -> ""
-            wait == Wait.OFF -> "Slipstream disabled"
-            status != SlipstreamService.WAITING -> status
-            issues.isNotEmpty() -> "Setup needed"
-            else -> "Ready to connect"
-        }
+    private fun Waiting(home: HomeState, shared: Shared) {
         AnimatedContent(
-            headline,
+            home.headline,
             Modifier.shared(shared, STATUS),
             transitionSpec = { labelFade() },
             label = "headline",
@@ -796,20 +788,12 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 textAlign = TextAlign.Center,
             )
         }
-        val hint = when {
-            wait == Wait.WAITING && issues.isEmpty() -> listenedFor?.let { units ->
-                when (units.size) {
-                    0 -> "No devices enabled"
-                    1 -> "Waiting for ${units[0]}"
-                    else -> "Waiting for one of:\n" + units.joinToString("\n")
-                }
-            }
-            else -> null
-        }
+        // Setup issues get their own card below.
+        val hint = home.hint.takeIf { issues.isEmpty() }
         AnimatedContent(hint, transitionSpec = { labelFade() }, label = "hint") { text ->
             if (text != null) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(14.dp))
                     Text(text, style = hudCaption().copy(color = onSurfaceVariant), textAlign = TextAlign.Center)
                 }
             }
@@ -818,9 +802,14 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         val bonding = pairing
         val asking = waitingDevice
         when {
-            wait != Wait.WAITING -> {}
+            home.mode != HomeMode.WAITING -> {}
             bonding != null -> Notice("Pairing with ${deviceName(bonding)}. Check the code matches on both screens, then confirm.")
-            asking != null -> Notice("${asking.second} wants to connect", "Enable and connect") { enableDevice(asking.first) }
+            asking != null -> {
+                val icon = Devices.all(this@PhoneRemoteActivity)
+                    .firstOrNull { it.address.equals(asking.first, ignoreCase = true) }?.shownIcon
+                    ?: DeviceIcon.guess(asking.second)
+                Notice(asking.second, "Enable and connect", icon = icon.res) { enableDevice(asking.first) }
+            }
             found != null -> Notice("CarPlay device discovered: ${deviceName(found)}. Tap to pair.") {
                 try {
                     if (found.createBond()) {
@@ -834,13 +823,16 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 discovered = null
             }
         }
-        if (wait == Wait.FAILED) {
-            Spacer(Modifier.height(16.dp))
-            Pill("Retry") {
-                startService(
-                    Intent(this@PhoneRemoteActivity, SlipstreamService::class.java)
-                        .setAction(SlipstreamService.ACTION_RETRY),
-                )
+        home.action?.let { action ->
+            Spacer(Modifier.height(48.dp))
+            Pill(action.label, icon = action.icon) {
+                when (action) {
+                    HomeAction.RESUME -> Bluetooth.unpause()
+                    HomeAction.RETRY -> startService(
+                        Intent(this@PhoneRemoteActivity, SlipstreamService::class.java)
+                            .setAction(SlipstreamService.ACTION_RETRY),
+                    )
+                }
             }
         }
         if (loaded && issues.isNotEmpty()) {
@@ -988,7 +980,13 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     }
 
     @Composable
-    private fun Pill(label: String, modifier: Modifier = Modifier, busy: Boolean = false, onTap: () -> Unit) {
+    private fun Pill(
+        label: String,
+        modifier: Modifier = Modifier,
+        busy: Boolean = false,
+        icon: Int? = null,
+        onTap: () -> Unit,
+    ) {
         Box(
             modifier
                 .height(52.dp)
@@ -1001,27 +999,33 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
             if (busy) {
                 LoadingIndicator(Modifier.size(40.dp), color = onPrimaryContainer)
             } else {
-                Text(label.uppercase(), style = hudText(17.sp, FontWeight.SemiBold, onPrimaryContainer))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (icon != null) {
+                        Icon(painterResource(icon), null, tint = onPrimaryContainer, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(label.uppercase(), style = hudText(17.sp, FontWeight.SemiBold, onPrimaryContainer))
+                }
             }
         }
     }
 
     /** Slow while listening, quick while connecting. */
     @Composable
-    private fun Pulse(wait: Wait, shared: Shared, modifier: Modifier) {
+    private fun Pulse(mode: HomeMode, shared: Shared, modifier: Modifier) {
         val speed by animateFloatAsState(
-            when (wait) {
-                Wait.WAITING -> 1f
-                Wait.CONNECTING -> 3f
+            when (mode) {
+                HomeMode.WAITING -> 1f
+                HomeMode.CONNECTING -> 3f
                 else -> 0f
             },
             tween(PULSE_EASE_MS),
             label = "speed",
         )
         val strength by animateFloatAsState(
-            when (wait) {
-                Wait.WAITING -> LISTENING_STRENGTH
-                Wait.CONNECTING -> 1f
+            when (mode) {
+                HomeMode.WAITING -> LISTENING_STRENGTH
+                HomeMode.CONNECTING -> 1f
                 else -> 0f
             },
             tween(PULSE_EASE_MS),
@@ -1038,7 +1042,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
             }
         }
         // Behind the logo until the first state is read.
-        val loading by animateFloatAsState(if (wait == Wait.LOADING) 1f else 0f, tween(PULSE_EASE_MS), label = "loading")
+        val loading by animateFloatAsState(if (mode == HomeMode.LOADING) 1f else 0f, tween(PULSE_EASE_MS), label = "loading")
         val burst = remember { Animatable(1f) }
         var enabling by remember { mutableStateOf(true) }
         LaunchedEffect(toggles) {
@@ -1084,10 +1088,22 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 )
                 Image(painterResource(R.drawable.ic_sl_app_core), null, Modifier.size(PULSE_LOGO).alpha(loading))
             }
+            val active by animateFloatAsState(
+                if (mode == HomeMode.OFF || mode == HomeMode.PAUSED) 0f else 1f, tween(PULSE_EASE_MS), label = "active",
+            )
+            val paused by animateFloatAsState(if (mode == HomeMode.PAUSED) 1f else 0f, tween(PULSE_EASE_MS), label = "paused")
             Image(
                 painterResource(R.drawable.ic_sl_app), null,
-                Modifier.shared(shared, LOGO).size(PULSE_LOGO).alpha((1f - loading) * if (wait == Wait.OFF) 0.5f else 1f),
+                Modifier.shared(shared, LOGO).size(PULSE_LOGO)
+                    .alpha((1f - loading) * (0.5f + 0.5f * active) * (1f - 0.6f * paused)),
+                colorFilter = if (active < 1f) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(active) }) else null,
             )
+            if (paused > 0f) {
+                Icon(
+                    painterResource(UiR.drawable.ic_sl_pause), null, tint = onSurface,
+                    modifier = Modifier.size(PAUSE_GLYPH).alpha(0.55f * paused).scale(0.6f + 0.4f * paused),
+                )
+            }
         }
     }
 
@@ -1114,6 +1130,7 @@ private val APP_ICON = 48.dp
 
 private val PULSE = 280.dp
 private val PULSE_LOGO = 96.dp
+private val PAUSE_GLYPH = 56.dp
 /** So the narrowest of its shapes still clears the logo's ring. */
 private val LOADING_SIZE = 150.dp
 /** At the listening pace. */
@@ -1139,7 +1156,6 @@ private const val LOGO = "logo"
 private const val TITLE = "title"
 private const val STATUS = "status"
 
-private enum class Wait { OFF, LOADING, WAITING, CONNECTING, FAILED }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 private class Shared(val scope: SharedTransitionScope, val visibility: AnimatedVisibilityScope)

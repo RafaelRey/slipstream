@@ -58,17 +58,17 @@ object SystemBar {
 
     fun parts(context: Context) = Part.entries.filter { it.shown(context) }.toSet()
 
-    /** Panel pixels for a [viewWidth] by [viewHeight] view, [padding] included; 0 when hidden. */
-    fun height(context: Context, viewWidth: Int, viewHeight: Int): Int {
+    /** Panel pixels, [padding] included; 0 when hidden. [scale] as for [ScreenStream.density]. */
+    fun height(context: Context, address: String? = UnitSettings.current(context), scale: Int? = null): Int {
         if (!Variant.showsAndroid(context) || !isOn(context) || parts(context).isEmpty()) return 0
         val size = Variant.setting(context, KEY_SIZE, "100").toIntOrNull() ?: 100
-        val content = HEIGHT_DP * ScreenStream.density(context, viewWidth, viewHeight) / 160f * size / 100
-        return maxOf(MIN_HEIGHT, content.roundToInt() + 2 * padding(context, viewWidth, viewHeight))
+        val content = HEIGHT_DP * ScreenStream.density(context, address, scale) / 160f * size / 100
+        return maxOf(MIN_HEIGHT, content.roundToInt() + 2 * padding(context, address, scale))
     }
 
     /** Above and below the contents, in panel pixels. */
-    fun padding(context: Context, viewWidth: Int, viewHeight: Int): Int =
-        (PADDING_DP * ScreenStream.density(context, viewWidth, viewHeight) / 160f).roundToInt()
+    fun padding(context: Context, address: String? = UnitSettings.current(context), scale: Int? = null): Int =
+        (PADDING_DP * ScreenStream.density(context, address, scale) / 160f).roundToInt()
 
     private const val PADDING_DP = 2
 

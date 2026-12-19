@@ -94,8 +94,10 @@ class AccessoryWifi(context: Context, private val handler: Handler) {
             val primary = Variant.joinPrimary(ssid, passphrase)
             handler.post {
                 if (pending !== result) {
-                    if (primary) SHELL.execute { Variant.leavePrimary(ssid) }
-                } else if (primary) {
+                    if (primary == true) SHELL.execute { Variant.leavePrimary(ssid) }
+                } else if (primary == false) {
+                    answer(null, "the accessory's WiFi did not come up")
+                } else if (primary == true) {
                     primarySsid = ssid
                     Log.i(TAG, "Switched the phone's WiFi over to $ssid")
                     request(

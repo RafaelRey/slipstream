@@ -37,7 +37,11 @@ class ScreenStream(
             private set
 
         private const val TAG = "slipstream"
-        const val SMALLEST_WIDTH_DP = 480
+        /** For units that report none; head units are commonly 120-200. */
+        const val DEFAULT_DPI = 160f
+        private val PLAUSIBLE_DPI = 80f..400f
+        /** The physical dpi a unit last reported. */
+        const val KEY_DPI = "dpi"
         const val REPEAT_FRAME_US = 100_000L
         const val DEFAULT_BITRATE = 8_000_000
         const val QP_MIN = 26
@@ -72,12 +76,14 @@ class ScreenStream(
         fun scale(context: Context, address: String? = UnitSettings.current(context)): Int =
             UnitSettings.get(context, address, KEY_SCALE, "").toIntOrNull() ?: 100
 
+        /** The physical dpi [address] reports, where plausible. */
+        fun unitDpi(context: Context, address: String?): Float =
+            UnitSettings.get(context, address, KEY_DPI, "").toFloatOrNull()?.takeIf { it in PLAUSIBLE_DPI }
+                ?: DEFAULT_DPI
+
         /** [scale] overrides [address]'s setting. */
-        fun density(
-            context: Context, viewWidth: Int, viewHeight: Int,
-            address: String? = UnitSettings.current(context), scale: Int? = null,
-        ): Int {
-            val automatic = maxOf(120, minOf(viewWidth, viewHeight) * 160 / SMALLEST_WIDTH_DP)
+        fun density(context: Context, address: String? = UnitSettings.current(context), scale: Int? = null): Int {
+            val automatic = unitDpi(context, address).roundToInt()
             (scale ?: UnitSettings.get(context, address, KEY_SCALE, "").toIntOrNull())?.let { return automatic * it / 100 }
             return UnitSettings.get(context, address, KEY_DENSITY, "").toIntOrNull() ?: automatic
         }
@@ -264,8 +270,8 @@ class ScreenStream(
         width: Int, height: Int, fps: Int, viewX: Int, viewY: Int, viewWidth: Int,
         viewHeight: Int, barHeight: Int, hevc: Boolean,
     ) {
-        val density = density(context, viewWidth, viewHeight)
-        barPadding = SystemBar.padding(context, viewWidth, viewHeight + barHeight)
+        val density = density(context)
+        barPadding = SystemBar.padding(context)
 
         val mime = if (hevc) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
         val format = MediaFormat.createVideoFormat(mime, width, height).apply {
@@ -321,7 +327,7 @@ class ScreenStream(
             r.crop(1f, 1f)
             // A fresh surface: Android Auto's decoder may still hold the last one.
             // Fresh, for a scale changed since.
-            val now = density(context, viewWidth, viewHeight)
+            val now = density(context)
             closeDisplay = Variant.openDisplay(context, viewWidth, viewHeight, now, r.newInputSurface())
         }
         // Set before opening: Android Auto crops through it on connect.

@@ -1,0 +1,65 @@
+package io.github.cfraz89.slipstream
+
+import android.bluetooth.BluetoothDevice
+import android.content.Context
+import io.github.cfraz89.slipstream.ui.R
+
+enum class HomeMode { OFF, LOADING, PAUSED, WAITING, CONNECTING, FAILED }
+
+enum class HomeAction(val label: String, val icon: Int?) {
+    RESUME("Resume", R.drawable.ic_sl_play),
+    RETRY("Retry", null),
+}
+
+/** The phone remote's home outside a session; the service notification mirrors it. */
+data class HomeState(val mode: HomeMode, val headline: String, val hint: String?) {
+    val action: HomeAction?
+        get() = when (mode) {
+            HomeMode.PAUSED -> HomeAction.RESUME
+            HomeMode.FAILED -> HomeAction.RETRY
+            else -> null
+        }
+}
+
+object Home {
+    /** [units] null until read. */
+    fun state(
+        context: Context,
+        status: String,
+        retryable: Boolean,
+        pausedFor: BluetoothDevice?,
+        issues: List<String>,
+        units: List<String>?,
+        loaded: Boolean = true,
+        enabled: Boolean = true,
+    ): HomeState = when {
+        !loaded -> HomeState(HomeMode.LOADING, "", null)
+        !enabled -> HomeState(HomeMode.OFF, "Slipstream disabled", null)
+        pausedFor != null -> HomeState(HomeMode.PAUSED, "Paused",paused(context, pausedFor))
+        retryable -> HomeState(HomeMode.FAILED, status, null)
+        status != SlipstreamService.WAITING && !status.startsWith("Session ended") ->
+            HomeState(HomeMode.CONNECTING, status, null)
+        issues.isNotEmpty() -> HomeState(HomeMode.WAITING, "Setup needed", issues.joinToString("\n"))
+        else -> HomeState(HomeMode.WAITING, status, units?.let(::waiting))
+    }
+
+    private fun name(device: BluetoothDevice): String = try {
+        device.name ?: device.address
+    } catch (e: SecurityException) {
+        device.address
+    }
+
+    private fun paused(context: Context, unit: BluetoothDevice): String {
+        val title = Devices.title(context, unit.address, name(unit))
+        return if (Bluetooth.pausedOnAndroidAuto) "$title using Android Auto" else "Allowing Android Auto on $title"
+    }
+
+    /** Null where units aren't approved one by one. */
+    private fun waiting(units: List<String>): String? = if (!Variant.APPROVES_DEVICES) null else when (units.size) {
+        0 -> "No devices enabled"
+        1 -> "Waiting for ${units[0]}"
+        else -> "Waiting for one of:\n" + units.joinToString("\n")
+    }
+
+    fun enabledUnits(context: Context): List<String> = Devices.all(context).filter { it.enabled }.map { it.title }
+}

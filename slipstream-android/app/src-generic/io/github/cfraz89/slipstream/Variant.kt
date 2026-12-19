@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -21,6 +22,9 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.Surface
 import io.github.cfraz89.slipstream.aa.AndroidAuto
+import io.github.cfraz89.slipstream.launcher.AllAppsActivity
+import io.github.cfraz89.slipstream.launcher.ShortcutStore
+import io.github.cfraz89.slipstream.launcher.Prefs as LauncherPrefs
 import java.io.File
 import java.io.IOException
 
@@ -387,6 +391,27 @@ object Variant {
 
     fun openLauncher() {
         Shell.launch(LAUNCHER)
+    }
+
+    const val TASKBAR = true
+
+    /** Blocks. */
+    fun recentApps(): List<String> = Shell.recentApps()
+
+    /** Toggles the app drawer over whatever's on the display. */
+    fun allApps() {
+        if (!AllAppsActivity.close()) Shell.launch("$APP_ID/${AllAppsActivity::class.java.name}")
+    }
+
+    /** The launcher's shortcuts, in slot order. */
+    fun pinnedApps(context: Context): List<ComponentName> =
+        (0 until LauncherPrefs.slotCount(context)).mapNotNull { ShortcutStore.get(context, it) }.distinct()
+
+    /** [app] is a package or a component; as a launcher icon does, an open task comes to the front. */
+    fun switchTo(context: Context, app: String) {
+        val component = ComponentName.unflattenFromString(app)
+            ?: context.packageManager.getLaunchIntentForPackage(app)?.component
+        component?.let { Shell.bringOver(it) }
     }
 
     fun goHome(context: Context) {

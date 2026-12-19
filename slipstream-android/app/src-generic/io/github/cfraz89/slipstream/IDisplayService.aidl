@@ -74,12 +74,6 @@ interface IDisplayService {
     void detach() = 26;
 
     /**
-     * The app on top of the phone's screen moved onto the display, task and all; false where the
-     * top is the home screen, {@code exclude}'s, or can't be moved.
-     */
-    boolean bringFromPhone(String exclude) = 27;
-
-    /**
      * {@code component} started on the display as a launcher starts it, brought over from the
      * phone where it's running there already. Blocks.
      */
@@ -105,6 +99,9 @@ interface IDisplayService {
 
     /** Sets {@code pkg}'s app op {@code op} to allow or ignore, leaving the app running. False on failure. */
     boolean setAppOp(String pkg, String op, boolean allowed) = 40;
+
+    /** Packages of the display's app tasks, top first; Slipstream's own are left out. */
+    String[] recentApps() = 41;
 
     /** Shizuku's teardown call. */
     void destroy() = 16777114;

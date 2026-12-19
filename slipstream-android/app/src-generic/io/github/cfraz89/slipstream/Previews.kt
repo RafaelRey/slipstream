@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.content.SharedPreferences
 import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import androidx.compose.runtime.mutableIntStateOf
 import java.io.File
 import java.io.IOException
@@ -104,38 +105,49 @@ object PreviewDisplay {
      */
     fun open(context: Context, out: Surface, width: Int, height: Int, scale: Int? = null): Open? {
         val address = previewScreens(context, Profiles.currentId(context)).firstOrNull { it.size == width to height }?.address
-        val bar = SystemBar.height(context, address, scale)
-        val padding = SystemBar.padding(context, address, scale)
-        val displayHeight = height - bar
+        val layout = SystemBar.layout(context, Rect(0, 0, width, height), address, scale)
+        val d = layout.display
+        val bar = layout.bar
+        val taskbar = layout.taskbar
         val parts = SystemBar.parts(context)
         val relay = Relay(
-            out, width, height, 0, 0, width, displayHeight,
-            if (bar == 0) null else SystemBar.render(width, bar, padding, parts, SystemBar.status(context)),
+            out, width, height, d,
+            listOfNotNull(
+                bar?.let { Relay.Overlay(it.rect, SystemBar.render(it, parts, SystemBar.status(context))) },
+                taskbar?.let {
+                    val pinned = Taskbar.arrange(emptyList(), Variant.pinnedApps(context), emptyList(), Taskbar.capacity(it))
+                    // Previews show the home screen.
+                    val clear = !it.embedded
+                    Relay.Overlay(it.rect, Taskbar.render(context, it, pinned, null, seeThrough = clear), clear)
+                },
+            ),
             60,
         )
         LauncherPreview.profile = Profiles.currentId(context)
         val density = ScreenStream.density(context, address, scale)
-        val close = Variant.openPreview(context, width, displayHeight, density, relay.start())
+        val close = Variant.openPreview(context, d.width(), d.height(), density, relay.start())
         if (close == null) {
             relay.stop()
             LauncherPreview.profile = null
             return null
         }
-        val display = Variant.touch(context, 0, 0, width, displayHeight)
-        val touch = if (bar == 0) {
+        val display = Variant.touch(context, d.left, d.top, d.width(), d.height())
+        val withBar = if (bar == null) {
             display
         } else {
             SystemBar.touch(
-                display, 0, displayHeight, width, bar, padding, SystemBar.Part.BUTTONS in parts,
+                display, bar, SystemBar.Part.BUTTONS in parts,
                 { Variant.key(context, SystemBar.KEYCODE_BACK) },
                 { Variant.goHome(context) },
-                { relay.bar(SystemBar.render(width, bar, padding, parts, SystemBar.status(context), it)) },
+                { relay.overlay(0, SystemBar.render(bar, parts, SystemBar.status(context), it)) },
             )
         }
+        // It acts on the head unit's display, so a preview only shows it.
+        val touch = if (taskbar == null) withBar else Taskbar.touch(withBar, taskbar, {})
         // Temperature may wait on the network.
-        if (bar != 0 && SystemBar.Part.TEMPERATURE in parts) {
+        if (bar != null && SystemBar.Part.TEMPERATURE in parts) {
             SystemBar.refreshTemperature(context)
-            relay.bar(SystemBar.render(width, bar, padding, parts, SystemBar.status(context)))
+            relay.overlay(0, SystemBar.render(bar, parts, SystemBar.status(context)))
         }
         val token = Any()
         latest = token

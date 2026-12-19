@@ -1,6 +1,7 @@
 package io.github.cfraz89.slipstream
 
 import android.bluetooth.BluetoothSocket
+import android.graphics.Rect
 import android.content.Context
 import android.os.Handler
 import android.os.ParcelFileDescriptor
@@ -45,8 +46,7 @@ class Session(
     private var video: Video? = null
     /** [video] as the stream was opened, after [VideoInsets]. */
     private var opened: Video? = null
-    /** 0 for none. */
-    private var bar = 0
+    private var layout: SystemBar.Layout? = null
     private var stream: ScreenStream? = null
     @Volatile private var touch: Touch? = null
     @Volatile private var headUnit: HeadUnit? = null
@@ -181,14 +181,13 @@ class Session(
         Devices.streamed(context, address, address, v.viewWidth, v.viewHeight)
         handler.removeCallbacks(still)
         handler.postDelayed(still, FIRST_STILL_MS)
-        // The bar takes the bottom of the view from the display.
-        bar = SystemBar.height(context)
-        val displayHeight = v.viewHeight - bar
-        touch = touchFor(v, displayHeight)
+        val l = barLayout(v)
+        layout = l
+        touch = touchFor(l)
         val s = ScreenStream(context, handle) { stop() }
         stream = s
         try {
-            s.start(v.width, v.height, v.fps, v.viewX, v.viewY, v.viewWidth, displayHeight, bar, v.hevc)
+            s.start(v.width, v.height, v.fps, l, v.hevc)
         } catch (e: IOException) {
             Log.e(TAG, "Could not start the screen stream", e)
             stop()
@@ -198,26 +197,33 @@ class Session(
         }
     }
 
-    private fun touchFor(v: Video, displayHeight: Int): Touch {
-        val display = Variant.touch(context, v.viewX, v.viewY, v.viewWidth, displayHeight)
-        if (bar == 0) return display
-        return SystemBar.touch(
-            display, v.viewX, v.viewY + displayHeight, v.viewWidth, bar,
-            SystemBar.padding(context),
-            SystemBar.Part.BUTTONS in SystemBar.parts(context),
-            { Variant.key(context, SystemBar.KEYCODE_BACK) },
-            { Variant.goHome(context) },
-            { stream?.showBar(it) },
-        )
+    private fun barLayout(v: Video) =
+        SystemBar.layout(context, Rect(v.viewX, v.viewY, v.viewX + v.viewWidth, v.viewY + v.viewHeight))
+
+    private fun touchFor(layout: SystemBar.Layout): Touch {
+        val d = layout.display
+        val display = Variant.touch(context, d.left, d.top, d.width(), d.height())
+        val withBar = layout.bar?.let { bar ->
+            SystemBar.touch(
+                display, bar,
+                SystemBar.Part.BUTTONS in SystemBar.parts(context),
+                { Variant.key(context, SystemBar.KEYCODE_BACK) },
+                { Variant.goHome(context) },
+                { stream?.showBar(it) },
+            )
+        } ?: display
+        val taskbar = layout.taskbar ?: return withBar
+        return Taskbar.touch(withBar, taskbar, { stream?.tapTaskbar(it) }, { stream?.showTaskbar(it) })
     }
 
-    /** Rebuilds the stream if the view or the bar's height changes, since they resize the display. */
+    /** Rebuilds the stream if the view or the bar's layout changes, since they resize the display. */
     fun layoutChanged() {
         handler.post {
             val raw = video ?: return@post
             val v = overridden(raw)
-            if (v == opened && SystemBar.height(context) == bar) {
-                touch = touchFor(v, v.viewHeight - bar)
+            val l = barLayout(v)
+            if (v == opened && l == layout) {
+                touch = touchFor(l)
                 stream?.redrawBar()
                 stream?.reopen()
                 return@post
@@ -232,8 +238,9 @@ class Session(
         handler.post {
             val raw = video ?: return@post
             val v = overridden(raw)
-            if (v == opened && SystemBar.height(context) == bar) {
-                touch = touchFor(v, v.viewHeight - bar)
+            val l = barLayout(v)
+            if (v == opened && l == layout) {
+                touch = touchFor(l)
                 stream?.redrawBar()
                 return@post
             }

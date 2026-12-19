@@ -333,6 +333,27 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     override fun launchExitingOnBack(component: String) =
         start(component, "--ez", "io.github.cfraz89.slipstream.EXIT_ON_BACK", "true")
 
+    override fun recentApps(): Array<String> {
+        val id = displayId ?: return emptyArray()
+        return try {
+            val atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)
+            val tasks = atm.javaClass
+                .getMethod("getAllRootTaskInfosOnDisplay", Int::class.javaPrimitiveType)
+                .invoke(atm, id) as List<*>
+            tasks.filterNotNull().mapNotNull { task ->
+                // ACTIVITY_TYPE_STANDARD.
+                if (task.javaClass.getField("topActivityType").getInt(task) != 1) return@mapNotNull null
+                (task.javaClass.getField("baseActivity").get(task) as? ComponentName)?.packageName
+            }.filter { it != Variant.APP_ID }.distinct().toTypedArray()
+        } catch (e: ReflectiveOperationException) {
+            Log.w(TAG, "No tasks for display $id", e)
+            emptyArray()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "No tasks for display $id", e)
+            emptyArray()
+        }
+    }
+
     private fun start(component: String, vararg extras: String) {
         val id = displayId ?: return
         var target = component
@@ -453,36 +474,6 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         } catch (e: RuntimeException) {
             Log.w(TAG, "No top app for display $id", e)
             null
-        }
-    }
-
-    /** Moves the phone's top task over if it's a standard full-screen app. */
-    @Synchronized
-    override fun bringFromPhone(exclude: String): Boolean {
-        val id = displayId ?: return false
-        return try {
-            val atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)
-            val tasks = atm.javaClass
-                .getMethod("getAllRootTaskInfosOnDisplay", Int::class.javaPrimitiveType)
-                .invoke(atm, 0 /* DEFAULT_DISPLAY */) as List<*>
-            val top = tasks.firstOrNull() ?: return false
-            val app = (top.javaClass.getField("topActivity").get(top) as? ComponentName)?.packageName
-            val type = top.javaClass.getField("topActivityType").getInt(top)
-            val mode = top.javaClass.getMethod("getWindowingMode").invoke(top) as Int
-            // ACTIVITY_TYPE_STANDARD; WINDOWING_MODE_UNDEFINED or FULLSCREEN.
-            if (app == null || app == exclude || type != 1 || mode > 1) return false
-            val task = top.javaClass.getField("taskId").getInt(top)
-            atm.javaClass
-                .getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-                .invoke(atm, task, id)
-            Log.i(TAG, "Moved $app over from the phone")
-            true
-        } catch (e: ReflectiveOperationException) {
-            Log.w(TAG, "Couldn't move the phone's app over", e)
-            false
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "Couldn't move the phone's app over", e)
-            false
         }
     }
 

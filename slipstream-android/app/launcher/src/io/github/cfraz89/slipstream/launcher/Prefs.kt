@@ -36,6 +36,10 @@ object Prefs {
     @JvmStatic
     var profile: (Context) -> SharedPreferences = ::get
 
+    /** Supplied by the app: false where its taskbar opens the drawer instead. */
+    @JvmStatic
+    var appsButton: (Context) -> Boolean = { true }
+
     fun columns(context: Context): Int = int(context, KEY_COLUMNS, DEFAULT_COLUMNS)
 
     fun rows(context: Context): Int = int(context, KEY_ROWS, DEFAULT_ROWS)

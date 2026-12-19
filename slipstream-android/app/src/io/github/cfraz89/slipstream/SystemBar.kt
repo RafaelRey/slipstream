@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.os.BatteryManager
 import android.telephony.SignalStrength
@@ -29,6 +30,46 @@ object SystemBar {
     private const val MIN_HEIGHT = 32
     /** Percent. */
     const val KEY_SIZE = "system_bar_size"
+    val BACKGROUND = Color.rgb(0x12, 0x14, 0x18)
+
+    /**
+     * [rect] in panel pixels; contents run from its top when [vertical], else from its left.
+     * [embedded] when it sits inside the system bar.
+     */
+    data class Bar(val rect: Rect, val vertical: Boolean, val padding: Int, val embedded: Boolean = false) {
+        val thickness get() = if (vertical) rect.width() else rect.height()
+    }
+
+    /** A view split between the display, the system bar at the bottom and the taskbar; null when hidden. */
+    data class Layout(val display: Rect, val bar: Bar?, val taskbar: Bar?)
+
+    /** [scale] as for [ScreenStream.density]. */
+    fun layout(context: Context, view: Rect, address: String? = UnitSettings.current(context), scale: Int? = null): Layout {
+        val display = Rect(view)
+        val height = thickness(context, address, scale)
+        val bar = if (height == 0) null else {
+            display.bottom -= height
+            Bar(Rect(view.left, display.bottom, view.right, view.bottom), false, padding(context, address, scale))
+        }
+        val taskbar = Taskbar.place(context, display, bar, address, scale)
+        return Layout(display, bar, taskbar)
+    }
+
+    /** What [bar] leaves free between the buttons and the status, sized for their widest. */
+    fun middle(context: Context, bar: Bar): Rect {
+        val height = contentHeight(bar.thickness, bar.padding)
+        val parts = parts(context)
+        val text = Paint().apply { textSize = height * 0.36f }
+        val small = Paint().apply { textSize = height * 0.28f }
+        val gap = height * 0.4f
+        var status = height * 0.5f
+        if (Part.TEMPERATURE in parts) status += text.measureText("-00°C") + gap
+        if (Part.BATTERY in parts) status += text.measureText("100%") + height * 0.15f + batteryWidth(height) + gap
+        if (Part.SIGNAL in parts) status += signalWidth(height) + small.measureText("5G") + height * 0.12f + gap
+        val start = if (Part.BUTTONS in parts) height * BUTTONS_END else height * 0.5f
+        val r = bar.rect
+        return Rect(r.left + start.roundToInt(), r.top, maxOf(r.left + start.roundToInt(), r.right - status.roundToInt()), r.bottom)
+    }
 
     const val NONE = 0
     const val BACK = 1
@@ -58,8 +99,8 @@ object SystemBar {
 
     fun parts(context: Context) = Part.entries.filter { it.shown(context) }.toSet()
 
-    /** Panel pixels, [padding] included; 0 when hidden. [scale] as for [ScreenStream.density]. */
-    fun height(context: Context, address: String? = UnitSettings.current(context), scale: Int? = null): Int {
+    /** Panel pixels, [padding] included; 0 when hidden. */
+    private fun thickness(context: Context, address: String?, scale: Int?): Int {
         if (!Variant.showsAndroid(context) || !isOn(context) || parts(context).isEmpty()) return 0
         val size = Variant.setting(context, KEY_SIZE, "100").toIntOrNull() ?: 100
         val content = HEIGHT_DP * ScreenStream.density(context, address, scale) / 160f * size / 100
@@ -67,7 +108,7 @@ object SystemBar {
     }
 
     /** Above and below the contents, in panel pixels. */
-    fun padding(context: Context, address: String? = UnitSettings.current(context), scale: Int? = null): Int =
+    private fun padding(context: Context, address: String?, scale: Int?): Int =
         (PADDING_DP * ScreenStream.density(context, address, scale) / 160f).roundToInt()
 
     private const val PADDING_DP = 2
@@ -162,25 +203,27 @@ object SystemBar {
         Variant.temperature(context)?.let { temperature = it }
     }
 
-    // In bar heights from the left: button centres, then touch boundaries.
+    // In content heights from the left: button centres, then touch boundaries.
     private const val BACK_X = 1.2f
     private const val HOME_X = 3.2f
     private const val BUTTONS_SPLIT = 2.2f
     private const val BUTTONS_END = 4.2f
 
-    fun render(width: Int, barHeight: Int, padding: Int, parts: Set<Part>, status: Status, pressed: Int = NONE): Bitmap {
-        val bar = Bitmap.createBitmap(width, barHeight, Bitmap.Config.ARGB_8888)
-        val height = contentHeight(barHeight, padding)
-        val canvas = Canvas(bar)
-        canvas.drawColor(Color.rgb(0x12, 0x14, 0x18))
-        val fg = Color.rgb(0xe2, 0xe2, 0xe9)
-        val icon = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fg }
+    private val FOREGROUND = Color.rgb(0xe2, 0xe2, 0xe9)
+
+    fun render(bar: Bar, parts: Set<Part>, status: Status, pressed: Int = NONE): Bitmap {
+        val image = Bitmap.createBitmap(bar.rect.width(), bar.rect.height(), Bitmap.Config.ARGB_8888)
+        val height = contentHeight(bar.thickness, bar.padding)
+        val canvas = Canvas(image)
+        canvas.drawColor(BACKGROUND)
         val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = fg
+            color = FOREGROUND
             textSize = height * 0.36f
         }
-        val size = height * 0.36f
-        val y = barHeight / 2f
+        val small = Paint(text).apply { textSize = height * 0.28f }
+        val fg = FOREGROUND
+        val width = image.width
+        val y = bar.rect.height() / 2f
         val margin = height * 0.5f
         val baseline = y - (text.descent() + text.ascent()) / 2
 
@@ -192,6 +235,7 @@ object SystemBar {
                 val lit = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0x3a, 0x3f, 0x4a) }
                 canvas.drawRoundRect(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight, halfHeight, halfHeight, lit)
             }
+            val icon = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fg }
             val glyph = height * 0.35f
             val backX = height * BACK_X
             val back = Path().apply {
@@ -234,7 +278,6 @@ object SystemBar {
         }
 
         if (Part.SIGNAL in parts) {
-            val small = Paint(text).apply { textSize = height * 0.28f }
             val network = status.network?.takeIf { status.signal != null }
             val networkGap = height * 0.12f
             val networkWidth = network?.let { small.measureText(it) + networkGap } ?: 0f
@@ -246,7 +289,7 @@ object SystemBar {
                 }
             }
         }
-        return bar
+        return image
     }
 
     private fun signalWidth(height: Int) = 4 * height * 0.075f + 3 * height * 0.045f
@@ -308,7 +351,7 @@ object SystemBar {
                 lineTo(cx + h * 0.02f, y - h * 0.06f)
                 close()
             }
-            canvas.drawPath(bolt, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.rgb(0x12, 0x14, 0x18) })
+            canvas.drawPath(bolt, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = BACKGROUND })
             canvas.drawPath(bolt, Paint(outline).apply { strokeWidth = stroke * 0.8f })
         }
         return right - body.left + stroke / 2
@@ -319,19 +362,19 @@ object SystemBar {
      * A pointer stays with whichever it went down on.
      */
     fun touch(
-        display: Touch, barX: Int, barY: Int, barWidth: Int, barHeight: Int, padding: Int, buttons: Boolean,
+        display: Touch, bar: Bar, buttons: Boolean,
         back: Runnable, home: Runnable, shown: (Int) -> Unit = {},
     ): Touch = object : Touch {
         /** Per pointer; [OFF] for the bar outside the buttons. */
         private val pressed = IntArray(16)
         private val OFF = -1
         private val onDisplay = BooleanArray(16)
+        private val r = bar.rect
 
         override fun touch(action: Int, pointer: Int, panelX: Float, panelY: Float) {
             val slot = Math.floorMod(pointer, pressed.size)
-            val onBar = panelY >= barY && panelY < barY + barHeight &&
-                panelX >= barX && panelX < barX + barWidth
-            val x = (panelX - barX) / contentHeight(barHeight, padding)
+            val onBar = panelY >= r.top && panelY < r.bottom && panelX >= r.left && panelX < r.right
+            val x = (panelX - r.left) / contentHeight(bar.thickness, bar.padding)
             val button = when {
                 !onBar -> NONE
                 !buttons -> OFF

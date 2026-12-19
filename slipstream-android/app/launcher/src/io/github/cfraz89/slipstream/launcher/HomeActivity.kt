@@ -142,6 +142,7 @@ class HomeActivity : ComponentActivity() {
     private var weather by mutableStateOf<Weather.Now?>(null)
     private var parts by mutableStateOf(HomePart.entries.toSet())
     private var columns by mutableIntStateOf(Prefs.DEFAULT_COLUMNS)
+    private var appsButton by mutableStateOf(true)
     private var slots by mutableStateOf<List<AppEntry?>>(emptyList())
     /** Index and label. */
     private var slotMenu by mutableStateOf<Pair<Int, String>?>(null)
@@ -157,7 +158,6 @@ class HomeActivity : ComponentActivity() {
         ShortcutStore.listeners += shortcutsChanged
         nowPlaying = NowPlaying(this)
         savedInstanceState?.takeIf { it.containsKey(STATE_DRAWER) }?.let { openDrawer(it.getInt(STATE_DRAWER)) }
-
         // On the phone, back behaves normally.
         if (!SystemBars.onPhone(this)) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
@@ -235,6 +235,7 @@ class HomeActivity : ComponentActivity() {
     /** Clears slots whose app was uninstalled. */
     private fun refreshGrid() {
         columns = Prefs.columns(this)
+        appsButton = Prefs.appsButton(this)
         slots = (0 until Prefs.slotCount(this)).map { index ->
             val stored = ShortcutStore.get(this, index)
             val entry = stored?.let { AppRepository.entryFor(this, it) }
@@ -374,7 +375,7 @@ class HomeActivity : ComponentActivity() {
                     val slim = rows > 0 && (maxHeight - fullBar - gridChrome) / rows - cellChrome < stack
                     Column {
                         Grid(Modifier.weight(1f))
-                        AppsBar(slim)
+                        if (appsButton) AppsBar(slim)
                     }
                 }
             }
@@ -383,75 +384,10 @@ class HomeActivity : ComponentActivity() {
 
     @Composable
     private fun Drawer() {
-        val corner = dimensionResource(R.dimen.sheet_corner_radius)
-        val shape = RoundedCornerShape(corner)
-        Column(
-            Modifier
-                .fillMaxSize()
-                .systemBarsPadding()
-                .padding(dimensionResource(R.dimen.sheet_top_gap))
-                .clip(shape)
-                .background(Palette.sheet),
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(
-                    start = dimensionResource(R.dimen.status_padding),
-                    end = dimensionResource(R.dimen.shortcut_padding),
-                    top = dimensionResource(R.dimen.shortcut_padding),
-                ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(if (drawerShown >= 0) R.string.pick_an_app else R.string.all_apps),
-                    style = TextStyle(
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = sp(R.dimen.screen_title_size),
-                        color = Palette.text,
-                    ),
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    painterResource(io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_close),
-                    contentDescription = stringResource(R.string.close),
-                    tint = Palette.text,
-                    modifier = Modifier
-                        .size(dimensionResource(R.dimen.taskbar_button_size))
-                        .tappable(CircleShape) { closeDrawer() }
-                        .padding(dimensionResource(R.dimen.icon_button_padding)),
-                )
-            }
-            val pad = dimensionResource(R.dimen.shortcut_padding)
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(dimensionResource(R.dimen.app_cell_width)),
-                contentPadding = PaddingValues(pad),
-                modifier = Modifier.weight(1f),
-            ) {
-                items(apps, key = { it.component.flattenToString() }) { entry -> DrawerApp(entry) }
-            }
-        }
-    }
-
-    @Composable
-    private fun DrawerApp(entry: AppEntry) {
-        Column(
-            Modifier
-                .tappable(CardShape) { choose(entry) }
-                .padding(dimensionResource(R.dimen.app_cell_padding)),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            DrawableImage(entry.icon, Modifier.size(dimensionResource(R.dimen.app_icon_size)))
-            Spacer(Modifier.height(dimensionResource(R.dimen.shortcut_label_top)))
-            Text(
-                entry.label,
-                color = Palette.text,
-                fontSize = sp(R.dimen.app_label_size),
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+        AppDrawer(
+            stringResource(if (drawerShown >= 0) R.string.pick_an_app else R.string.all_apps),
+            apps, ::closeDrawer, ::choose,
+        )
     }
 
     @Composable

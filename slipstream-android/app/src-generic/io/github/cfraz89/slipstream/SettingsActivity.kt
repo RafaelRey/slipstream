@@ -122,6 +122,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         REMOTE("Phone Remote", R.drawable.ic_sl_phone),
         HOME("Home screen", R.drawable.ic_sl_home),
         SYSTEM_BAR("System bar", R.drawable.ic_sl_screen),
+        TASKBAR("Taskbar", R.drawable.ic_sl_apps),
     }
 
     private var nav: NavHostController? = null
@@ -478,6 +479,18 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                         RowSwitch(bar) { setSystemBar(it) }
                     }
                 }
+                val taskbar = Taskbar.isOn(this@SettingsActivity)
+                SectionRow(Section.TASKBAR, "All apps and open apps") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Chevron()
+                        VerticalDivider(Modifier.height(32.dp).padding(horizontal = 12.dp))
+                        RowSwitch(taskbar) {
+                            Taskbar.setOn(this@SettingsActivity, it)
+                            Session.current?.systemBarChanged()
+                            revision++
+                        }
+                    }
+                }
                 if (AndroidAuto.installed(this@SettingsActivity)) AndroidAutoSuppressRow()
             } else if (AndroidAuto.installed(this@SettingsActivity)) {
                 AndroidAutoRow()
@@ -521,6 +534,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 WidgetsCard(this) { revision++ }
             }
             Section.SYSTEM_BAR -> SystemBarCard()
+            Section.TASKBAR -> SectionCard(card) { TaskbarEdgeRow(Taskbar.isOn(this@SettingsActivity)) { revision++ } }
         }
     }
 

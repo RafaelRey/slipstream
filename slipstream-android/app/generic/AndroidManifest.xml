@@ -118,6 +118,17 @@
             android:clearTaskOnLaunch="true"
             android:showWhenLocked="true"
             android:configChanges="keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode" />
+        <!-- The taskbar's app drawer, over whatever's on the head unit: a task of its own, so it
+             never joins the app beneath. -->
+        <activity
+            android:name="io.github.cfraz89.slipstream.launcher.AllAppsActivity"
+            android:exported="true"
+            android:theme="@style/SlipstreamTheme.Overlay"
+            android:taskAffinity="io.github.cfraz89.slipstream.allapps"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:showWhenLocked="true"
+            android:configChanges="keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode" />
 
         <service
             android:name=".SlipstreamService"

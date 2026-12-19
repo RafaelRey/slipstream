@@ -271,4 +271,15 @@ object Variant {
     fun goHome(context: Context) {
         key(context, 3 /* KEYCODE_HOME */)
     }
+
+    /** The head unit mirrors the phone, which has its own. */
+    const val TASKBAR = false
+
+    fun recentApps(): List<String> = emptyList()
+
+    fun pinnedApps(context: Context): List<android.content.ComponentName> = emptyList()
+
+    fun allApps() {}
+
+    fun switchTo(context: Context, app: String) {}
 }

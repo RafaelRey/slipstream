@@ -38,7 +38,7 @@ object Shell {
     }
 
     /**
-     * Resumes the kept display, else creates one showing the phone's current app or [app], over
+     * Resumes the kept display, else creates one showing [app], over
      * [home] so backing out lands there. Returns what detaches it; null without the server.
      */
     fun open(target: Surface, width: Int, height: Int, density: Int, app: String, home: String): Runnable? {
@@ -49,9 +49,8 @@ object Shell {
             } else {
                 if (s.create(target, width, height, density) < 0) return null
                 s.launch(home)
-                if (!s.bringFromPhone(Variant.APP_ID) && app != home) s.launch(app)
-                Log.i(TAG, "Display up")
-            }
+                if (app != home) s.launch(app)
+                Log.i(TAG, "Display up")            }
             active = s
             Runnable {
                 active = null
@@ -98,6 +97,13 @@ object Shell {
             active?.launch(component)
         } catch (ignored: RemoteException) {
         }
+    }
+
+    /** Blocks. */
+    fun recentApps(): List<String> = try {
+        active?.recentApps()?.toList().orEmpty()
+    } catch (e: RemoteException) {
+        emptyList()
     }
 
     /** False without a display. */

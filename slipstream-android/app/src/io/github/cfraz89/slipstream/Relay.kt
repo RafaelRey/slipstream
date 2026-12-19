@@ -2,6 +2,7 @@ package io.github.cfraz89.slipstream
 
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.opengl.EGL14
 import android.opengl.EGLConfig
@@ -23,21 +24,31 @@ import java.util.concurrent.CountDownLatch
 
 /**
  * GL copy from the display into the encoder: places the picture in the view rectangle of the
- * panel, draws the bar and cues, and redraws a still screen so the encoder keeps producing frames.
+ * panel, draws the bars and cues, and redraws a still screen so the encoder keeps producing frames.
  */
 class Relay(
     private val output: Surface,
     private val width: Int,
     private val height: Int,
-    private val viewX: Int,
-    private val viewY: Int,
-    private val viewWidth: Int,
-    private val viewHeight: Int,
-    /** Drawn under the view. */
-    private val bar: Bitmap?,
+    /** Where the display's picture goes. */
+    private val display: Rect,
+    /** The bars, updated through [overlay] by index. */
+    private val overlays: List<Overlay>,
     fps: Int,
 ) {
+    /** [image] is drawn at [rect], the same size; over a [backdrop], its clear parts show it. */
+    class Overlay(val rect: Rect, val image: Bitmap, val backdrop: Boolean = false)
+
     private val frameNs = 1_000_000_000L / fps
+    private val viewX = display.left
+    private val viewY = display.top
+    private val viewWidth = display.width()
+    private val viewHeight = display.height()
+    /** The display with the bars. */
+    private val screen = Rect(display).apply { overlays.forEach { union(it.rect) } }
+    private val overlayTextures = IntArray(overlays.size)
+    /** On the relay's thread. */
+    private val backdrops = BooleanArray(overlays.size) { overlays[it].backdrop }
 
     private companion object {
         const val VERTEX = """
@@ -72,6 +83,29 @@ uniform sampler2D bar;
 varying vec2 uv;
 void main() { gl_FragColor = texture2D(bar, uv); }
 """
+        /** The display's picture mirrored into the overlay, blurred and dimmed; [display] in window pixels. */
+        const val BACKDROP_FRAGMENT = """
+#extension GL_OES_EGL_image_external : require
+precision highp float;
+uniform samplerExternalOES frame;
+uniform mat4 tex;
+uniform vec4 display;
+uniform vec2 step;
+void main() {
+  vec2 q = (gl_FragCoord.xy - display.xy) / display.zw;
+  q = 1.0 - abs(1.0 - abs(q));
+  vec3 sum = vec3(0.0);
+  for (int i = -3; i <= 3; i++) {
+    for (int j = -3; j <= 3; j++) {
+      vec2 s = clamp(q + vec2(float(i), float(j)) * step, 0.0, 1.0);
+      sum += texture2D(frame, (tex * vec4(s, 0.0, 1.0)).xy).rgb;
+    }
+  }
+  gl_FragColor = vec4(sum / 49.0 * 0.7, 1.0);
+}
+"""
+        /** Between backdrop samples, in panel pixels: seven span the blur. */
+        const val BACKDROP_STEP = 6f
         /** The bitmap uploads premultiplied, so alpha scales every channel. */
         const val CUE_FRAGMENT = """
 precision mediump float;
@@ -127,6 +161,7 @@ void main() { gl_FragColor = texture2D(cue, uv) * alpha; }
     private var pendingCapture: ((Bitmap) -> Unit)? = null
     private var pendingScreen: ((Bitmap) -> Unit)? = null
     private var barProgram = 0
+    private var backdropProgram = 0
     private var cueProgram = 0
     private var cueTexture = 0
     private var cueWidth = 0
@@ -182,19 +217,33 @@ void main() { gl_FragColor = texture2D(cue, uv) * alpha; }
         quad.position(0)
         attachQuad(program)
 
-        if (bar != null) {
-            // Texture unit 1; the frame has unit 0.
+        if (overlays.isNotEmpty()) {
+            // Texture unit 1, rebound per overlay; the frame has unit 0.
             barProgram = link(BAR_VERTEX, BAR_FRAGMENT)
-            val barTexture = IntArray(1)
-            GLES20.glGenTextures(1, barTexture, 0)
+            GLES20.glGenTextures(overlays.size, overlayTextures, 0)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, barTexture[0])
-            linearTexture(GLES20.GL_TEXTURE_2D)
-            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bar, 0)
+            overlays.forEachIndexed { i, overlay ->
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTextures[i])
+                linearTexture(GLES20.GL_TEXTURE_2D)
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, overlay.image, 0)
+            }
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glUseProgram(barProgram)
             GLES20.glUniform1i(GLES20.glGetUniformLocation(barProgram, "bar"), 1)
             attachQuad(barProgram)
+
+            // Samples the frame on unit 0.
+            backdropProgram = link(BAR_VERTEX, BACKDROP_FRAGMENT)
+            GLES20.glUseProgram(backdropProgram)
+            GLES20.glUniform1i(GLES20.glGetUniformLocation(backdropProgram, "frame"), 0)
+            GLES20.glUniform4f(
+                GLES20.glGetUniformLocation(backdropProgram, "display"),
+                viewX.toFloat(), (height - viewY - viewHeight).toFloat(), viewWidth.toFloat(), viewHeight.toFloat(),
+            )
+            GLES20.glUniform2f(
+                GLES20.glGetUniformLocation(backdropProgram, "step"), BACKDROP_STEP / viewWidth, BACKDROP_STEP / viewHeight,
+            )
+            attachQuad(backdropProgram)
         }
 
         // Texture unit 2.
@@ -254,11 +303,12 @@ void main() { gl_FragColor = texture2D(cue, uv) * alpha; }
     }
 
     /** Same size as the original. */
-    fun bar(image: Bitmap) {
+    fun overlay(index: Int, image: Bitmap, backdrop: Boolean = false) {
         handler.post {
-            if (texture == null || bar == null) return@post
-            // Unit 1 still has the bar's texture bound.
+            if (texture == null || index !in overlays.indices) return@post
+            backdrops[index] = backdrop
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTextures[index])
             GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, image, 0)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             render(System.nanoTime())
@@ -340,14 +390,15 @@ void main() { gl_FragColor = texture2D(cue, uv) * alpha; }
     private var screenScale = 1f
 
     /** Flipped: GL rows run bottom to top. */
-    private fun readView(scale: Float, below: Int = 0): Bitmap {
-        val h = viewHeight + below
-        val pixels = ByteBuffer.allocateDirect(viewWidth * h * 4)
-        GLES20.glReadPixels(viewX, height - viewY - h, viewWidth, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
-        val raw = Bitmap.createBitmap(viewWidth, h, Bitmap.Config.ARGB_8888)
+    private fun readView(scale: Float, area: Rect = display): Bitmap {
+        val w = area.width()
+        val h = area.height()
+        val pixels = ByteBuffer.allocateDirect(w * h * 4)
+        GLES20.glReadPixels(area.left, height - area.bottom, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
+        val raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         raw.copyPixelsFromBuffer(pixels)
         val flip = Matrix().apply { setScale(scale, -scale) }
-        val upright = Bitmap.createBitmap(raw, 0, 0, viewWidth, h, flip, true)
+        val upright = Bitmap.createBitmap(raw, 0, 0, w, h, flip, true)
         raw.recycle()
         return upright
     }
@@ -375,15 +426,30 @@ void main() { gl_FragColor = texture2D(cue, uv) * alpha; }
             )
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         }
-        if (bar != null) {
-            GLES20.glViewport(viewX, height - viewY - viewHeight - bar.height, viewWidth, bar.height)
-            GLES20.glUseProgram(barProgram)
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        if (overlays.isNotEmpty()) {
+            overlays.forEachIndexed { i, overlay ->
+                val r = overlay.rect
+                GLES20.glViewport(r.left, height - r.bottom, r.width(), r.height())
+                val backdrop = backdrops[i] && haveFrame
+                if (backdrop) {
+                    GLES20.glUseProgram(backdropProgram)
+                    GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(backdropProgram, "tex"), 1, false, drawn, 0)
+                    GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                    GLES20.glEnable(GLES20.GL_BLEND)
+                    GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                }
+                GLES20.glUseProgram(barProgram)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTextures[i])
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                if (backdrop) GLES20.glDisable(GLES20.GL_BLEND)
+            }
             GLES20.glUseProgram(program)
             GLES20.glViewport(viewX, height - viewY - viewHeight, viewWidth, viewHeight)
         }
         pendingScreen?.let {
-            it(readView(screenScale, bar?.height ?: 0))
+            it(readView(screenScale, screen))
             pendingScreen = null
         }
         if (cueStartMs != 0L) {

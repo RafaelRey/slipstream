@@ -93,6 +93,30 @@ fun BarSizeRow(onChange: () -> Unit) {
     }
 }
 
+@Composable
+fun TaskbarEdgeRow(enabled: Boolean, onChange: () -> Unit) {
+    val context = LocalContext.current
+    val edge = Taskbar.edge(context)
+    var choosing by remember { mutableStateOf(false) }
+    ListItem(
+        onClick = { choosing = true },
+        enabled = enabled,
+        leadingContent = { GlyphBadge(R.drawable.ic_sl_bar_edge, muted = !enabled) },
+        supportingContent = { Text(edge.title) },
+        trailingContent = { Chevron() },
+        colors = ListItemDefaults.onCard(),
+    ) { Text("Edge") }
+    if (choosing) {
+        val edges = Taskbar.Edge.entries
+        ChoiceDialog("Taskbar edge", edges.map { it.title }, edges.indexOf(edge), { choosing = false }) {
+            Taskbar.setEdge(context, edges[it])
+            choosing = false
+            Session.current?.systemBarChanged()
+            onChange()
+        }
+    }
+}
+
 /** Defaults to 100. [shown] overrides the displayed value. */
 @Composable
 private fun PercentRow(icon: Int, title: String, dialogTitle: String, key: String, options: List<Int>, shown: String?, onPicked: () -> Unit) {

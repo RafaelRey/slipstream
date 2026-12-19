@@ -75,7 +75,7 @@
             android:name=".SplitActivity"
             android:exported="false" />
         <activity
-            android:name=".TaskbarEdgeActivity"
+            android:name=".NavbarEdgeActivity"
             android:exported="false" />
         <!-- Exported to the shell only, for screenshots at a head unit's size. -->
         <activity

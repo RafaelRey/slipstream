@@ -105,7 +105,7 @@ object PreviewDisplay {
      */
     fun open(context: Context, out: Surface, width: Int, height: Int, scale: Int? = null): Open? {
         val address = previewScreens(context, Profiles.currentId(context)).firstOrNull { it.size == width to height }?.address
-        val layout = SystemBar.layout(context, Rect(0, 0, width, height), address, scale)
+        val layout = Navbar.layout(context, Rect(0, 0, width, height), address, scale)
         val d = layout.display
         val relay = Relay(out, width, height, d, emptyList(), 60)
         LauncherPreview.profile = Profiles.currentId(context)

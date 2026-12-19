@@ -43,14 +43,11 @@ class DrawerChoice(val key: String, val label: String, val icon: Int, val onClic
  */
 @Composable
 fun AppDrawer(
-    title: String,
     apps: List<AppEntry>,
-    onClose: () -> Unit,
     choices: List<DrawerChoice> = emptyList(),
     shortcuts: List<AppEntry> = emptyList(),
     sheet: Boolean = true,
     rows: Boolean = false,
-    titled: Boolean = !rows,
     onChoose: (AppEntry) -> Unit,
 ) {
     val corner = dimensionResource(R.dimen.sheet_corner_radius)
@@ -66,34 +63,6 @@ fun AppDrawer(
                 },
             ),
     ) {
-        if (titled) Row(
-            Modifier.fillMaxWidth().padding(
-                start = dimensionResource(R.dimen.status_padding),
-                end = dimensionResource(R.dimen.shortcut_padding),
-                top = dimensionResource(R.dimen.shortcut_padding),
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                title,
-                style = TextStyle(
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = sp(R.dimen.screen_title_size),
-                    color = Palette.text,
-                ),
-                modifier = Modifier.weight(1f),
-            )
-            Icon(
-                painterResource(io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_close),
-                contentDescription = stringResource(R.string.close),
-                tint = Palette.text,
-                modifier = Modifier
-                    .size(dimensionResource(R.dimen.taskbar_button_size))
-                    .tappable(CircleShape) { onClose() }
-                    .padding(dimensionResource(R.dimen.icon_button_padding)),
-            )
-        }
         val pad = dimensionResource(R.dimen.shortcut_padding)
         val iconSize = dimensionResource(if (rows) R.dimen.picker_icon_size else R.dimen.app_icon_size)
         val cell: @Composable (String, () -> Unit, @Composable () -> Unit) -> Unit =

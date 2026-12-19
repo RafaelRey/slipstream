@@ -6,6 +6,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Rect
+import android.animation.ValueAnimator
+import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
+import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
@@ -113,6 +120,7 @@ class HomeActivity : ComponentActivity() {
         const val WEATHER_REFRESH_MS = 15 * 60 * 1000L
         const val PARTS_REFRESH_MS = 2_000L
         const val DRAWER_MS = 280
+        const val FLATTEN_MS = 250
         const val DRAWER_START_SCALE = 1.12f
         /** A label line's height over its font size. */
         const val LABEL_LINE = 1.3f
@@ -412,20 +420,20 @@ class HomeActivity : ComponentActivity() {
                 setSide(bars, side, Prefs.APPS)
             },
         )
-        AppDrawer(stringResource(R.string.pick_an_app), apps, { pick(bars, null) }, choices, shortcuts, sheet = false, rows = true) {
+        AppDrawer(apps, choices, shortcuts, sheet = false, rows = true) {
             setSide(bars, side, it.component.packageName)
         }
     }
 
     /** In a window of its own, so the system blurs home under it; keys stay with the apps. */
     private fun floating(panel: HomeBars.Panel, blur: Int, animation: Int? = null) = ComponentDialog(this, R.style.SlipstreamTheme_Panel).apply {
-        setContentView(ComposeView(context).apply { setContent { panel.content() } })
+        // Padded to keep the content on [panel.rect] as the window grows to [panel.flat].
+        val frame = FrameLayout(context).apply { addView(ComposeView(context).apply { setContent { panel.content() } }) }
+        setContentView(frame)
+        val background = GradientDrawable()
         window?.run {
             animation?.let(::setWindowAnimations)
-            setBackgroundDrawable(GradientDrawable().apply {
-                cornerRadius = panel.corner
-                setColor(panel.tint)
-            })
+            setBackgroundDrawable(background)
             addFlags(
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -433,14 +441,51 @@ class HomeActivity : ComponentActivity() {
             )
             setBackgroundBlurRadius(blur)
             setGravity(Gravity.TOP or Gravity.START)
-            attributes = attributes.apply {
-                x = panel.rect.left
-                y = panel.rect.top
-            }
-            setLayout(panel.rect.width(), panel.rect.height())
         }
+        val flat = panel.flat
+        fun place(f: Float) {
+            val r = if (flat == null) panel.rect else Rect(
+                lerp(panel.rect.left, flat.left, f), lerp(panel.rect.top, flat.top, f),
+                lerp(panel.rect.right, flat.right, f), lerp(panel.rect.bottom, flat.bottom, f),
+            )
+            background.cornerRadius = panel.corner * (1 - f)
+            val alpha = lerp(android.graphics.Color.alpha(panel.tint), 255, f)
+            background.setColor((panel.tint and 0xffffff) or (alpha shl 24))
+            frame.setPadding(panel.rect.left - r.left, panel.rect.top - r.top, r.right - panel.rect.right, r.bottom - panel.rect.bottom)
+            window?.attributes = window?.attributes?.apply {
+                x = r.left
+                y = r.top
+                width = r.width()
+                height = r.height()
+            }
+        }
+        place(if (panel.flattened.value) 1f else 0f)
         show()
+        if (flat != null) {
+            var shape = if (panel.flattened.value) 1f else 0f
+            var animator: ValueAnimator? = null
+            val job = lifecycleScope.launch {
+                snapshotFlow { panel.flattened.value }.collect { on ->
+                    animator?.cancel()
+                    animator = ValueAnimator.ofFloat(shape, if (on) 1f else 0f).apply {
+                        duration = FLATTEN_MS.toLong()
+                        interpolator = DecelerateInterpolator()
+                        addUpdateListener {
+                            shape = it.animatedValue as Float
+                            place(shape)
+                        }
+                        start()
+                    }
+                }
+            }
+            setOnDismissListener {
+                job.cancel()
+                animator?.cancel()
+            }
+        }
     }
+
+    private fun lerp(from: Int, to: Int, f: Float) = from + ((to - from) * f).roundToInt()
 
     @Composable
     private fun Wallpaper(modifier: Modifier) {
@@ -533,12 +578,6 @@ class HomeActivity : ComponentActivity() {
                 horizontalArrangement = Arrangement.spacedBy(dimensionResource(R.dimen.status_icon_gap), Alignment.CenterHorizontally),
             ) {
                 SideButton(side.value, pick)
-                if (side.expanded || bars.split.size > 1) {
-                    ExpandButton(side.expanded) {
-                        Prefs.setExpanded(this@HomeActivity, if (side.expanded) Prefs.NONE_EXPANDED else side.index)
-                        Thread(bars.relayout, "slipstream-split").start()
-                    }
-                }
             }
             when (side.value) {
                 Prefs.SHORTCUTS -> Shortcuts(Modifier.at(body))
@@ -549,32 +588,12 @@ class HomeActivity : ComponentActivity() {
                 Prefs.NOTIFICATIONS -> NotificationList(Modifier.at(body), bars.displayId)
                 Prefs.APPS -> Box(Modifier.at(body)) {
                     LaunchedEffect(Unit) { loadApps() }
-                    AppDrawer(stringResource(R.string.apps), apps, {}, sheet = false, titled = false, onChoose = ::choose)
+                    AppDrawer(apps, sheet = false, onChoose = ::choose)
                 }
                 else -> SideTile(side.value, Modifier.at(body), onPick = pick) {
                     Thread(bars.openSplit, "slipstream-split").start()
                 }
             }
-        }
-    }
-
-    /** Fills home with a side, or returns it to the split. */
-    @Composable
-    private fun ExpandButton(expanded: Boolean, onClick: () -> Unit) {
-        Box(
-            Modifier
-                .size(dimensionResource(R.dimen.side_button_height))
-                .background(Color(0x8C000000), CircleShape)
-                .tappable(CircleShape, onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painterResource(
-                    if (expanded) io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_close_full else io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_open_full,
-                ),
-                stringResource(if (expanded) R.string.split_side else R.string.expand_side),
-                Modifier.size(dimensionResource(R.dimen.side_button_icon_size) * 0.85f), tint = Palette.text,
-            )
         }
     }
 
@@ -711,7 +730,7 @@ class HomeActivity : ComponentActivity() {
 
     @Composable
     private fun Drawer(sheet: Boolean = true) {
-        AppDrawer(stringResource(R.string.all_apps), apps, ::closeDrawer, sheet = sheet, onChoose = ::choose)
+        AppDrawer(apps, sheet = sheet, onChoose = ::choose)
     }
 
     @Composable

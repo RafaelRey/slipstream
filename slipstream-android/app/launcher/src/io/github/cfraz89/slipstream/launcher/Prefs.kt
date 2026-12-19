@@ -38,7 +38,6 @@ enum class SplitLayout(val title: String, val stacked: Boolean?, val share: Floa
 object Prefs {
     private const val FILE = "slipstream_launcher"
     private const val KEY_SIDE = "home_split_"
-    private const val KEY_EXPANDED = "home_expanded"
     private const val KEY_SPLIT_LAYOUT = "home_split_layout"
 
     /** Sides showing home's panels; no package can be named these. */
@@ -47,7 +46,6 @@ object Prefs {
     const val INFO_PANEL = ":info"
     const val APPS = ":apps"
     const val SIDES = 2
-    const val NONE_EXPANDED = -1
 
     fun isPanel(side: String?) = side?.startsWith(":") == true
 
@@ -72,13 +70,6 @@ object Prefs {
 
     fun setSide(context: Context, side: Int, value: String?) {
         profile(context).edit().putString(KEY_SIDE + side, value.orEmpty()).apply()
-    }
-
-    /** The side filling home, or [NONE_EXPANDED] for the split. */
-    fun expanded(context: Context): Int = profile(context).getInt(KEY_EXPANDED, NONE_EXPANDED)
-
-    fun setExpanded(context: Context, side: Int) {
-        profile(context).edit().putInt(KEY_EXPANDED, side).apply()
     }
 
     fun splitLayout(context: Context): SplitLayout {

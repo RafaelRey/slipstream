@@ -54,15 +54,12 @@ import kotlin.math.roundToInt
 private const val MIN = 25
 private const val MAX = 300
 private const val STEP = 25
-/** Lets a drag or typing settle before a preview or reconnect. */
-private const val SETTLE_MS = 400L
+private const val SETTLE_MS = SCALE_SETTLE_MS
 private const val AA_SETTLE_MS = 1_500L
 private const val LIVE_INTERVAL_MS = 1_500L
 private const val LIVE_TIMEOUT_MS = 2_000L
 private const val LIVE_STILL_SCALE = 0.5f
 private val PREVIEW_MAX_HEIGHT = 360.dp
-
-private fun multiplier(percent: Int) = (percent / 100f).toString()
 
 /** [device]'s scale, previewed at its screen size, and its video insets. */
 @Composable
@@ -72,7 +69,6 @@ fun DeviceDisplay(context: Context, device: KnownDevice) {
     val profile = remember(profileId) { ProfileContext(context, profileId) }
     val live = PhoneRemoteActivity.connected && address.equals(Profiles.activeUnitAddress(), ignoreCase = true)
     var scale by remember(address) { mutableIntStateOf(ScreenStream.scale(context, address)) }
-    var typed by remember(address) { mutableStateOf(multiplier(scale)) }
     var saved by remember(address) { mutableIntStateOf(scale) }
 
     LaunchedEffect(scale) {
@@ -89,34 +85,7 @@ fun DeviceDisplay(context: Context, device: KnownDevice) {
     ScalePreview(context, profile, profileId, device, scale, live)
     ListItem(
         leadingContent = { GlyphBadge(UiR.drawable.ic_sl_text_size) },
-        supportingContent = {
-            fun step(by: Int) {
-                // Onto the grid first, so a typed 1.3 steps to 1.25 or 1.5.
-                val snapped = if (by > 0) (scale / STEP + 1) * STEP else (scale + STEP - 1) / STEP * STEP - STEP
-                scale = snapped.coerceIn(MIN, MAX)
-                typed = multiplier(scale)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalIconButton({ step(-1) }, enabled = scale > MIN) {
-                    Icon(painterResource(UiR.drawable.ic_sl_remove), "Smaller")
-                }
-                OutlinedTextField(
-                    typed,
-                    { text ->
-                        typed = text.filter { it.isDigit() || it == '.' }.take(4)
-                        typed.toFloatOrNull()?.let { (it * 100).roundToInt() }
-                            ?.takeIf { it in MIN..MAX }?.let { scale = it }
-                    },
-                    Modifier.width(96.dp).padding(horizontal = 8.dp),
-                    suffix = { Text("×") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                )
-                FilledTonalIconButton({ step(1) }, enabled = scale < MAX) {
-                    Icon(painterResource(UiR.drawable.ic_sl_add), "Larger")
-                }
-            }
-        },
+        supportingContent = { ScaleField(scale, MIN..MAX, STEP) { scale = it } },
         colors = ListItemDefaults.onCard(),
     ) { Text("Scale") }
 

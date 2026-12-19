@@ -256,7 +256,7 @@ class ScreenStream(
     }
 
     /** The display and the system bar share the view rectangle of the panel as [layout] splits it. */
-    fun start(width: Int, height: Int, fps: Int, layout: SystemBar.Layout, hevc: Boolean) {
+    fun start(width: Int, height: Int, fps: Int, layout: Navbar.Layout, hevc: Boolean) {
         val density = density(context)
         val viewX = layout.display.left
         val viewY = layout.display.top
@@ -296,7 +296,7 @@ class ScreenStream(
 
         // The relay also keeps a still screen sending.
         val bar = layout.bar.takeUnless { Variant.barsInDisplay(context) }
-        val strip = bar?.let { SystemBar.strip(context, it) }
+        val strip = bar?.let { Navbar.strip(context, it) }
         val overlays = listOfNotNull(
             strip?.let { Relay.Overlay(it, Bitmap.createBitmap(it.width(), it.height(), Bitmap.Config.ARGB_8888)) },
         )
@@ -375,7 +375,7 @@ class ScreenStream(
         }
     }
 
-    /** Panel pixels in the bar's [SystemBar.strip]. */
+    /** Panel pixels in the bar's [Navbar.strip]. */
     fun touchBar(action: Int, pointer: Int, panelX: Float, panelY: Float) {
         relayBar?.touch(action, pointer, panelX, panelY)
     }

@@ -117,7 +117,9 @@ fun Sketch(
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
-        modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(6.dp),
+        modifier.clip(RoundedCornerShape(12.dp))
+            .background(if (chosen) colors.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+            .clickable(onClick = onClick).padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Canvas(Modifier.fillMaxWidth().aspectRatio(SKETCH_ASPECT)) {

@@ -8,19 +8,24 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -59,10 +64,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.thread
 
-/** The system bar and taskbar, drawn by the launcher in the strips freeform keeps apps out of. */
+/** The navbar, drawn by the launcher in the strip freeform keeps apps out of. */
 object BarWindow {
     /** So a quick tap shows. */
     private const val LIT_MS = 150L
+    /** Outlines the app on top: the app icon's blue. */
+    private const val ACTIVE = 0xff005faf
     private const val STATUS_REFRESH_MS = 10_000L
     /** Apps open and close without telling us. */
     private const val TASKBAR_REFRESH_MS = 1_000L
@@ -74,25 +81,27 @@ object BarWindow {
     private val main = Handler(Looper.getMainLooper())
 
     /** Blocks. */
-    fun show(context: Context, layout: SystemBar.Layout): Runnable? {
+    fun show(context: Context, layout: Navbar.Layout): Runnable? {
         val view = layout.display
         val id = Shell.displayId
         val dashboard = Variant.opensLauncher(context)
-        if (id == null || (layout.bar == null && layout.taskbar == null && !dashboard)) {
+        if (id == null || (layout.bar == null && !dashboard)) {
             Shell.setBounds(null)
             return null
         }
         val apps = Rect(layout.apps).apply { offset(-view.left, -view.top) }
         val split = if (dashboard) split(context, apps, (0 until Prefs.SIDES).map { Prefs.side(context, it) }) else emptyList()
-        val shown = Shown(context, view, layout.bar, layout.taskbar)
+        val tiles = split.mapNotNull { it.value?.takeUnless(Prefs::isPanel) }
+        val shown = Shown(context, view, layout.bar, layout.taskbar, tiles = tiles)
         val insets = Rect(apps.left, apps.top, view.width() - apps.right, view.height() - apps.bottom)
-        fun panel(bar: SystemBar.Bar, background: Int, content: @Composable () -> Unit) = HomeBars.Panel(
-            Rect(bar.rect).apply { offset(-view.left, -view.top) }, SystemBar.corner(bar.thickness),
-            Color(background).copy(alpha = TINT).toArgb(), content,
-        )
         val panels = listOfNotNull(
-            layout.bar?.let { panel(it, SystemBar.BACKGROUND) { shown.SystemBarPanel() } },
-            layout.taskbar?.takeUnless { it.embedded }?.let { panel(it, Taskbar.BACKGROUND) { shown.TaskbarPanel() } },
+            layout.bar?.let {
+                HomeBars.Panel(
+                    Rect(it.rect).apply { offset(-view.left, -view.top) }, Navbar.corner(it.thickness),
+                    Color(Navbar.BACKGROUND).copy(alpha = TINT).toArgb(),
+                    Navbar.strip(context, it).apply { offset(-view.left, -view.top) }, shown.covered,
+                ) { shown.NavbarPanel() }
+            },
         )
         fun dock(picking: Int?) {
             val docked = split.filter { it.value != null && !Prefs.isPanel(it.value) && it.index != picking }
@@ -114,88 +123,100 @@ object BarWindow {
 
     private fun split(context: Context, apps: Rect, values: List<String?>): List<HomeBars.Side> {
         val header = (SIDE_HEADER_DP * ScreenStream.density(context, UnitSettings.current(context), null) / 160f).roundToInt()
-        return HomeBars.split(apps, values, header, Prefs.splitLayout(context), Prefs.expanded(context))
+        return HomeBars.split(apps, values, header, Prefs.splitLayout(context))
     }
 
     private class State {
-        var parts by mutableStateOf(emptySet<SystemBar.Part>())
-        var status by mutableStateOf<SystemBar.Status?>(null)
+        var parts by mutableStateOf(emptySet<Navbar.Part>())
+        var status by mutableStateOf<Navbar.Status?>(null)
         /** As [Taskbar.arrange] gives them. */
         var apps by mutableStateOf(emptyList<String>())
         var active by mutableStateOf<String?>(null)
+        val covered = mutableStateOf(false)
     }
 
-    /** [settings] is read for the profile's choices; bars are placed relative to [view], tinted with [tint]'s alpha. */
+    /**
+     * [settings] is read for the profile's choices; the bar is placed relative to [view], tinted with
+     * [tint]'s alpha. Taskbar starts with [tiles], the dashboard's packages.
+     */
     class Shown(
         private val settings: Context,
         private val view: Rect,
-        private val bar: SystemBar.Bar?,
-        private val taskbar: SystemBar.Bar?,
+        private val bar: Navbar.Bar?,
+        private val taskbar: Navbar.Bar?,
         private val tint: Float = TINT,
+        private val tiles: List<String> = emptyList(),
     ) {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         private val state = State()
         private val tapped = Channel<Unit>(Channel.CONFLATED)
+        /** An app fills the apps' bounds over home. */
+        val covered: androidx.compose.runtime.State<Boolean> get() = state.covered
 
         init {
-            state.parts = SystemBar.parts(settings)
-            if (bar != null) scope.launch { refreshStatus() }
-            if (bar != null || taskbar != null) scope.launch { refreshApps(taskbar) }
+            state.parts = Navbar.parts(settings)
+            if (bar != null) {
+                scope.launch { refreshStatus() }
+                scope.launch { refreshApps(taskbar) }
+            }
         }
 
-        /** Every bar, each placed and tinted. */
+        /** The navbar, placed and tinted. */
         @Composable
         fun Content() {
             Box(Modifier.fillMaxSize()) {
                 bar?.let { b ->
-                    Box(Modifier.at(b).background(Color(SystemBar.BACKGROUND).copy(alpha = tint))) { SystemBarPanel() }
-                }
-                taskbar?.takeUnless { it.embedded }?.let { t ->
-                    TaskbarContent(t, Modifier.at(t).background(Color(Taskbar.BACKGROUND).copy(alpha = tint)))
+                    Box(Modifier.at(b).background(Color(Navbar.BACKGROUND).copy(alpha = tint))) { NavbarPanel() }
                 }
             }
         }
 
-        /** The system bar alone, filling its window. */
+        /** The navbar alone, filling its window. */
         @Composable
-        fun SystemBarPanel() {
-            bar?.let { SystemBarContent(it, taskbar?.takeIf { t -> t.embedded }) }
-        }
-
-        /** A taskbar off the system bar, filling its window. */
-        @Composable
-        fun TaskbarPanel() {
-            taskbar?.let { TaskbarContent(it, Modifier.fillMaxSize()) }
+        fun NavbarPanel() {
+            bar?.let { NavbarContent(it, taskbar) }
         }
 
         @Composable
-        private fun Modifier.at(bar: SystemBar.Bar): Modifier {
+        private fun Modifier.at(bar: Navbar.Bar): Modifier {
             val r = bar.rect
             return offset((r.left - view.left).toFloat().dp(), (r.top - view.top).toFloat().dp())
                 .size(r.width().toFloat().dp(), r.height().toFloat().dp())
-                .clip(RoundedCornerShape(SystemBar.corner(bar.thickness).dp()))
+                .clip(RoundedCornerShape(Navbar.corner(bar.thickness).dp()))
         }
+
+        /** [length] along [bar] from [from], across all of it. */
+        @Composable
+        private fun Modifier.along(bar: Navbar.Bar, from: Float, length: Float): Modifier =
+            if (bar.vertical) offset(y = from.dp()).height(length.dp()).fillMaxWidth() else offset(x = from.dp()).width(length.dp()).fillMaxHeight()
 
         fun close() = scope.cancel()
 
         private suspend fun refreshStatus() {
             while (true) {
-                state.parts = SystemBar.parts(settings)
-                state.status = SystemBar.status(settings)
-                if (SystemBar.Part.TEMPERATURE in state.parts) {
+                state.parts = Navbar.parts(settings)
+                state.status = Navbar.status(settings)
+                if (Navbar.Part.TEMPERATURE in state.parts) {
                     // May wait on the network.
-                    withContext(Dispatchers.IO) { SystemBar.refreshTemperature(settings) }
-                    state.status = SystemBar.status(settings)
+                    withContext(Dispatchers.IO) { Navbar.refreshTemperature(settings) }
+                    state.status = Navbar.status(settings)
                 }
                 delay(STATUS_REFRESH_MS)
             }
         }
 
-        private suspend fun refreshApps(taskbar: SystemBar.Bar?) {
+        private suspend fun refreshApps(taskbar: Navbar.Bar?) {
             while (true) {
-                state.active = withContext(Dispatchers.IO) { Variant.topPackage() }
+                val (active, covered) = withContext(Dispatchers.IO) { Variant.topPackage() to Shell.coversHome() }
+                state.active = active
+                state.covered.value = covered
                 if (taskbar != null) {
-                    val (recent, pinned) = withContext(Dispatchers.IO) { Variant.recentApps() to Variant.pinnedApps(settings) }
+                    val (recent, pinned) = withContext(Dispatchers.IO) {
+                        val pm = settings.packageManager
+                        val tiled = tiles.mapNotNull { pm.getLaunchIntentForPackage(it)?.component }
+                        val shortcuts = Variant.pinnedApps(settings).filter { s -> tiled.none { it.packageName == s.packageName } }
+                        Variant.recentApps() to tiled + shortcuts
+                    }
                     state.apps = Taskbar.arrange(state.apps, pinned, recent, Taskbar.capacity(taskbar))
                 }
                 withTimeoutOrNull(TASKBAR_REFRESH_MS) { tapped.receive() }
@@ -212,12 +233,12 @@ object BarWindow {
         }
 
         @Composable
-        private fun SystemBarContent(bar: SystemBar.Bar, embedded: SystemBar.Bar?) {
-            val h = SystemBar.contentHeight(bar.thickness, bar.padding).toFloat()
+        private fun NavbarContent(bar: Navbar.Bar, taskbar: Navbar.Bar?) {
+            val h = Navbar.contentHeight(bar.thickness, bar.padding).toFloat()
             val parts = state.parts
             Box(Modifier.fillMaxSize()) {
-                if (SystemBar.Part.BUTTONS in parts) {
-                    Button(0f, h * SystemBar.BUTTONS_SPLIT, h * SystemBar.BACK_X, h, { Variant.key(settings, SystemBar.KEYCODE_BACK) }) { c ->
+                if (Navbar.Part.BUTTONS in parts) {
+                    Button(bar, 0f, h * Navbar.BUTTONS_SPLIT, h * Navbar.BACK_X, h, { Variant.key(settings, Navbar.KEYCODE_BACK) }) { c ->
                         val g = h * 0.35f
                         drawPath(
                             Path().apply {
@@ -226,96 +247,142 @@ object BarWindow {
                                 lineTo(c.x + g * 0.5f, c.y + g * 0.6f)
                                 close()
                             },
-                            Color(SystemBar.FOREGROUND),
+                            Color(Navbar.FOREGROUND),
                         )
                     }
-                    // On home, it opens the app drawer.
-                    val home = state.active == Variant.APP_ID
+                    // On home, its docked apps included, it opens the app drawer.
+                    val home = !state.covered.value
                     Button(
-                        h * SystemBar.BUTTONS_SPLIT, h * SystemBar.BUTTONS_END, h * SystemBar.HOME_X, h,
+                        bar, h * Navbar.BUTTONS_SPLIT, h * Navbar.BUTTONS_END, h * Navbar.HOME_X, h,
                         { if (home) Variant.allApps() else Variant.goHome(settings) },
                     ) { c ->
-                        if (home) drawDots(c, h * 0.75f) else drawCircle(Color(SystemBar.FOREGROUND), h * 0.35f * 0.6f, c, style = Stroke(h * 0.06f))
+                        if (home) drawDots(c, h * 0.75f) else drawCircle(Color(Navbar.FOREGROUND), h * 0.35f * 0.6f, c, style = Stroke(h * 0.06f))
                     }
                 }
-                embedded?.let { e ->
-                    TaskbarContent(e, Modifier.offset(x = (e.rect.left - bar.rect.left).toFloat().dp()).width(e.rect.width().toFloat().dp()).fillMaxHeight())
+                taskbar?.let { t ->
+                    val from = if (bar.vertical) t.rect.top - bar.rect.top else t.rect.left - bar.rect.left
+                    TaskbarContent(t, Modifier.along(bar, from.toFloat(), t.length.toFloat()))
                 }
-                Status(h, parts, Modifier.align(Alignment.CenterEnd).padding(end = (h * 0.5f).dp()))
+                val end = (h * 0.5f).dp()
+                if (bar.vertical) {
+                    Status(h, parts, true, Modifier.align(Alignment.BottomCenter).padding(bottom = end))
+                } else {
+                    Status(h, parts, false, Modifier.align(Alignment.CenterEnd).padding(end = end))
+                }
             }
         }
 
-        /** Spans [from] to [to] along the bar; its glyph and highlight centre on [centre]. */
+        /** Spans [from] to [to] along [bar]; its glyph and highlight centre on [centre]. */
         @Composable
-        private fun Button(from: Float, to: Float, centre: Float, h: Float, action: () -> Unit, glyph: androidx.compose.ui.graphics.drawscope.DrawScope.(Offset) -> Unit) {
+        private fun Button(
+            bar: Navbar.Bar,
+            from: Float,
+            to: Float,
+            centre: Float,
+            h: Float,
+            action: () -> Unit,
+            glyph: androidx.compose.ui.graphics.drawscope.DrawScope.(Offset) -> Unit,
+        ) {
             val source = remember { MutableInteractionSource() }
             val lit = lit(source)
-            Box(
-                Modifier.offset(x = from.dp()).width((to - from).dp()).fillMaxHeight()
-                    .clickable(source, null) { tap(action) },
-            ) {
+            Box(Modifier.along(bar, from, to - from).clickable(source, null) { tap(action) }) {
                 Canvas(Modifier.fillMaxSize()) {
-                    val c = Offset(centre - from, size.height / 2)
-                    if (lit) {
-                        val half = Offset(h * 0.9f, h * 0.38f)
-                        drawRoundRect(
-                            Color(0xff3a3f4a), c - half, androidx.compose.ui.geometry.Size(half.x * 2, half.y * 2),
-                            androidx.compose.ui.geometry.CornerRadius(half.y),
-                        )
-                    }
+                    val c = if (bar.vertical) Offset(size.width / 2, centre - from) else Offset(centre - from, size.height / 2)
+                    // The whole button, out to the bar's edge.
+                    if (lit) drawRoundRect(Color(0xff3a3f4a), cornerRadius = androidx.compose.ui.geometry.CornerRadius(Navbar.corner(bar.thickness)))
                     glyph(c)
                 }
             }
         }
 
+        /** In a row, or with [stacked] one above another, battery icon over its level. */
         @Composable
-        private fun Status(h: Float, parts: Set<SystemBar.Part>, modifier: Modifier) {
+        private fun Status(h: Float, parts: Set<Navbar.Part>, stacked: Boolean, modifier: Modifier) {
             val status = state.status ?: return
-            val text = TextStyle(color = Color(SystemBar.FOREGROUND), fontSize = (h * 0.36f).sp())
+            val text = TextStyle(color = Color(Navbar.FOREGROUND), fontSize = (h * if (stacked) 0.3f else 0.36f).sp())
             val small = text.copy(fontSize = (h * 0.28f).sp())
-            Row(modifier, horizontalArrangement = Arrangement.spacedBy((h * 0.4f).dp()), verticalAlignment = Alignment.CenterVertically) {
-                if (SystemBar.Part.SIGNAL in parts) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        status.network?.takeIf { status.signal != null }?.let {
-                            BasicText(it, style = small)
-                            Spacer(Modifier.width((h * 0.12f).dp()))
-                        }
-                        Canvas(Modifier.width(SystemBar.signalWidth(h.toInt()).dp()).fillMaxHeight()) {
-                            drawIntoCanvas {
-                                SystemBar.drawSignal(it.nativeCanvas, size.width, size.height / 2, h.toInt(), status.signal, SystemBar.FOREGROUND)
-                            }
+            val gap = (h * if (stacked) Navbar.STACKED_GAP else 0.4f).dp()
+            val signal: @Composable () -> Unit = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    status.network?.takeIf { status.signal != null }?.let {
+                        BasicText(it, style = small)
+                        Spacer(Modifier.width((h * 0.12f).dp()))
+                    }
+                    Canvas(Modifier.width(Navbar.signalWidth(h.toInt()).dp()).height((h * 0.4f).dp())) {
+                        drawIntoCanvas {
+                            Navbar.drawSignal(it.nativeCanvas, size.width, size.height / 2, h.toInt(), status.signal, Navbar.FOREGROUND)
                         }
                     }
                 }
-                if (SystemBar.Part.BATTERY in parts && status.battery != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Canvas(Modifier.width(SystemBar.batteryWidth(h.toInt()).dp()).fillMaxHeight()) {
-                            drawIntoCanvas {
-                                SystemBar.drawBattery(it.nativeCanvas, size.width, size.height / 2, h.toInt(), status, SystemBar.FOREGROUND)
-                            }
-                        }
-                        Spacer(Modifier.width((h * 0.15f).dp()))
-                        BasicText("${status.battery}%", style = text)
+            }
+            val battery: @Composable () -> Unit = {
+                Canvas(Modifier.width(Navbar.batteryWidth(h.toInt()).dp()).height((h * 0.36f).dp())) {
+                    drawIntoCanvas {
+                        Navbar.drawBattery(it.nativeCanvas, size.width, size.height / 2, h.toInt(), status, Navbar.FOREGROUND)
                     }
                 }
-                if (SystemBar.Part.TEMPERATURE in parts) BasicText(status.temperature ?: "-", style = text)
+            }
+            val showsBattery = Navbar.Part.BATTERY in parts && status.battery != null
+            val clock: @Composable () -> Unit = { BasicText(clockTime(), style = text) }
+            if (stacked) {
+                Column(modifier, verticalArrangement = Arrangement.spacedBy(gap), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (Navbar.Part.SIGNAL in parts) signal()
+                    if (showsBattery) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            battery()
+                            Spacer(Modifier.height((h * 0.15f).dp()))
+                            BasicText("${status.battery}%", style = text)
+                        }
+                    }
+                    if (Navbar.Part.TEMPERATURE in parts) BasicText(status.temperature ?: "-", style = text)
+                    if (Navbar.Part.CLOCK in parts) clock()
+                }
+            } else {
+                Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+                    if (Navbar.Part.SIGNAL in parts) signal()
+                    if (showsBattery) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            battery()
+                            Spacer(Modifier.width((h * 0.15f).dp()))
+                            BasicText("${status.battery}%", style = text)
+                        }
+                    }
+                    if (Navbar.Part.TEMPERATURE in parts) BasicText(status.temperature ?: "-", style = text)
+                    if (Navbar.Part.CLOCK in parts) clock()
+                }
             }
         }
 
+        /** Hours and minutes, without AM/PM, ticking on the minute. */
         @Composable
-        private fun TaskbarContent(bar: SystemBar.Bar, modifier: Modifier) {
+        private fun clockTime(): String {
+            val pattern = if (android.text.format.DateFormat.is24HourFormat(settings)) "H:mm" else "h:mm"
+            val time by androidx.compose.runtime.produceState(android.text.format.DateFormat.format(pattern, System.currentTimeMillis()).toString(), pattern) {
+                while (true) {
+                    val now = System.currentTimeMillis()
+                    value = android.text.format.DateFormat.format(pattern, now).toString()
+                    kotlinx.coroutines.delay(60_000 - now % 60_000)
+                }
+            }
+            return time
+        }
+
+        @Composable
+        private fun TaskbarContent(bar: Navbar.Bar, modifier: Modifier) {
             val t = bar.thickness.toFloat()
+            val across = t - 2 * bar.padding
             val pitch = Taskbar.pitch(bar)
-            val icon = if (bar.embedded) (t - 2 * bar.padding) * Taskbar.EMBEDDED_ICON else t * Taskbar.ICON
+            val icon = across * Taskbar.ICON
             val apps = state.apps
             Box(modifier) {
-                if (bar.embedded && apps.isNotEmpty()) {
-                    // Sets it apart from the system bar.
+                if (apps.isNotEmpty()) {
+                    // Sets it apart from the rest of the navbar.
                     val from = Taskbar.start(bar, 0) + pitch * 0.05f
                     val to = Taskbar.start(bar, apps.size - 1) + pitch * 0.95f
+                    val pad = bar.padding.toFloat().dp()
                     Box(
-                        Modifier.offset(from.dp(), bar.padding.toFloat().dp())
-                            .size((to - from).dp(), (t - 2 * bar.padding).dp())
+                        (if (bar.vertical) Modifier.offset(pad, from.dp()).size(across.dp(), (to - from).dp())
+                        else Modifier.offset(from.dp(), pad).size((to - from).dp(), across.dp()))
                             .background(Color(Taskbar.PILL), RoundedCornerShape(50)),
                     )
                 }
@@ -328,7 +395,7 @@ object BarWindow {
         }
 
         @Composable
-        private fun Cell(bar: SystemBar.Bar, cell: Int, icon: Float, active: Boolean, action: () -> Unit, content: @Composable () -> Unit) {
+        private fun Cell(bar: Navbar.Bar, cell: Int, icon: Float, active: Boolean, action: () -> Unit, content: @Composable () -> Unit) {
             val t = bar.thickness.toFloat()
             val along = Taskbar.start(bar, cell).dp()
             val length = Taskbar.pitch(bar).dp()
@@ -336,19 +403,10 @@ object BarWindow {
             val lit = lit(source)
             val place = if (bar.vertical) Modifier.offset(y = along).size(t.dp(), length) else Modifier.offset(x = along).size(length, t.dp())
             Box(place.clickable(source, null) { tap(action) }, contentAlignment = Alignment.Center) {
-                if (lit) {
-                    val half = minOf(t * 0.45f, icon * 0.5f + t * 0.12f)
-                    Box(Modifier.size((half * 2).dp()).background(Color(0xc03a3f4a), RoundedCornerShape((half * 0.45f).dp())))
-                }
+                val half = minOf(t * 0.45f, icon * 0.5f + t * 0.08f)
+                if (lit) Box(Modifier.size((half * 2).dp()).background(Color(0xc03a3f4a), CircleShape))
+                if (active) Box(Modifier.size((half * 2).dp()).border((t * 0.04f).dp(), Color(ACTIVE), CircleShape))
                 content()
-                if (active) {
-                    // Towards the apps on a side bar, under the icon otherwise.
-                    Canvas(Modifier.fillMaxSize()) {
-                        val gap = icon / 2 + (t - icon) / 4
-                        val dot = center + if (bar.vertical) Offset(gap, 0f) else Offset(0f, gap)
-                        drawCircle(Color(SystemBar.FOREGROUND), icon * 0.06f, dot)
-                    }
-                }
             }
         }
 
@@ -387,6 +445,6 @@ private fun Float.sp(): TextUnit = with(LocalDensity.current) { this@sp.toSp() }
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDots(centre: Offset, size: Float) {
     val step = size * 0.25f
     for (row in -1..1) for (column in -1..1) {
-        drawCircle(Color(SystemBar.FOREGROUND), size * 0.075f, centre + Offset(column * step, row * step))
+        drawCircle(Color(Navbar.FOREGROUND), size * 0.075f, centre + Offset(column * step, row * step))
     }
 }

@@ -122,8 +122,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     private enum class Section(val title: String, val icon: Int) {
         REMOTE("Phone Remote", R.drawable.ic_sl_phone),
         HOME("Home screen", R.drawable.ic_sl_home),
-        SYSTEM_BAR("System bar", R.drawable.ic_sl_screen),
-        TASKBAR("Taskbar", R.drawable.ic_sl_apps),
+        NAVBAR("Navbar", R.drawable.ic_sl_screen),
     }
 
     private var nav: NavHostController? = null
@@ -482,24 +481,12 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                     trailingContent = { Chevron() },
                     colors = ListItemDefaults.onCard(),
                 ) { Text("Shortcuts") }
-                val bar = SystemBar.isOn(this@SettingsActivity)
-                SectionRow(Section.SYSTEM_BAR, "Navigation and status bar") {
+                val bar = Navbar.isOn(this@SettingsActivity)
+                SectionRow(Section.NAVBAR, "Navigation, apps and status") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Chevron()
                         VerticalDivider(Modifier.height(32.dp).padding(horizontal = 12.dp))
-                        RowSwitch(bar) { setSystemBar(it) }
-                    }
-                }
-                val taskbar = Taskbar.isOn(this@SettingsActivity)
-                if (Variant.barsInDisplay(this@SettingsActivity)) SectionRow(Section.TASKBAR, "All apps and open apps") {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Chevron()
-                        VerticalDivider(Modifier.height(32.dp).padding(horizontal = 12.dp))
-                        RowSwitch(taskbar) {
-                            Taskbar.setOn(this@SettingsActivity, it)
-                            Session.current?.systemBarChanged()
-                            revision++
-                        }
+                        RowSwitch(bar) { setNavbar(it) }
                     }
                 }
                 if (AndroidAuto.installed(this@SettingsActivity)) AndroidAutoSuppressRow()
@@ -520,9 +507,9 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         ) { Text(section.title) }
     }
 
-    private fun setSystemBar(on: Boolean) {
-        SystemBar.setOn(this, on)
-        Session.current?.systemBarChanged()
+    private fun setNavbar(on: Boolean) {
+        Navbar.setOn(this, on)
+        Session.current?.navbarChanged()
         revision++
     }
 
@@ -542,8 +529,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 Heading("Widgets")
                 WidgetsCard(this) { revision++ }
             }
-            Section.SYSTEM_BAR -> SystemBarCard()
-            Section.TASKBAR -> SectionCard(card) { TaskbarEdgeRow(Taskbar.isOn(this@SettingsActivity)) }
+            Section.NAVBAR -> NavbarCard()
         }
     }
 
@@ -604,22 +590,27 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     }
 
     @Composable
-    private fun SystemBarCard() {
+    private fun NavbarCard() {
         val context = this
         fun changed() {
-            Session.current?.systemBarChanged()
+            Session.current?.navbarChanged()
             revision++
         }
-        val on = SystemBar.isOn(context)
+        val on = Navbar.isOn(context)
         SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
-            if (on) BarSizeRow { revision++ }
-            for (part in SystemBar.Part.entries) {
+            if (on) {
+                NavbarEdgeRow()
+                BarSizeRow()
+            }
+            for (part in Navbar.Part.entries.filter { it.offered(context) }) {
                 val shown = part.shown(context)
                 val icon = when (part) {
-                    SystemBar.Part.BUTTONS -> R.drawable.ic_sl_home
-                    SystemBar.Part.SIGNAL -> R.drawable.ic_sl_signal
-                    SystemBar.Part.BATTERY -> R.drawable.ic_sl_battery
-                    SystemBar.Part.TEMPERATURE -> R.drawable.ic_sl_thermometer
+                    Navbar.Part.BUTTONS -> R.drawable.ic_sl_home
+                    Navbar.Part.TASKBAR -> R.drawable.ic_sl_apps
+                    Navbar.Part.SIGNAL -> R.drawable.ic_sl_signal
+                    Navbar.Part.BATTERY -> R.drawable.ic_sl_battery
+                    Navbar.Part.TEMPERATURE -> R.drawable.ic_sl_thermometer
+                    Navbar.Part.CLOCK -> R.drawable.ic_sl_clock
                 }
                 ListItem(
                     checked = shown,

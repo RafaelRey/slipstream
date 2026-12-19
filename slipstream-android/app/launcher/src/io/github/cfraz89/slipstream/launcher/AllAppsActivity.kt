@@ -6,7 +6,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.res.stringResource
 import java.lang.ref.WeakReference
 
 /** The app drawer over whatever's on the display, opened from Slipstream's taskbar. */
@@ -35,7 +34,7 @@ class AllAppsActivity : ComponentActivity() {
         }, "slipstream-apps").start()
         setContent {
             LauncherTheme {
-                AppDrawer(stringResource(R.string.all_apps), apps, ::finish) {
+                AppDrawer(apps) {
                     if (AppRepository.launch(this@AllAppsActivity, it.component)) finish()
                 }
             }

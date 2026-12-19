@@ -85,6 +85,8 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         const val WIFI_ON_MS = 5_000L
         const val ASSISTANT_WAIT_MS = 3_000L
         const val FIT_MS = 250L
+        /** So an app that won't stay open isn't started over and over. */
+        const val REOPEN_MS = 5_000L
         const val ACTIVITY_TYPE_STANDARD = 1
         const val DEVICE_DROP_MS = 10_000L
         /** Lets the unit reconnect first, as it would on its own. */
@@ -325,12 +327,20 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     /** Of [docks], those switched to, which sit with the other apps. */
     private val undocked: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private var fitting: ScheduledFuture<*>? = null
+    /** Of each dock's top, a caption bar inset that apps lay out below. */
+    @Volatile private var caption = 0
+    /** Tasks given [caption], and the frame they were given. On [repeater]. */
+    private val captioned = HashMap<Int, Rect>()
+    private val captionOwner = android.os.Binder()
+    /** When each docked app was last opened. */
+    private val reopened = ConcurrentHashMap<String, Long>()
     /** Home's task and whether it was last made focusable. On [repeater]. */
     private var homeFocus: Pair<Int, Boolean>? = null
 
     /** Freeform lets tasks take bounds short of the display. */
     @Synchronized
-    override fun setBounds(apps: IntArray, home: String, docks: IntArray, docked: Array<String>) {
+    override fun setBounds(apps: IntArray, home: String, docks: IntArray, docked: Array<String>, caption: Int) {
+        this.caption = caption
         val id = displayId ?: return
         fun IntArray.rect(at: Int = 0) = if (size >= at + 4) Rect(this[at], this[at + 1], this[at + 2], this[at + 3]) else null
         val bounds = apps.rect()
@@ -365,7 +375,11 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     /** Over home, each in its dock; the first ends up on top. */
     private fun openDocked() {
         undocked.clear()
-        docks.keys.reversed().forEach(::open)
+        val now = SystemClock.uptimeMillis()
+        docks.keys.reversed().forEach {
+            reopened[it] = now
+            open(it)
+        }
     }
 
     /** Tasks open at the default freeform size, including ones apps open. */
@@ -385,12 +399,41 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
                 val dock = docks[pkg]?.takeIf { pkg !in undocked }
                 val target = if (isHome) whole else dock ?: bounds
                 if (task.bounds != target) atm.resizeTask(task.taskId, target, 0 /* RESIZE_MODE_SYSTEM */)
+                if (!isHome) caption(atm, task, if (dock != null && caption > 0) Rect(0, 0, dock.width(), caption) else null)
                 // Under an app, a tap on home's bars mustn't raise it or take the app's keys.
                 if (isHome) focusHome(atm, task, task.taskId == top?.taskId)
             }
+            reopenClosed(tasks.mapNotNull { it.baseActivity?.packageName }.toSet(), top)
         } catch (e: RuntimeException) {
             Log.w(TAG, "Couldn't fit tasks on display $id", e)
         }
+    }
+
+    /** A docked app closed (by back, say) opens again in its dock, while home shows. */
+    private fun reopenClosed(running: Set<String>, top: RootTaskInfo?) {
+        val topApp = top?.baseActivity?.packageName
+        val homeShows = top?.baseActivity?.flattenToString() == home || (topApp in docks && topApp !in undocked)
+        if (!homeShows) return
+        val now = SystemClock.uptimeMillis()
+        for (app in docks.keys) {
+            if (app in running || app in undocked || now - (reopened[app] ?: 0L) < REOPEN_MS) continue
+            reopened[app] = now
+            open(app)
+        }
+    }
+
+    /** Sets [task]'s caption bar inset to [frame], or clears it. */
+    private fun caption(atm: IActivityTaskManager, task: RootTaskInfo, frame: Rect?) {
+        if (captioned[task.taskId] == frame) return
+        val wct = WindowContainerTransaction.new()
+        if (frame != null) {
+            wct.addInsetsSource(task.token, captionOwner, 0, android.view.WindowInsets.Type.captionBar(), frame, null, 0)
+            captioned[task.taskId] = frame
+        } else {
+            wct.removeInsetsSource(task.token, captionOwner, 0, android.view.WindowInsets.Type.captionBar())
+            captioned -= task.taskId
+        }
+        atm.getWindowOrganizerController().applyTransaction(wct)
     }
 
     private fun focusHome(atm: IActivityTaskManager, task: RootTaskInfo, focusable: Boolean) {
@@ -495,6 +538,19 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     } catch (e: RuntimeException) {
         Log.w(TAG, "Couldn't move the assistant over", e)
         true
+    }
+
+    override fun coversHome(): Boolean {
+        val id = displayId ?: return false
+        return try {
+            val top = ActivityTaskManager.getService().getAllRootTaskInfosOnDisplay(id)
+                .firstOrNull { it.isVisible && it.topActivityType == ACTIVITY_TYPE_STANDARD } ?: return false
+            val pkg = top.baseActivity?.packageName ?: return false
+            pkg != Variant.APP_ID && (docks[pkg] == null || pkg in undocked)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "No top app for display $id", e)
+            false
+        }
     }
 
     override fun topPackage(): String? {

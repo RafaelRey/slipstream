@@ -18,7 +18,7 @@ class SlipstreamApplication : Application() {
         // Else home's home button opens the drawer.
         Prefs.appsButton = { context ->
             val c = LauncherPreview.profile?.let { ProfileContext(context, it) } ?: context
-            !(Variant.barsInDisplay(c) && SystemBar.isOn(c) && SystemBar.Part.BUTTONS in SystemBar.parts(c))
+            !(Variant.barsInDisplay(c) && Navbar.isOn(c) && Navbar.Part.BUTTONS in Navbar.parts(c))
         }
     }
 }

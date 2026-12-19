@@ -46,7 +46,7 @@ class Session(
     private var video: Video? = null
     /** [video] as the stream was opened, after [VideoInsets]. */
     private var opened: Video? = null
-    private var layout: SystemBar.Layout? = null
+    private var layout: Navbar.Layout? = null
     private var stream: ScreenStream? = null
     @Volatile private var touch: Touch? = null
     @Volatile private var headUnit: HeadUnit? = null
@@ -198,13 +198,13 @@ class Session(
     }
 
     private fun barLayout(v: Video) =
-        SystemBar.layout(context, Rect(v.viewX, v.viewY, v.viewX + v.viewWidth, v.viewY + v.viewHeight))
+        Navbar.layout(context, Rect(v.viewX, v.viewY, v.viewX + v.viewWidth, v.viewY + v.viewHeight))
 
-    private fun touchFor(layout: SystemBar.Layout): Touch {
+    private fun touchFor(layout: Navbar.Layout): Touch {
         val d = layout.display
         val display = Variant.touch(context, d.left, d.top, d.width(), d.height())
         val bar = layout.bar.takeUnless { Variant.barsInDisplay(context) } ?: return display
-        val strip = SystemBar.strip(context, bar)
+        val strip = Navbar.strip(context, bar)
         // A pointer stays with whichever it went down on.
         val onBar = BooleanArray(16)
         return Touch { action, pointer, x, y ->
@@ -237,7 +237,7 @@ class Session(
         handler.post { stream?.reshowBars() }
     }
 
-    fun systemBarChanged() {
+    fun navbarChanged() {
         handler.post {
             val raw = video ?: return@post
             val v = overridden(raw)

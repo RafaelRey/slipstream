@@ -35,6 +35,9 @@ interface IWindowOrganizerController {
 interface WindowContainerTransaction {
     fun setFocusable(container: Any, focusable: Boolean): Any
     fun reorder(container: Any, onTop: Boolean): Any
+    /** [frame] relative to [receiver]; [type] a WindowInsets.Type. */
+    fun addInsetsSource(receiver: Any, owner: IBinder, index: Int, type: Int, frame: Rect, boundingRects: Array<Rect>?, flags: Int): Any
+    fun removeInsetsSource(receiver: Any, owner: IBinder, index: Int, type: Int): Any
 
     companion object {
         fun new(): WindowContainerTransaction = Hidden.new("android.window.WindowContainerTransaction")

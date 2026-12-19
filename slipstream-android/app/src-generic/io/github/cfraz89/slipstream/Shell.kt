@@ -25,12 +25,12 @@ object Shell {
 
     /**
      * Blocks. Relative to the display: [apps], null for all of it; [home] ("pkg/class") fills it;
-     * each of [docked] (packages) sits in its [docks] rect while home is up.
+     * each of [docked] (packages) sits in its [docks] rect while home is up, its top [caption] px inset.
      */
-    fun setBounds(apps: Rect?, home: String = "", docks: List<Rect> = emptyList(), docked: List<String> = emptyList()) {
+    fun setBounds(apps: Rect?, home: String = "", docks: List<Rect> = emptyList(), docked: List<String> = emptyList(), caption: Int = 0) {
         fun Rect.ints() = intArrayOf(left, top, right, bottom)
         try {
-            active?.setBounds(apps?.ints() ?: IntArray(0), home, docks.flatMap { it.ints().asList() }.toIntArray(), docked.toTypedArray())
+            active?.setBounds(apps?.ints() ?: IntArray(0), home, docks.flatMap { it.ints().asList() }.toIntArray(), docked.toTypedArray(), caption)
         } catch (ignored: RemoteException) {
         }
     }
@@ -112,6 +112,12 @@ object Shell {
         active?.topPackage()
     } catch (e: RemoteException) {
         null
+    }
+
+    fun coversHome(): Boolean = try {
+        active?.coversHome() == true
+    } catch (e: RemoteException) {
+        false
     }
 
 

@@ -32,7 +32,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 class PresentedBar(
     context: Context,
     private val strip: Rect,
-    bar: SystemBar.Bar,
+    bar: Navbar.Bar,
     private val draw: (Bitmap) -> Unit,
 ) : RelayBar {
     private val main = Handler(Looper.getMainLooper())

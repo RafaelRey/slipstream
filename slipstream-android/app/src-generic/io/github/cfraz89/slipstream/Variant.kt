@@ -403,11 +403,11 @@ object Variant {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT) ||
             android.provider.Settings.Global.getInt(context.contentResolver, "enable_freeform_support", 0) != 0
 
-    fun relayBar(context: Context, strip: Rect, bar: SystemBar.Bar, draw: (Bitmap) -> Unit): RelayBar? =
+    fun relayBar(context: Context, strip: Rect, bar: Navbar.Bar, draw: (Bitmap) -> Unit): RelayBar? =
         PresentedBar(context, strip, bar, draw)
 
     /** Off the main thread. */
-    fun showBars(context: Context, layout: SystemBar.Layout): Runnable? {
+    fun showBars(context: Context, layout: Navbar.Layout): Runnable? {
         if (barsInDisplay(context)) return BarWindow.show(context, layout)
         Shell.setBounds(null)
         return null

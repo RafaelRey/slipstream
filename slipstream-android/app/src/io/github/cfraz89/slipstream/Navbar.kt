@@ -18,8 +18,8 @@ import android.telephony.TelephonyManager
 import android.util.Log
 import kotlin.math.roundToInt
 
-/** Back and home buttons, signal, battery and temperature: its layout, settings and status. */
-object SystemBar {
+/** Back and home, the taskbar, signal, battery and temperature, along one edge: its layout, settings and status. */
+object Navbar {
     private const val TAG = "SlipstreamBar"
     const val KEYCODE_BACK = 4
     /** In the display's dp, so it scales with what it sits under; with [PADDING_DP], a 3-button nav bar's 48dp. */
@@ -27,55 +27,112 @@ object SystemBar {
     private const val MIN_HEIGHT = 32
     /** Percent. */
     const val KEY_SIZE = "system_bar_size"
+    private const val KEY_EDGE = "navbar_edge"
     val BACKGROUND = Color.rgb(0x12, 0x14, 0x18)
+
+    enum class Edge(val title: String) {
+        /** [BOTTOM] of a portrait display, [LEFT] of a landscape one. */
+        AUTO("Auto"),
+        BOTTOM("Bottom"),
+        LEFT("Left"),
+        RIGHT("Right"),
+        TOP("Top"),
+        ;
+
+        val pref get() = name.lowercase()
+    }
+
+    fun edge(context: Context): Edge {
+        val pref = Variant.setting(context, KEY_EDGE, "")
+        return Edge.entries.firstOrNull { it.pref == pref } ?: Edge.BOTTOM
+    }
+
+    fun setEdge(context: Context, edge: Edge) {
+        Variant.prefs(context).edit().putString(KEY_EDGE, edge.pref).commit()
+    }
 
     /**
      * [rect] in panel pixels; contents run from its top when [vertical], else from its left.
-     * [embedded] when it sits inside the system bar.
+     * [padding] is across it, either side of the contents.
      */
-    data class Bar(val rect: Rect, val vertical: Boolean, val padding: Int, val embedded: Boolean = false) {
+    data class Bar(val rect: Rect, val vertical: Boolean, val padding: Int) {
         val thickness get() = if (vertical) rect.width() else rect.height()
+        val length get() = if (vertical) rect.height() else rect.width()
     }
 
-    /** A view split between apps and the bars, null when hidden; [display] is [apps] unless [Variant.barsInDisplay]. */
+    /** A view split between apps and the navbar, null when hidden; [display] is [apps] unless [Variant.barsInDisplay]. */
     data class Layout(val display: Rect, val bar: Bar?, val taskbar: Bar?, val apps: Rect)
 
     /** [scale] as for [ScreenStream.density]. */
     fun layout(context: Context, view: Rect, address: String? = UnitSettings.current(context), scale: Int? = null): Layout {
         val apps = Rect(view)
-        val height = thickness(context, address, scale)
+        val thickness = thickness(context, address, scale)
         val margin = dockMargin(context, address, scale)
-        val bar = if (height == 0) null else {
-            apps.bottom -= height + 2 * margin
-            val dock = Rect(view.left, apps.bottom, view.right, view.bottom).apply { inset(margin, margin) }
-            Bar(dock, false, padding(context, address, scale))
+        val strip = thickness + 2 * margin
+        val bar = if (thickness == 0) null else {
+            val edge = edge(context).takeUnless { it == Edge.AUTO } ?: if (view.height() > view.width()) Edge.BOTTOM else Edge.LEFT
+            val dock = Rect(view)
+            when (edge) {
+                Edge.TOP -> { apps.top += strip; dock.bottom = apps.top }
+                Edge.LEFT -> { apps.left += strip; dock.right = apps.left }
+                Edge.RIGHT -> { apps.right -= strip; dock.left = apps.right }
+                else -> { apps.bottom -= strip; dock.top = apps.bottom }
+            }
+            dock.inset(margin, margin)
+            Bar(dock, edge == Edge.LEFT || edge == Edge.RIGHT, padding(context, address, scale))
         }
-        val taskbar = Taskbar.place(context, apps, bar, address, scale)
+        val taskbar = bar?.takeIf { Part.TASKBAR in parts(context) }?.let { Bar(middle(context, it), it.vertical, it.padding) }
         return Layout(if (Variant.barsInDisplay(context)) Rect(view) else Rect(apps), bar, taskbar, apps)
     }
 
-    /** What [bar] leaves free between the buttons and the status, sized for their widest. */
-    fun middle(context: Context, bar: Bar): Rect {
-        val height = contentHeight(bar.thickness, bar.padding)
-        val parts = parts(context)
-        val text = Paint().apply { textSize = height * 0.36f }
-        val small = Paint().apply { textSize = height * 0.28f }
-        val gap = height * 0.4f
-        var status = height * 0.5f
-        if (Part.TEMPERATURE in parts) status += text.measureText("-00°C") + gap
-        if (Part.BATTERY in parts) status += text.measureText("100%") + height * 0.15f + batteryWidth(height) + gap
-        if (Part.SIGNAL in parts) status += signalWidth(height) + small.measureText("5G") + height * 0.12f + gap
-        val start = if (Part.BUTTONS in parts) height * BUTTONS_END else height * 0.5f
-        val r = bar.rect
-        return Rect(r.left + start.roundToInt(), r.top, maxOf(r.left + start.roundToInt(), r.right - status.roundToInt()), r.bottom)
+    /** Along [bar], before the taskbar. */
+    fun buttonsLength(context: Context, bar: Bar): Float {
+        val h = contentHeight(bar.thickness, bar.padding)
+        return if (Part.BUTTONS in parts(context)) h * BUTTONS_END else h * 0.5f
     }
 
+    /** Along [bar], after the taskbar, sized for its widest. */
+    fun statusLength(context: Context, bar: Bar): Float {
+        val h = contentHeight(bar.thickness, bar.padding)
+        val parts = parts(context)
+        val text = Paint().apply { textSize = h * 0.36f }
+        val small = Paint().apply { textSize = h * 0.28f }
+        val gap = h * if (bar.vertical) STACKED_GAP else 0.4f
+        var length = h * 0.5f
+        if (bar.vertical) {
+            // Stacked: each its own line, text about 1.3 times its size.
+            if (Part.TEMPERATURE in parts) length += h * 0.4f + gap
+            if (Part.BATTERY in parts) length += h * 0.36f + h * 0.15f + h * 0.4f + gap
+            if (Part.SIGNAL in parts) length += h * 0.4f + gap
+            if (Part.CLOCK in parts) length += h * 0.4f + gap
+        } else {
+            if (Part.CLOCK in parts) length += text.measureText("00:00") + gap
+            if (Part.TEMPERATURE in parts) length += text.measureText("-00°C") + gap
+            if (Part.BATTERY in parts) length += text.measureText("100%") + h * 0.15f + batteryWidth(h) + gap
+            if (Part.SIGNAL in parts) length += signalWidth(h) + small.measureText("5G") + h * 0.12f + gap
+        }
+        return length
+    }
+
+    /** What [bar] leaves free between the buttons and the status. */
+    private fun middle(context: Context, bar: Bar): Rect {
+        val start = buttonsLength(context, bar).roundToInt()
+        val end = statusLength(context, bar).roundToInt()
+        val r = bar.rect
+        return if (bar.vertical) {
+            Rect(r.left, r.top + start, r.right, maxOf(r.top + start, r.bottom - end))
+        } else {
+            Rect(r.left + start, r.top, maxOf(r.left + start, r.right - end), r.bottom)
+        }
+    }
 
     enum class Part(val pref: String, val title: String) {
-        BUTTONS("system_bar_buttons", "System navigation"),
+        BUTTONS("system_bar_buttons", "Navigation buttons"),
+        TASKBAR("taskbar", "Taskbar"),
         SIGNAL("system_bar_signal", "Mobile signal"),
         BATTERY("system_bar_battery", "Phone battery"),
         TEMPERATURE("system_bar_temperature", "Ambient temperature"),
+        CLOCK("navbar_clock", "Clock"),
         ;
 
         fun shown(context: Context) = Variant.setting(context, pref, "true").toBoolean()
@@ -83,6 +140,9 @@ object SystemBar {
         fun setShown(context: Context, on: Boolean) {
             Variant.prefs(context).edit().putString(pref, on.toString()).commit()
         }
+
+        /** The taskbar is drawn by the launcher, so only with the bars in the display. */
+        fun offered(context: Context) = this != TASKBAR || Variant.barsInDisplay(context)
     }
 
     private const val PREF = "system_bar"
@@ -93,13 +153,19 @@ object SystemBar {
         Variant.prefs(context).edit().putString(PREF, on.toString()).commit()
     }
 
-    fun parts(context: Context) = Part.entries.filter { it.shown(context) }.toSet()
+    /** Percent. */
+    val SIZES = 50..300
+    const val SIZE_STEP = 10
+
+    fun size(context: Context): Int =
+        (Variant.setting(context, KEY_SIZE, "100").toIntOrNull() ?: 100).coerceIn(SIZES.first, SIZES.last)
+
+    fun parts(context: Context) = Part.entries.filter { it.offered(context) && it.shown(context) }.toSet()
 
     /** Panel pixels, [padding] included; 0 when hidden. */
     private fun thickness(context: Context, address: String?, scale: Int?): Int {
         if (!Variant.showsAndroid(context) || !isOn(context) || parts(context).isEmpty()) return 0
-        val size = Variant.setting(context, KEY_SIZE, "100").toIntOrNull() ?: 100
-        val content = HEIGHT_DP * ScreenStream.density(context, address, scale) / 160f * size / 100
+        val content = HEIGHT_DP * ScreenStream.density(context, address, scale) / 160f * size(context) / 100
         return maxOf(MIN_HEIGHT, content.roundToInt() + 2 * padding(context, address, scale))
     }
 
@@ -212,10 +278,12 @@ object SystemBar {
     }
 
     // In content heights from the left: button centres, then touch boundaries.
-    const val BACK_X = 1.2f
-    const val HOME_X = 3.2f
-    const val BUTTONS_SPLIT = 2.2f
-    const val BUTTONS_END = 4.2f
+    /** Between status items stacked on a vertical bar. */
+    const val STACKED_GAP = 0.25f
+    const val BACK_X = 0.8f
+    const val HOME_X = 2.4f
+    const val BUTTONS_SPLIT = 1.6f
+    const val BUTTONS_END = 3.2f
 
     val FOREGROUND = Color.rgb(0xe2, 0xe2, 0xe9)
 

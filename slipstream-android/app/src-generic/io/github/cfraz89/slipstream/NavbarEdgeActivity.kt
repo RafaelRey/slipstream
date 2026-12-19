@@ -1,6 +1,5 @@
 package io.github.cfraz89.slipstream
 
-import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
 import android.os.Bundle
@@ -24,30 +23,30 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-/** Where the taskbar sits. */
-class TaskbarEdgeActivity : ComponentActivity(), ProfileEditor {
+/** Where the navbar sits. */
+class NavbarEdgeActivity : ComponentActivity(), ProfileEditor {
     override val editingProfile: String? get() = intent.getStringExtra(Profiles.EXTRA_PROFILE)
 
-    private var chosen by mutableStateOf(Taskbar.Edge.SYSTEM_BAR)
+    private var chosen by mutableStateOf(Navbar.Edge.BOTTOM)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setDecorFitsSystemWindows(false)
-        chosen = Taskbar.edge(this)
+        chosen = Navbar.edge(this)
         setContent {
             SlipstreamTheme {
-                Page({ TopBar("Taskbar edge", onBack = { finish() }) }) {
-                    Options(listOf(Taskbar.Edge.AUTO))
-                    HeadingNote("System bar on portrait screens.\nLeft on landscape screens")
-                    Options(listOf(Taskbar.Edge.SYSTEM_BAR, Taskbar.Edge.TOP))
-                    Options(listOf(Taskbar.Edge.LEFT, Taskbar.Edge.RIGHT))
+                Page({ TopBar("Navbar edge", onBack = { finish() }) }) {
+                    Options(listOf(Navbar.Edge.AUTO))
+                    HeadingNote("Bottom on portrait screens.\nLeft on landscape screens")
+                    Options(listOf(Navbar.Edge.BOTTOM, Navbar.Edge.TOP))
+                    Options(listOf(Navbar.Edge.LEFT, Navbar.Edge.RIGHT))
                 }
             }
         }
     }
 
     @Composable
-    private fun Options(options: List<Taskbar.Edge>) {
+    private fun Options(options: List<Navbar.Edge>) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             for (option in options) {
                 EdgeSketch(option, option == chosen, Modifier.weight(1f)) { choose(option) }
@@ -56,10 +55,10 @@ class TaskbarEdgeActivity : ComponentActivity(), ProfileEditor {
         }
     }
 
-    private fun choose(edge: Taskbar.Edge) {
+    private fun choose(edge: Navbar.Edge) {
         chosen = edge
-        Taskbar.setEdge(this, edge)
-        Session.current?.systemBarChanged()
+        Navbar.setEdge(this, edge)
+        Session.current?.navbarChanged()
     }
 
     private companion object {
@@ -67,34 +66,31 @@ class TaskbarEdgeActivity : ComponentActivity(), ProfileEditor {
     }
 }
 
-/** The taskbar in the accent colour, by the system bar along the bottom. */
+/** The navbar in the accent colour. */
 @Composable
-private fun EdgeSketch(edge: Taskbar.Edge, chosen: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun EdgeSketch(edge: Navbar.Edge, chosen: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Sketch(edge.title, chosen, edge == Taskbar.Edge.AUTO, modifier, onClick) { screen, portrait ->
+    Sketch(edge.title, chosen, edge == Navbar.Edge.AUTO, modifier, onClick) { screen, portrait ->
         val thick = (minOf(screen.width(), screen.height()) * 0.14f).roundToInt()
         val gap = (thick * 0.3f).roundToInt()
-        val system = Rect(screen.left + gap, screen.bottom - gap - thick, screen.right - gap, screen.bottom - gap)
-        fill(system, colors.secondary.copy(alpha = 0.5f))
-        val apps = Rect(screen.left + gap, screen.top + gap, screen.right - gap, system.top - gap)
-        val bar = when (edge.takeUnless { it == Taskbar.Edge.AUTO } ?: if (portrait) Taskbar.Edge.SYSTEM_BAR else Taskbar.Edge.LEFT) {
-            Taskbar.Edge.TOP -> Rect(apps).apply { bottom = top + thick }
-            Taskbar.Edge.LEFT -> Rect(apps).apply { right = left + thick }
-            Taskbar.Edge.RIGHT -> Rect(apps).apply { left = right - thick }
-            else -> Rect(system).apply { inset((system.width() * 0.3f).roundToInt(), 0) }
+        val inner = Rect(screen).apply { inset(gap, gap) }
+        val bar = when (edge.takeUnless { it == Navbar.Edge.AUTO } ?: if (portrait) Navbar.Edge.BOTTOM else Navbar.Edge.LEFT) {
+            Navbar.Edge.TOP -> Rect(inner).apply { bottom = top + thick }
+            Navbar.Edge.LEFT -> Rect(inner).apply { right = left + thick }
+            Navbar.Edge.RIGHT -> Rect(inner).apply { left = right - thick }
+            else -> Rect(inner).apply { top = bottom - thick }
         }
         fill(bar, colors.primary)
     }
 }
 
 @Composable
-fun TaskbarEdgeRow(enabled: Boolean) {
+fun NavbarEdgeRow() {
     val context = LocalContext.current
     ListItem(
-        onClick = { context.startActivity(Profiles.editing(context, Intent(context, TaskbarEdgeActivity::class.java))) },
-        enabled = enabled,
-        leadingContent = { GlyphBadge(R.drawable.ic_sl_bar_edge, muted = !enabled) },
-        supportingContent = { Text(Taskbar.edge(context).title) },
+        onClick = { context.startActivity(Profiles.editing(context, Intent(context, NavbarEdgeActivity::class.java))) },
+        leadingContent = { GlyphBadge(R.drawable.ic_sl_bar_edge) },
+        supportingContent = { Text(Navbar.edge(context).title) },
         trailingContent = { Chevron() },
         colors = ListItemDefaults.onCard(),
     ) { Text("Edge") }

@@ -1,6 +1,7 @@
 # Slipstream built in slipstream-android/Containerfile, signed with the release key and published as a
 # GitHub release, where the app's update check picks it up. Started by pushing a slipstream-v<versionName> tag:
-# `just slipstream-release`. A version with a hyphen (0.7.0-beta1) is a pre-release. Run by hand,
+# `just slipstream-release`. A push to main replaces the slipstream-dev pre-release; `just slipstream-beta`
+# rebuilds a dev build as a <version>-beta.<n> pre-release, keeping its build number. Run by hand,
 # it only builds, the APK kept as the run's artifact.
 #
 # Secrets: SLIPSTREAM_KEYSTORE (release.jks, base64), SLIPSTREAM_KEYSTORE_PASS, SENTRY_DSN, and
@@ -10,10 +11,21 @@ name: Slipstream release
 on:
   push:
     tags: ["slipstream-v*"]
+    branches: [main]
+    paths:
+      - "slipstream-android/**"
+      - "libslipstream/**"
+      - "Cargo.lock"
+      - ".github/workflows/slipstream-release.yml"
   workflow_dispatch:
 
 permissions:
   contents: write
+
+# A newer push to main supersedes a dev build in progress.
+concurrency:
+  group: slipstream-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 
 jobs:
   release:
@@ -27,11 +39,39 @@ jobs:
         id: version
         run: |
           version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' slipstream-android/gradle/slipstream/build.gradle.kts)
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "slipstream-v$version" ]; then
-            echo "$GITHUB_REF_NAME doesn't match versionName $version" >&2
-            exit 1
+          base=${version%%-*}
+          dev=false
+          # Set when the build's version isn't versionName.
+          override=""
+          # The versionCode; above the versionCodes from before build numbers.
+          build=$((100 + GITHUB_RUN_NUMBER))
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tagged=${GITHUB_REF_NAME#slipstream-v}
+            if [[ "$tagged" =~ ^"$base"-beta\.[0-9]+$ ]]; then
+              override=$tagged
+              # Keeps the build number of the dev build it's from, which its message names.
+              # Fetched again, as checkout leaves the tag lightweight.
+              git fetch -q --force origin "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+              build=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME" | sed -n 's/^build \([0-9][0-9]*\)$/\1/p')
+              [ -n "$build" ] || { echo "$GITHUB_REF_NAME's message doesn't name a build" >&2; exit 1; }
+            elif [ "$tagged" != "$version" ]; then
+              echo "$GITHUB_REF_NAME matches neither versionName $version nor $base-beta.<n>" >&2
+              exit 1
+            fi
+            version=$tagged
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            dev=true
+            # Released already: the next one's dev builds.
+            if [ -n "$(git tag -l "slipstream-v$base")" ]; then
+              base=$(echo "$base" | awk -F. -v OFS=. '{ $NF = $NF + 1; print }')
+            fi
+            version="$base-dev"
+            override=$version
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "dev=$dev" >> "$GITHUB_OUTPUT"
+          echo "override=$override" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
 
       - name: Check the builds
         run: python3 slipstream-android/check-builds.py
@@ -76,12 +116,14 @@ jobs:
       - name: Build
         env:
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SLIPSTREAM_VERSION: ${{ steps.version.outputs.override }}
+          SLIPSTREAM_BUILD: ${{ steps.version.outputs.build }}
         run: |
           mkdir -p ~/.gradle ~/.cargo
           docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp \
             -v $PWD:/src -w /src/slipstream-android \
             -v ~/.gradle:/gradle -e GRADLE_USER_HOME=/gradle -v ~/.cargo:/cargo -e CARGO_HOME=/cargo \
-            -v $RUNNER_TEMP/keys:/keys:ro -e SLIPSTREAM_KEYS=/keys -e SENTRY_DSN \
+            -v $RUNNER_TEMP/keys:/keys:ro -e SLIPSTREAM_KEYS=/keys -e SENTRY_DSN -e GITHUB_SHA -e SLIPSTREAM_VERSION -e SLIPSTREAM_BUILD \
             slipstream-android-build gradle --no-daemon -q :slipstream:assembleRelease
           cp target/gradle/slipstream/outputs/apk/release/slipstream-release.apk \
             target/Slipstream-${{ steps.version.outputs.version }}.apk
@@ -94,7 +136,7 @@ jobs:
           grep "CN=Slipstream" certs.txt >/dev/null || { echo "Not signed with the release key" >&2; exit 1; }
 
       - name: Symbols for Sentry
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || steps.version.outputs.dev == 'true'
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_URL: https://de.sentry.io/
@@ -107,7 +149,7 @@ jobs:
             target/gradle-cargo/aarch64-linux-android/release/libslipstream_android.so
 
       - name: Keep the APK
-        if: github.ref_type != 'tag'
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
           name: Slipstream-${{ steps.version.outputs.version }}
@@ -118,18 +160,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.version.outputs.build }}
         run: |
           tag=$GITHUB_REF_NAME
-          # The app's changes since the last release, for the notes.
-          last=$(git tag -l 'slipstream-v*' --sort=-creatordate | grep -vx "$tag" | head -1)
+          prerelease=""
+          case "$VERSION" in *-*) prerelease=--prerelease ;; esac
+          # The app's changes since the last release (stable ones only for a stable), for the notes.
+          last=$(git tag -l 'slipstream-v*' --sort=-creatordate | grep -vx "$tag" \
+            | { if [ -n "$prerelease" ]; then cat; else grep -v -- -; fi } | head -1 || true)
           notes=""
           if [ -n "$last" ]; then
             notes=$(git log --format='- %s' $last..$tag -- slipstream-android libslipstream)
           fi
           notes="${notes:-First release}"$'\n\n'"$(cat slipstream-android/known-to-work.md)"
-          prerelease=""
-          case "$VERSION" in *-*) prerelease=--prerelease ;; esac
           # A fixed name, so releases/latest/download/Slipstream.apk always gets the newest.
           cp target/Slipstream-$VERSION.apk target/Slipstream.apk
+          # The app reads the version and build from the title.
           gh release create "$tag" target/Slipstream.apk --verify-tag \
-            --title "Slipstream $VERSION" --notes "$notes" $prerelease
+            --title "Slipstream $VERSION (build $BUILD)" --notes "$notes" $prerelease
+
+      - name: Publish dev
+        if: steps.version.outputs.dev == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.version.outputs.build }}
+        run: |
+          cp target/Slipstream-$VERSION.apk target/Slipstream.apk
+          gh release delete slipstream-dev --cleanup-tag --yes || true
+          gh release create slipstream-dev target/Slipstream.apk --target "$GITHUB_SHA" --prerelease \
+            --title "Slipstream $VERSION (build $BUILD)" --notes "Latest build of main: $(git log -1 --format=%s)"

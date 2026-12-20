@@ -721,6 +721,12 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                     }
                 }
             }
+            val version = remember { Updates.label(this@PhoneRemoteActivity) }
+            Text(
+                version,
+                Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
+                style = hudText(12.sp, FontWeight.Normal, onSurfaceVariant),
+            )
         }
         LaunchedEffect(failure) {
             val shown = failure?.takeIf { SystemClock.uptimeMillis() - it.atUptimeMs < FAILURE_FRESH_MS } ?: return@LaunchedEffect
@@ -867,7 +873,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
             ) {
                 Column(Modifier.weight(1f).padding(end = 16.dp)) {
                     Text(
-                        "Slipstream ${release.version.removePrefix("slipstream-v")} available",
+                        "Slipstream ${release.version} (build ${release.build}) available",
                         style = hudText(15.sp, FontWeight.Normal, onSurface),
                     )
                     if (updating) {

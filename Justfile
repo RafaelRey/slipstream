@@ -121,12 +121,17 @@ _gradle +tasks:
     set -euo pipefail
     python3 slipstream-android/check-builds.py
     podman build -q -t localhost/slipstream-android-build slipstream-android >/dev/null
+    # The latest CI build's number, so this installs over it and the next one updates it.
+    if [ -z "${SLIPSTREAM_BUILD:-}" ]; then
+        run=$(gh run list -R cfraz89/slipstream -w slipstream-release.yml -L 1 --json number --jq '.[0].number' 2>/dev/null || true)
+        export SLIPSTREAM_BUILD=${run:+$((100 + run))}
+    fi
     keys=~/.config/slipstream
     mkdir -p ~/.gradle ~/.cargo
     podman run --rm --userns=keep-id --security-opt label=disable \
         -v {{justfile_directory()}}:/src -w /src/slipstream-android \
         -v ~/.gradle:/gradle -e GRADLE_USER_HOME=/gradle -v ~/.cargo:/cargo -e CARGO_HOME=/cargo \
-        $([ -d $keys ] && echo "-v $keys:/keys:ro -e SLIPSTREAM_KEYS=/keys") -e SENTRY_DSN \
+        $([ -d $keys ] && echo "-v $keys:/keys:ro -e SLIPSTREAM_KEYS=/keys") -e SENTRY_DSN -e SLIPSTREAM_BUILD \
         localhost/slipstream-android-build gradle --no-daemon -q {{tasks}}
     # Symbols for Sentry's native crash reports, where sentry-cli is set up (~/.sentryclirc).
     if command -v sentry-cli >/dev/null && [ -f ~/.sentryclirc ]; then
@@ -151,8 +156,8 @@ motopod: (_gradle ":motopod:motopodApk")
 
 # Slipstream released: tags HEAD slipstream-v<versionName> and pushes the tag, and GitHub Actions
 # (.github/workflows/slipstream-release.yml) builds, signs and publishes it, where the app's update
-# check picks it up. Bump versionCode and versionName in slipstream-android/gradle/slipstream/build.gradle.kts
-# first; commit and push. A version with a hyphen (0.7.0-beta1) is a pre-release.
+# check picks it up. Set versionName in slipstream-android/gradle/slipstream/build.gradle.kts to the
+# release's (0.10.0, no -dev) first; commit and push. CI numbers the build.
 [script('bash')]
 slipstream-release:
     set -euo pipefail
@@ -160,6 +165,7 @@ slipstream-release:
     commit=$(git rev-parse HEAD)
     git branch -r --contains "$commit" | grep -q . || { echo "HEAD isn't pushed" >&2; exit 1; }
     version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' slipstream-android/gradle/slipstream/build.gradle.kts)
+    case "$version" in *-*) echo "versionName $version isn't a release: drop its suffix" >&2; exit 1 ;; esac
     tag=slipstream-v$version
     if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
         echo "$tag is already released: bump the version" >&2
@@ -168,6 +174,30 @@ slipstream-release:
     git tag "$tag" "$commit"
     git push -q origin "$tag"
     echo "Pushed $tag: https://github.com/cfraz89/slipstream/actions"
+
+# Slipstream beta: dev build [build] (the latest by default) rebuilt by GitHub Actions as
+# <version>-beta.<n>, keeping its build number, for the beta channel.
+[script('bash')]
+slipstream-beta build="":
+    set -euo pipefail
+    repo=cfraz89/slipstream
+    build="{{build}}"
+    if [ -z "$build" ]; then
+        build=$(gh release view slipstream-dev -R $repo --json name --jq .name | sed -n 's/.*(build \([0-9]*\))$/\1/p')
+        [ -n "$build" ] || { echo "No dev build to make a beta of" >&2; exit 1; }
+    fi
+    commit=$(gh api "repos/$repo/actions/workflows/slipstream-release.yml/runs?event=push&branch=main&per_page=100" \
+        --jq ".workflow_runs[] | select(.run_number == $((build - 100)) and .conclusion == \"success\") | .head_sha")
+    [ -n "$commit" ] || { echo "No successful dev build $build" >&2; exit 1; }
+    git fetch -q origin main --tags
+    version=$(git show "$commit:slipstream-android/gradle/slipstream/build.gradle.kts" | sed -n 's/^ *versionName = "\(.*\)"/\1/p')
+    case "$version" in *-*) ;; *) echo "Build $build is $version, released already" >&2; exit 1 ;; esac
+    base=${version%%-*}
+    last=$(git tag -l "slipstream-v$base-beta.*" | sed 's/.*-beta\.//' | sort -n | tail -1)
+    tag=slipstream-v$base-beta.$(( ${last:-0} + 1 ))
+    git tag -a "$tag" "$commit" -m "build $build"
+    git push -q origin "$tag"
+    echo "Pushed $tag, build $build from ${commit:0:7}: https://github.com/$repo/actions"
 
 install-cuda-dmabuf-deps:
     {{toolbox_build}}sudo dnf install -y libEGL-devel libgbm-devel gstreamer1-plugins-bad-free-devel

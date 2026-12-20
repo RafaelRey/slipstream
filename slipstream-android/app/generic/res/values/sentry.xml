@@ -3,4 +3,6 @@
      Empty leaves crash reports off. -->
 <resources>
     <string name="sentry_dsn" translatable="false"></string>
+    <!-- HEAD's short hash, also set at build time. -->
+    <string name="git_commit" translatable="false"></string>
 </resources>

@@ -9,7 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
-import org.json.JSONObject
+import org.json.JSONArray
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -20,10 +20,21 @@ object Updates {
     private const val TAG = "slipstream"
     private const val REPO = "cfraz89/slipstream"
     private const val TAG_PREFIX = "slipstream-v"
+    /** The rolling pre-release of main's latest build. */
+    private const val DEV_TAG = "slipstream-dev"
+    /** In release titles, "Slipstream <version> (build <n>)"; the build is the versionCode. */
+    private val TITLE = Regex("""^Slipstream (\S+) \(build (\d+)\)$""")
     private const val CHECK_MS = 6 * 60 * 60 * 1000L
     private const val TIMEOUT_MS = 15_000
+    private const val CHANNEL = "update_channel"
 
-    class Release(val version: String, val apk: String)
+    enum class Channel(val label: String, val summary: String) {
+        STABLE("Stable", "Tested releases"),
+        BETA("Beta", "Early releases, may have rough edges"),
+        DEV("Dev", "Every change as it lands, may be broken"),
+    }
+
+    class Release(val version: String, val build: Long, val apk: String)
 
     @Volatile var installing = false
         private set
@@ -33,19 +44,47 @@ object Updates {
         private set
 
     @Volatile private var checkedAt = 0L
+    @Volatile private var checkedFor: Channel? = null
     @Volatile private var newest: Release? = null
 
-    /** A newer Slipstream, from the last check; checks in the background when that's stale. */
+    fun channel(context: Context): Channel =
+        Profiles.global(context).getString(CHANNEL, null)?.let { runCatching { Channel.valueOf(it) }.getOrNull() } ?: Channel.STABLE
+
+    fun setChannel(context: Context, channel: Channel) {
+        Profiles.global(context).edit().putString(CHANNEL, channel.name).apply()
+        checkedAt = 0
+    }
+
+    fun installed(context: Context): String =
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+
+    fun build(context: Context): Long = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+
+    /** The installed version, build and commit, for showing. */
+    fun label(context: Context): String {
+        val commit = context.getString(R.string.git_commit)
+        return "v${installed(context)} · build ${build(context)}" + if (commit.isNotEmpty()) " · $commit" else ""
+    }
+
+    /** A newer Slipstream on the chosen channel, from the last check; checks in the background when that's stale. */
     fun available(context: Context): Release? {
         val now = System.currentTimeMillis()
-        if (now - checkedAt > CHECK_MS) {
+        val channel = channel(context)
+        if (now - checkedAt > CHECK_MS || channel != checkedFor) {
             checkedAt = now
+            checkedFor = channel
+            newest = null
             Thread({
-                latest()?.let { newest = it }
+                latest(channel)?.let { if (checkedFor == channel) newest = it }
             }, "slipstream-update-check").start()
         }
-        val installed = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: return null
-        return newest?.takeIf { newer(it.version.removePrefix(TAG_PREFIX), installed) }
+        val installed = build(context)
+        return newest?.takeIf { it.build > installed }
+    }
+
+    /** Checks again on the next [available]. */
+    fun recheck() {
+        checkedAt = 0
     }
 
     fun install(context: Context, release: Release) {
@@ -109,39 +148,41 @@ object Updates {
         return file
     }
 
-    private fun latest(): Release? = try {
-        val connection = URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection
+    /** The newest release [channel] takes. */
+    private fun latest(channel: Channel): Release? = try {
+        val connection = URL("https://api.github.com/repos/$REPO/releases?per_page=30").openConnection() as HttpURLConnection
         connection.connectTimeout = TIMEOUT_MS
         connection.readTimeout = TIMEOUT_MS
         connection.setRequestProperty("Accept", "application/vnd.github+json")
         val json = try {
-            JSONObject(connection.inputStream.bufferedReader().readText())
+            JSONArray(connection.inputStream.bufferedReader().readText())
         } finally {
             connection.disconnect()
         }
-        val assets = json.getJSONArray("assets")
-        val apks = (0 until assets.length()).map { assets.getJSONObject(it) }
-            .filter { it.getString("name").endsWith(".apk") && "debug" !in it.getString("name") }
-        apks.firstOrNull()?.let { Release(json.getString("tag_name"), it.getString("browser_download_url")) }
+        (0 until json.length()).map { json.getJSONObject(it) }
+            .filter { !it.optBoolean("draft") }
+            .mapNotNull { release ->
+                val tag = release.getString("tag_name")
+                val wanted = when (channel) {
+                    Channel.STABLE -> !release.optBoolean("prerelease")
+                    Channel.BETA -> tag != DEV_TAG
+                    Channel.DEV -> true
+                }
+                if (!wanted || !(tag == DEV_TAG || tag.startsWith(TAG_PREFIX))) return@mapNotNull null
+                // Releases from before build numbers have none to compare.
+                val (version, build) = TITLE.find(release.optString("name"))?.destructured ?: return@mapNotNull null
+                val assets = release.getJSONArray("assets")
+                (0 until assets.length()).map { assets.getJSONObject(it) }
+                    .firstOrNull { it.getString("name").endsWith(".apk") && "debug" !in it.getString("name") }
+                    ?.let { Release(version, build.toLong(), it.getString("browser_download_url")) }
+            }
+            .maxByOrNull { it.build }
     } catch (e: IOException) {
         Log.w(TAG, "No release info", e)
         null
     } catch (e: org.json.JSONException) {
         Log.w(TAG, "Unreadable release info", e)
         null
-    }
-
-    /** Dotted versions; a "-suffix" ranks below its release. */
-    fun newer(candidate: String, installed: String): Boolean {
-        fun parts(v: String) = v.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
-        val a = parts(candidate)
-        val b = parts(installed)
-        for (i in 0 until maxOf(a.size, b.size)) {
-            val x = a.getOrElse(i) { 0 }
-            val y = b.getOrElse(i) { 0 }
-            if (x != y) return x > y
-        }
-        return '-' in installed && '-' !in candidate
     }
 
     private fun main(block: () -> Unit) = Handler(Looper.getMainLooper()).post(block)

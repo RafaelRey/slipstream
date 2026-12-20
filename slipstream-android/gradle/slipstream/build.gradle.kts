@@ -8,6 +8,23 @@ plugins {
 
 val app = rootDir.resolve("app")
 
+/** HEAD's commit, read from .git directly: the build image has no git. */
+fun gitCommit(): String {
+    System.getenv("GITHUB_SHA")?.let { return it }
+    var git = rootDir.parentFile.resolve(".git")
+    // A worktree's .git names its real directory.
+    if (git.isFile) git = File(git.readText().trim().removePrefix("gitdir: "))
+    val head = git.resolve("HEAD").takeIf { it.exists() }?.readText()?.trim() ?: return ""
+    if (!head.startsWith("ref: ")) return head
+    val ref = head.removePrefix("ref: ")
+    // Branches live in the main repository's directory, shared by worktrees.
+    val common = git.resolve("commondir").takeIf { it.exists() }?.let { git.resolve(it.readText().trim()) } ?: git
+    return listOf(git, common).firstNotNullOfOrNull { dir -> dir.resolve(ref).takeIf { it.exists() }?.readText()?.trim() }
+        ?: common.resolve("packed-refs").takeIf { it.exists() }?.readLines()
+            ?.firstOrNull { it.endsWith(" $ref") }?.substringBefore(' ')
+        ?: ""
+}
+
 // Sentry's DSN, kept out of the repo: from the environment (the Justfile loads slipstream's .env).
 // It replaces the empty one in generic/res, as a build type's resources override main's.
 val sentryRes = layout.buildDirectory.dir("generated/sentry-res").get().asFile
@@ -16,6 +33,7 @@ sentryRes.resolve("values/sentry.xml").writeText(
     """
     |<resources>
     |    <string name="sentry_dsn" translatable="false">${System.getenv("SENTRY_DSN").orEmpty()}</string>
+    |    <string name="git_commit" translatable="false">${gitCommit().take(7)}</string>
     |</resources>
     |""".trimMargin(),
 )
@@ -50,8 +68,11 @@ android {
         applicationId = "io.github.cfraz89.slipstream"
         minSdk = 33
         targetSdk = 36
-        versionCode = 19
-        versionName = "0.9.2.1"
+        versionCode = 20
+        versionName = "0.10.0-dev"
+        // CI's build number, and a version other than versionName for dev and beta builds.
+        System.getenv("SLIPSTREAM_BUILD")?.takeIf { it.isNotEmpty() }?.let { versionCode = it.toInt() }
+        System.getenv("SLIPSTREAM_VERSION")?.takeIf { it.isNotEmpty() }?.let { versionName = it }
         ndk.abiFilters += "arm64-v8a"
     }
     buildFeatures {

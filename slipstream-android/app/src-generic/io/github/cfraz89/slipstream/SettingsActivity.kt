@@ -62,6 +62,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import android.text.format.Formatter
 import androidx.compose.material3.IconButton
@@ -143,6 +144,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         private const val PROFILE = "profile/{$ARG_ID}"
         private const val MENU = "menu"
         private const val LOGGING = "logging"
+        private const val UPDATES = "updates"
         /** A profile id to open straight into; back then closes settings. */
         const val EXTRA_PROFILE = "io.github.cfraz89.slipstream.settings.PROFILE"
         /** Likewise a head unit's address. */
@@ -289,6 +291,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         ) {
             composable(TABS) { Tabs(scrolls) }
             composable(LOGGING) { LoggingScreen() }
+            composable(UPDATES) { UpdatesScreen() }
             composable(
                 DEVICE,
                 listOf(
@@ -753,6 +756,12 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
             supportingContent = { Text(if (Logging.on(context)) "On, up to ${Logging.maxMb(context)} MB" else "Off") },
             trailingContent = { Chevron() },
         ) { Text("Logging") }
+        ListItem(
+            onClick = { nav?.navigate(UPDATES) },
+            leadingContent = { GlyphBadge(R.drawable.ic_sl_update) },
+            supportingContent = { Text("${Updates.channel(context).label} · ${Updates.label(context)}") },
+            trailingContent = { Chevron() },
+        ) { Text("Updates") }
         if (Reports.configured(context)) {
             val reports = Profiles.global(context).getBoolean(Reports.PREF, true)
             ListItem(
@@ -766,6 +775,61 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 supportingContent = { Text("Forward crash reports to Sentry") },
                 trailingContent = { RowSwitch(reports) },
             ) { Text("Send crash reports") }
+        }
+    }
+
+    @Composable
+    private fun UpdatesScreen() {
+        val context = this
+        val card = MaterialTheme.colorScheme.surfaceContainer
+        var channel by remember { mutableStateOf(Updates.channel(context)) }
+        var release by remember { mutableStateOf<Updates.Release?>(null) }
+        var installing by remember { mutableStateOf(false) }
+        LaunchedEffect(channel) {
+            Updates.recheck()
+            // The check runs in the background; the first call starts it.
+            while (true) {
+                release = withContext(Dispatchers.IO) { Updates.available(context) }
+                installing = Updates.installing
+                delay(1_000)
+            }
+        }
+        Page({ TopBar("Updates", ::back) }, rememberScrollState()) {
+            TabNote("Installed: ${Updates.label(context)}")
+            SectionCard(card, padding = PaddingValues(16.dp)) {
+                ConnectedChoice(
+                    Updates.Channel.entries, channel,
+                    { picked ->
+                        Updates.setChannel(context, picked)
+                        channel = picked
+                        revision++
+                    },
+                    Modifier.fillMaxWidth(),
+                    fill = true,
+                ) { Text(it.label) }
+                Text(
+                    channel.summary,
+                    Modifier.padding(top = 12.dp, start = 4.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            SectionCard(card) {
+                val newer = release
+                ListItem(
+                    leadingContent = { GlyphBadge(R.drawable.ic_sl_update) },
+                    supportingContent = { Text(if (newer != null) "Available on ${channel.label}" else "Newest on ${channel.label}") },
+                    trailingContent = {
+                        if (newer != null) {
+                            Button({ Updates.install(context, newer); installing = true }, enabled = !installing) {
+                                Text(if (installing) "Updating…" else "Update")
+                            }
+                        }
+                    },
+                    colors = ListItemDefaults.onCard(),
+                ) { Text(if (newer != null) "v${newer.version} · build ${newer.build}" else "Up to date") }
+            }
         }
     }
 

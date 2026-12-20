@@ -252,6 +252,7 @@ impl Default for Display {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct App {
     /// Via `sh -c`. Empty streams black.
     pub command: String,
@@ -260,15 +261,6 @@ pub struct App {
     pub service: AppService,
 }
 
-impl Default for App {
-    fn default() -> Self {
-        Self {
-            command: String::new(),
-            resizable: false,
-            service: AppService::default(),
-        }
-    }
-}
 
 /// Started before `[app] command`, stopped after. All via `sh -c`.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -438,11 +430,10 @@ pub fn desktop_render_driver() -> Option<String> {
         if !connected {
             continue;
         }
-        if let Ok(link) = std::fs::read_link(format!("/sys/class/drm/{card}/device/driver")) {
-            if let Some(drv) = link.file_name() {
+        if let Ok(link) = std::fs::read_link(format!("/sys/class/drm/{card}/device/driver"))
+            && let Some(drv) = link.file_name() {
                 return Some(drv.to_string_lossy().into_owned());
             }
-        }
     }
     None
 }

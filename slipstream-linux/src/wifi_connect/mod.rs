@@ -16,6 +16,8 @@ pub struct AccessoryWifi {
     pub iface: String,
 }
 
+// async_trait adds its own #[must_use] to the boxed futures.
+#[allow(clippy::double_must_use)]
 #[async_trait]
 pub trait WifiBackend: Send + Sync {
     /// Announced over iAP2 and used to associate.

@@ -122,7 +122,7 @@ async fn grab(
 /// Fraction of sampled pixels that changed by more than a small threshold.
 fn diff_fraction(a: &[u8], b: &[u8]) -> f64 {
     let (mut changed, mut total) = (0u64, 0u64);
-    for (pa, pb) in a.chunks_exact(4).zip(b.chunks_exact(4)).step_by(13) {
+    for (pa, pb) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0).step_by(13) {
         total += 1;
         let d = (pa[0] as i32 - pb[0] as i32).abs()
             + (pa[1] as i32 - pb[1] as i32).abs()
@@ -305,7 +305,7 @@ async fn swipe(comp: &Compositor, x: f64, start_y: u32, height: u32, down: bool)
 /// Write BGRx pixels out as a PNG, falling back to leaving a PPM if ImageMagick is absent.
 fn write_png(out: &str, bgrx: &[u8], w: u32, h: u32) -> Result<()> {
     let mut rgb = Vec::with_capacity((w * h * 3) as usize);
-    for px in bgrx.chunks_exact(4) {
+    for px in bgrx.as_chunks::<4>().0 {
         rgb.extend_from_slice(&[px[2], px[1], px[0]]);
     }
     let ppm = format!("{out}.ppm");

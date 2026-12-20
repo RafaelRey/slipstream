@@ -134,3 +134,9 @@ impl SynPayload {
         })
     }
 }
+
+impl Default for SynPayload {
+    fn default() -> Self {
+        Self::new()
+    }
+}

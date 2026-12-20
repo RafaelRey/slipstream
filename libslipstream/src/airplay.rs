@@ -175,7 +175,7 @@ pub async fn connect_airplay(
 
     // The accessory scales the stream to the whole panel; any reserved strip is left blank.
     let (width, height) = (disp.width_pixels, disp.height_pixels);
-    let view = panel_view(&info, &disp_uuid);
+    let view = panel_view(info, &disp_uuid);
     match &view {
         Some(v) => tracing::info!(
             "Accessory panel reserves part of itself: video at ({}, {}) sized {}x{}",
@@ -580,12 +580,11 @@ async fn handle_accessory_commands(
                     continue;
                 }
                 if voice_screen_taken {
-                    if matches!(siri.siri_action, SiriAction::ButtonDown) {
-                        if let Some(key_tx) = &key_tx {
+                    if matches!(siri.siri_action, SiriAction::ButtonDown)
+                        && let Some(key_tx) = &key_tx {
                             let _ = key_tx.try_send(crate::hid::assist(true));
                             let _ = key_tx.try_send(crate::hid::assist(false));
                         }
-                    }
                     if matches!(siri.siri_action, SiriAction::ButtonUp) {
                         voice_screen_taken = false;
                     }

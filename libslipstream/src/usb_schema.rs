@@ -71,13 +71,13 @@ impl EndpointAddress {
     }
 }
 
-impl Into<u8> for EndpointAddress {
-    fn into(self) -> u8 {
-        let direction_bit = match self.direction {
+impl From<EndpointAddress> for u8 {
+    fn from(val: EndpointAddress) -> Self {
+        let direction_bit = match val.direction {
             EndpointDirection::Out => 0,
             EndpointDirection::In => 0x80,
         };
-        direction_bit | (self.number & 0x0F)
+        direction_bit | (val.number & 0x0F)
     }
 }
 

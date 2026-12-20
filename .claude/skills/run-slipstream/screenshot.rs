@@ -156,7 +156,7 @@ async fn main() -> Result<()> {
                 // Sum R/G/B only. The 4th byte of BGRx is opaque 0xFF padding and would make even
                 // a pure-black frame score high.
                 let score: u64 = data
-                    .chunks_exact(4)
+                    .as_chunks::<4>().0.iter()
                     .step_by(97)
                     .map(|p| p[0] as u64 + p[1] as u64 + p[2] as u64)
                     .sum();
@@ -200,7 +200,7 @@ async fn main() -> Result<()> {
 /// left in place and its path reported, which is still inspectable.
 fn write_png(out: &str, bgrx: &[u8], w: u32, h: u32) -> Result<()> {
     let mut rgb = Vec::with_capacity((w * h * 3) as usize);
-    for px in bgrx.chunks_exact(4) {
+    for px in bgrx.as_chunks::<4>().0 {
         rgb.extend_from_slice(&[px[2], px[1], px[0]]); // BGRx -> RGB
     }
     let ppm = format!("{out}.ppm");

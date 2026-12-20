@@ -522,11 +522,11 @@ impl TryFromParam for Vec<u8> {
 /// Packed big-endian, as in the message-ID lists.
 impl TryFromParam for Vec<u16> {
     fn try_from_param(data: &[u8]) -> Option<Self> {
-        if data.is_empty() || data.len() % 2 != 0 {
+        if data.is_empty() || !data.len().is_multiple_of(2) {
             return None;
         }
         Some(
-            data.chunks_exact(2)
+            data.as_chunks::<2>().0.iter()
                 .map(|c| u16::from_be_bytes([c[0], c[1]]))
                 .collect(),
         )
@@ -940,7 +940,7 @@ mod tests {
 
     #[test]
     fn plain_value_is_not_mistaken_for_a_group() {
-        let params = vec![Parameter::new(ParameterId::DEVICE_NAME, "TestDevice")];
+        let params = [Parameter::new(ParameterId::DEVICE_NAME, "TestDevice")];
         assert!(
             params
                 .get_param::<Vec<Parameter>>(ParameterId::DEVICE_NAME)
@@ -950,7 +950,7 @@ mod tests {
 
     #[test]
     fn string_parameter_round_trips() {
-        let params = vec![Parameter::new(ParameterId::DEVICE_NAME, "TestDevice")];
+        let params = [Parameter::new(ParameterId::DEVICE_NAME, "TestDevice")];
         assert_eq!(params[0].data.last(), Some(&0));
         assert_eq!(
             params.get_param::<String>(ParameterId::DEVICE_NAME),

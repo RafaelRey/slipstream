@@ -281,11 +281,10 @@ impl RemoteDesktopStream {
 
     /// Lifts held fingers; the portal session outlives accessory sessions.
     pub fn end_session(&self) {
-        if let Some(ei) = &self.ei {
-            if let Err(e) = ei.release_all() {
+        if let Some(ei) = &self.ei
+            && let Err(e) = ei.release_all() {
                 tracing::warn!("libei release-all failed: {e}");
             }
-        }
     }
 
     #[cfg(test)]
@@ -342,6 +341,91 @@ pub(crate) fn scale_touch(
         ),
         _ => (x, y),
     }
+}
+
+/// The system service has no session bus, so no portal.
+pub async fn check_available() -> Result<()> {
+    zbus::Connection::session().await.map(|_| ()).map_err(|e| {
+        eyre!(
+            "Could not reach a D-Bus session bus ({e}); desktop sharing needs a logged-in user \
+             session, so `source = desktop` only works when run as a user, not as the systemd \
+             service"
+        )
+    })
+}
+
+pub async fn start_remote_desktop() -> Result<RemoteDesktopStream> {
+    let remote_desktop = RemoteDesktop::new().await?;
+    let session = remote_desktop.create_session(Default::default()).await?;
+
+    remote_desktop
+        .select_devices(
+            &session,
+            SelectDevicesOptions::default()
+                // Mutter's EIS needs a pointer capability for a viewport-backed device.
+                .set_devices(DeviceType::Keyboard | DeviceType::Pointer | DeviceType::Touchscreen)
+                .set_persist_mode(PersistMode::Application),
+        )
+        .await?;
+
+    Screencast::new()
+        .await?
+        .select_sources(
+            &session,
+            SelectSourcesOptions::default()
+                .set_sources(SourceType::Monitor | SourceType::Virtual | SourceType::Window)
+                .set_cursor_mode(Some(ashpd::desktop::screencast::CursorMode::Embedded)),
+        )
+        .await?;
+
+    let response = remote_desktop
+        .start(&session, None, Default::default())
+        .await?
+        .response()?;
+
+    debug!(response = ?response, "Response");
+
+    let streams = response.streams();
+    let stream = streams
+        .first()
+        .ok_or(eyre!("No stream in remote desktop response!"))?;
+    let node_id = stream.pipe_wire_node_id();
+    let stream_size = stream.size().map(|(w, h)| (f64::from(w), f64::from(h)));
+
+    // Ties the stream to its libei input region.
+    let mapping_id = stream.mapping_id().map(str::to_string);
+    let ei = match EiTouch::connect(&remote_desktop, &session, mapping_id).await {
+        Ok(ei) => Some(ei),
+        Err(e) => {
+            tracing::warn!(
+                "libei touch unavailable ({e}); falling back to the portal's NotifyTouch* D-Bus \
+                 methods, whose coordinate validation misplaces touch on a scaled desktop"
+            );
+            None
+        }
+    };
+
+    let display_scale = tokio::task::spawn_blocking(display_scale)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(1.0);
+    tracing::info!(
+        "Desktop stream node {node_id}, advertised size {:?}, display scale {display_scale}, \
+         touch via {}",
+        stream.size(),
+        if ei.is_some() { "libei" } else { "D-Bus" }
+    );
+
+    Ok(RemoteDesktopStream {
+        remote_desktop,
+        session,
+        node_id,
+        stream_size,
+        display_scale,
+        warned_mismatch: std::sync::atomic::AtomicBool::new(false),
+        ei,
+    })
 }
 
 #[cfg(test)]
@@ -436,89 +520,4 @@ mod tests {
         assert_eq!(clamp_inside((5000.0, -3.0), stream), (1919.0, 0.0));
         assert_eq!(clamp_inside((5000.0, 1.0), None), (5000.0, 1.0));
     }
-}
-
-/// The system service has no session bus, so no portal.
-pub async fn check_available() -> Result<()> {
-    zbus::Connection::session().await.map(|_| ()).map_err(|e| {
-        eyre!(
-            "Could not reach a D-Bus session bus ({e}); desktop sharing needs a logged-in user \
-             session, so `source = desktop` only works when run as a user, not as the systemd \
-             service"
-        )
-    })
-}
-
-pub async fn start_remote_desktop() -> Result<RemoteDesktopStream> {
-    let remote_desktop = RemoteDesktop::new().await?;
-    let session = remote_desktop.create_session(Default::default()).await?;
-
-    remote_desktop
-        .select_devices(
-            &session,
-            SelectDevicesOptions::default()
-                // Mutter's EIS needs a pointer capability for a viewport-backed device.
-                .set_devices(DeviceType::Keyboard | DeviceType::Pointer | DeviceType::Touchscreen)
-                .set_persist_mode(PersistMode::Application),
-        )
-        .await?;
-
-    Screencast::new()
-        .await?
-        .select_sources(
-            &session,
-            SelectSourcesOptions::default()
-                .set_sources(SourceType::Monitor | SourceType::Virtual | SourceType::Window)
-                .set_cursor_mode(Some(ashpd::desktop::screencast::CursorMode::Embedded)),
-        )
-        .await?;
-
-    let response = remote_desktop
-        .start(&session, None, Default::default())
-        .await?
-        .response()?;
-
-    debug!(response = ?response, "Response");
-
-    let streams = response.streams();
-    let stream = streams
-        .first()
-        .ok_or(eyre!("No stream in remote desktop response!"))?;
-    let node_id = stream.pipe_wire_node_id();
-    let stream_size = stream.size().map(|(w, h)| (f64::from(w), f64::from(h)));
-
-    // Ties the stream to its libei input region.
-    let mapping_id = stream.mapping_id().map(str::to_string);
-    let ei = match EiTouch::connect(&remote_desktop, &session, mapping_id).await {
-        Ok(ei) => Some(ei),
-        Err(e) => {
-            tracing::warn!(
-                "libei touch unavailable ({e}); falling back to the portal's NotifyTouch* D-Bus \
-                 methods, whose coordinate validation misplaces touch on a scaled desktop"
-            );
-            None
-        }
-    };
-
-    let display_scale = tokio::task::spawn_blocking(display_scale)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or(1.0);
-    tracing::info!(
-        "Desktop stream node {node_id}, advertised size {:?}, display scale {display_scale}, \
-         touch via {}",
-        stream.size(),
-        if ei.is_some() { "libei" } else { "D-Bus" }
-    );
-
-    Ok(RemoteDesktopStream {
-        remote_desktop,
-        session,
-        node_id,
-        stream_size,
-        display_scale,
-        warned_mismatch: std::sync::atomic::AtomicBool::new(false),
-        ei,
-    })
 }

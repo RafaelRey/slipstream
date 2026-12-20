@@ -532,10 +532,10 @@ pub async fn encode_pipewire_to_channel(
     // Touch scales to the negotiated size, not the portal's reported one.
     if let Some(pad) = src.static_pad("src") {
         pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_pad, info| {
-            if let Some(gst::PadProbeData::Event(ev)) = &info.data {
-                if let gst::EventView::Caps(caps) = ev.view() {
-                    if let Some(s) = caps.caps().structure(0) {
-                        if let (Ok(w), Ok(h)) = (s.get::<i32>("width"), s.get::<i32>("height")) {
+            if let Some(gst::PadProbeData::Event(ev)) = &info.data
+                && let gst::EventView::Caps(caps) = ev.view()
+                    && let Some(s) = caps.caps().structure(0)
+                        && let (Ok(w), Ok(h)) = (s.get::<i32>("width"), s.get::<i32>("height")) {
                             desktop_size_tx.send_if_modified(|cur| {
                                 let next = Some((w as u32, h as u32));
                                 if *cur != next {
@@ -549,9 +549,6 @@ pub async fn encode_pipewire_to_channel(
                                 }
                             });
                         }
-                    }
-                }
-            }
             gst::PadProbeReturn::Ok
         });
     }
@@ -804,7 +801,7 @@ async fn drive_video_pipeline(
                 let config = (keyframe
                     && !parameter_sets.is_empty()
                     && answer_with_config.swap(false, Ordering::Relaxed))
-                .then(|| AvccConfig {
+                .then_some(AvccConfig {
                     nal_size_len: NAL_SIZE_LEN,
                     sps_pps: parameter_sets,
                 });

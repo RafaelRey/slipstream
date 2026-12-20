@@ -426,8 +426,8 @@ class Bluetooth(
         leScanning = false
         try {
             adapter.bluetoothLeScanner?.stopScan(leCallback)
-        } catch (e: SecurityException) {
-        } catch (e: IllegalStateException) {
+        } catch (ignored: SecurityException) {
+        } catch (ignored: IllegalStateException) {
         }
     }
 

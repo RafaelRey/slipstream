@@ -301,8 +301,8 @@ fn remember_accessory_display(
     conn: &AirPlayConnection,
     accessory_addr_rx: &watch::Receiver<Option<String>>,
 ) {
-    if conn.width > 0 && conn.height > 0 {
-        if let Some(accessory_mac) = accessory_addr_rx.borrow().clone() {
+    if conn.width > 0 && conn.height > 0
+        && let Some(accessory_mac) = accessory_addr_rx.borrow().clone() {
             cache.remember(
                 &accessory_mac,
                 DisplayProps {
@@ -312,7 +312,6 @@ fn remember_accessory_display(
                 },
             );
         }
-    }
 }
 
 struct AppStream {

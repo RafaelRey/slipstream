@@ -1,0 +1,4 @@
+[tools]
+java = "temurin-21.0.13.1+2.0.LTS"
+# 2.0's UnusedImport needs full type analysis; 1.23's reads syntax alone.
+"github:detekt/detekt" = { version = "1.23.8", asset_pattern = "detekt-cli-*.zip", bin_path = "detekt-cli-1.23.8/bin" }

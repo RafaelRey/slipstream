@@ -172,11 +172,10 @@ pub extern "system" fn Java_io_github_cfraz89_slipstream_Native_init(
     }
     report::catch_panics();
     logcat::init();
-    if let Some(path) = string(&mut env, &homekit_path) {
-        if let Err(e) = libslipstream::airplay::init_homekit_storage(std::path::Path::new(&path)) {
+    if let Some(path) = string(&mut env, &homekit_path)
+        && let Err(e) = libslipstream::airplay::init_homekit_storage(std::path::Path::new(&path)) {
             tracing::warn!("No HomeKit storage ({e}); pairing from scratch every run");
         }
-    }
 }
 
 /// Start a session on `iap_fd`, the app's end of its RFCOMM relay; ownership passes here.

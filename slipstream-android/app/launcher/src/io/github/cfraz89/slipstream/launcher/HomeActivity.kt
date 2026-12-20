@@ -611,7 +611,6 @@ class HomeActivity : ComponentActivity() {
     /** Apps open over their sides, under each side's header; a side's tile shows while its app is closed. */
     @Composable
     private fun Dashboard(bars: HomeBars.Bars) {
-        val inset = bars.insets
         for (side in bars.split) {
             val body = bars.body(side)
             val app = side.app

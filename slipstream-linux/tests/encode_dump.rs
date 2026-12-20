@@ -16,7 +16,6 @@ use slipstream::encode::{Bitrate, encode_h264_to_channel, resolve_backend};
 use clap::Parser;
 use eyre::{Result, eyre};
 use libslipstream::airplay::EncodedFrame;
-use nix::sys::signal::killpg;
 use tokio::sync::mpsc;
 use tokio_util::task::AbortOnDropHandle;
 

@@ -9,7 +9,7 @@ pub const UNKNOWN_UUID: Uuid = Uuid::from_u128(0x4de17a0052cb11e6bdf40800200c9a6
 
 /// BlueZ folds these back into the 16-bit EIR list, where units look for them.
 const fn sig_uuid(short: u32) -> Uuid {
-    Uuid::from_u128(((short as u128) << 96) | 0x0000_1000_8000_00805F9B34FB)
+    Uuid::from_u128(((short as u128) << 96) | 0x0000_1000_8000_0080_5F9B_34FB)
 }
 
 /// Served by us so the unit's AT identity probe doesn't reach the host's modem-less gateway.

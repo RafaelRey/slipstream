@@ -126,7 +126,7 @@ async fn compositor_frames_contain_client_content() -> Result<()> {
             } => {
                 // Skips the X byte, which is 255 even in black.
                 let sum: u64 = data
-                    .chunks_exact(4)
+                    .as_chunks::<4>().0.iter()
                     .step_by(251)
                     .map(|px| px[0] as u64 + px[1] as u64 + px[2] as u64)
                     .sum();

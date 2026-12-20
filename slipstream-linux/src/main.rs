@@ -129,33 +129,6 @@ async fn backoff_or_ctrl_c() -> bool {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_named_unit_gives_way_to_auto_after_enough_failures() {
-        let mut failures = 0;
-        let mut target = Target::Selector("MYCAR-1234".into());
-        for _ in 1..AUTO_FALLBACK_AFTER {
-            target = after_failure(target, &mut failures);
-            assert_eq!(target, Target::Selector("MYCAR-1234".into()));
-        }
-        target = after_failure(target, &mut failures);
-        assert_eq!(target, Target::Auto);
-    }
-
-    #[test]
-    fn auto_stays_auto() {
-        let mut failures = 0;
-        let mut target = Target::Auto;
-        for _ in 0..AUTO_FALLBACK_AFTER * 3 {
-            target = after_failure(target, &mut failures);
-            assert_eq!(target, Target::Auto);
-        }
-    }
-}
-
 /// `source = app`: `[app] command` in our headless compositor.
 async fn run_app(config: Config, wifi: Arc<dyn WifiBackend>) -> Result<()> {
     let render_node = slipstream::config::resolve_render_node(&config.graphics.drm_device)?;
@@ -266,7 +239,9 @@ async fn run_desktop(config: Config, wifi: Arc<dyn WifiBackend>) -> Result<()> {
     let mut target = config.bluetooth_device().unwrap_or(Target::Auto);
     let mut failures = 0u32;
 
-    let exit = loop {
+    
+
+    loop {
         tokio::select! {
             _ = shutdown_requested() => {
                 tracing::info!("Ctrl-C received, shutting down");
@@ -290,7 +265,32 @@ async fn run_desktop(config: Config, wifi: Arc<dyn WifiBackend>) -> Result<()> {
                 }
             }
         }
-    };
+    }
+}
 
-    exit
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_named_unit_gives_way_to_auto_after_enough_failures() {
+        let mut failures = 0;
+        let mut target = Target::Selector("MYCAR-1234".into());
+        for _ in 1..AUTO_FALLBACK_AFTER {
+            target = after_failure(target, &mut failures);
+            assert_eq!(target, Target::Selector("MYCAR-1234".into()));
+        }
+        target = after_failure(target, &mut failures);
+        assert_eq!(target, Target::Auto);
+    }
+
+    #[test]
+    fn auto_stays_auto() {
+        let mut failures = 0;
+        let mut target = Target::Auto;
+        for _ in 0..AUTO_FALLBACK_AFTER * 3 {
+            target = after_failure(target, &mut failures);
+            assert_eq!(target, Target::Auto);
+        }
+    }
 }

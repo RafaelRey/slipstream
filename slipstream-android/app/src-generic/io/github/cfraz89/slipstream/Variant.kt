@@ -308,7 +308,8 @@ object Variant {
         hiddenAt = SystemClock.uptimeMillis()
         PhoneRemoteActivity.connected = false
         Handler(Looper.getMainLooper()).postDelayed(
-            { if (!PhoneRemoteActivity.connected) PhoneRemoteActivity.close() }, REMOTE_LINGER_MS,
+            // The connection screen stays up, keeping the phone awake for the reconnect.
+            { if (!PhoneRemoteActivity.connected) PhoneRemoteActivity.home() }, REMOTE_LINGER_MS,
         )
     }
 

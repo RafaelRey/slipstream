@@ -438,12 +438,14 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                             if (!isDefault) DeleteProfileButton(this@SettingsActivity, profile, ::back)
                         }
                     }
-                    if (section == null) Box(Modifier.padding(horizontal = 16.dp)) { ModeCard() }
-                    Previews(profile.id, section, Modifier.padding(start = 32.dp, end = 32.dp, bottom = 12.dp), collapse)
+                    // A section's previews stay above it; the menu's scroll with it.
+                    if (section != null) Previews(profile.id, section, Modifier.padding(start = 32.dp, end = 32.dp, bottom = 12.dp), collapse)
                 } }
                 SlidingNavHost(inner, MENU, Modifier.weight(1f)) {
                     composable(MENU) {
                         MenuPage(id) { profile, isDefault ->
+                            ModeCard()
+                            Previews(profile.id, null, Modifier.padding(vertical = 8.dp))
                             if (!isDefault) ProfileIdentity(this@SettingsActivity, profile, onRenamed = { title = it })
                             ProfileMenu()
                         }
@@ -616,7 +618,9 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
             context,
             slipstream = slipstream,
             modifier = modifier,
+            showDisplay = section != Section.REMOTE,
             showPhone = section != Section.UI,
+            labels = menu,
             onDisplay = { panel ->
                 if (PhoneRemoteActivity.connected) {
                     notify("Not while the head unit's connected")
@@ -629,13 +633,13 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
             collapse = collapse,
             displayAction = when {
                 !menu -> null
-                slipstream -> CornerAction(R.drawable.ic_sl_edit, "Edit Slipstream UI") { openSection(Section.UI) }
-                AndroidAuto.installed(context) -> CornerAction(R.drawable.ic_sl_settings, "Android Auto settings") {
+                slipstream -> PreviewAction(R.drawable.ic_sl_edit, "Edit") { openSection(Section.UI) }
+                AndroidAuto.installed(context) -> PreviewAction(R.drawable.ic_sl_settings, "Settings") {
                     startActivity(AndroidAuto.settings())
                 }
                 else -> null
             },
-            phoneAction = if (menu) CornerAction(R.drawable.ic_sl_edit, "Edit phone remote") { openSection(Section.REMOTE) } else null,
+            phoneAction = if (menu) PreviewAction(R.drawable.ic_sl_edit, "Edit") { openSection(Section.REMOTE) } else null,
         )
     }
 

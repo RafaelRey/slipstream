@@ -52,6 +52,11 @@ class SlipstreamService : Service() {
         /** Per [RELINK_WINDOW_MS]. */
         private const val MAX_RELINKS = 3
         private const val RELINK_WINDOW_MS = 30_000L
+        private const val RELINK_SETTLE_MS = 15_000L
+        /** Per [FAILURE_WINDOW_MS]: about half the rate a unit whose WiFi won't come up fails at. */
+        private const val MAX_FAILURES = 3
+        private const val FAILURE_WINDOW_MS = 120_000L
+        private const val HOLD_MS = 5 * 60_000L
         private const val SCAN_QUIET_MS = 30_000L
         private const val SETUP_CHECK_MS = 5_000L
 
@@ -140,6 +145,7 @@ class SlipstreamService : Service() {
                     offer(unit)
                     return@setOnUnitLinked
                 }
+                if (held()) return@setOnUnitLinked
                 // Before Android Auto's wireless setup takes a channel to it.
                 Variant.carPlayBusy(this, true)
                 gaveUpOn = null
@@ -157,7 +163,7 @@ class SlipstreamService : Service() {
         bluetooth.setOnDisabledFound { unit -> handler.post { offer(unit) } }
         bluetooth.setOnUnitUnlinked { unit ->
             if (offered.remove(unit.address.uppercase())) Variant.deviceWaiting(this, null, null)
-            if (session == null && gaveUpOn == null && !bluetooth.renewing) status(WAITING)
+            if (session == null && gaveUpOn == null && !bluetooth.renewing && !held()) status(WAITING)
         }
         handler.post {
             bluetooth.start()
@@ -302,8 +308,31 @@ class SlipstreamService : Service() {
         }
     }
 
+    /** Failed session times within [FAILURE_WINDOW_MS], oldest first. */
+    private val failures = ArrayDeque<Long>()
+    /** No connecting before this, after [MAX_FAILURES] failures. */
+    private var heldUntil = 0L
+    private val endHold = Runnable(::retry)
+
+    private fun held() = now() < heldUntil
+
+    /** True when [unit] has failed too often, holding off connecting for [HOLD_MS]. */
+    private fun failed(unit: BluetoothDevice): Boolean {
+        failures.addLast(now())
+        while (now() - failures.first() >= FAILURE_WINDOW_MS) failures.removeFirst()
+        if (failures.size < MAX_FAILURES) return false
+        Log.i(TAG, "${failures.size} failed sessions in ${FAILURE_WINDOW_MS / 1000} s; holding off")
+        failures.clear()
+        heldUntil = now() + HOLD_MS
+        handler.removeCallbacks(endHold)
+        handler.postDelayed(endHold, HOLD_MS)
+        status("Couldn't connect to ${shown(unit)}; trying again in ${HOLD_MS / 60_000} min", true)
+        return true
+    }
+
     /** Posts an alerting notification when blocked; the connection one is silent. */
     private fun blocked(unit: BluetoothDevice): Boolean {
+        if (held()) return true
         val manager = getSystemService(NotificationManager::class.java)
         val blocker = Variant.blocker(this)
         if (blocker == null) {
@@ -330,6 +359,8 @@ class SlipstreamService : Service() {
     }
 
     private fun retry() {
+        heldUntil = 0
+        handler.removeCallbacks(endHold)
         cyclesLeft = MAX_CYCLES
         val unit = gaveUpOn ?: bluetooth.headUnit()
         gaveUpOn = null
@@ -341,7 +372,17 @@ class SlipstreamService : Service() {
         waitingSince = now()
         pendingRelink?.let(handler::removeCallbacks)
         holdScanning()
+        relink(unit)
+    }
+
+    /** Back to waiting if [unit] hasn't come back, as it may be off or out of range. */
+    private fun relink(unit: BluetoothDevice) {
         bluetooth.relink(unit)
+        handler.postDelayed({
+            if (session == null && pendingRelink == null && !bluetooth.renewing && !bluetooth.isLinked(unit)) {
+                status(WAITING)
+            }
+        }, RELINK_SETTLE_MS)
     }
 
     private val watch = object : Runnable {
@@ -468,7 +509,12 @@ class SlipstreamService : Service() {
             show()
             waitingSince = now()
             holdScanning()
-            if (ended.streamed) cyclesLeft = MAX_CYCLES
+            if (ended.streamed) {
+                cyclesLeft = MAX_CYCLES
+                failures.clear()
+            } else if (ended.error != STOPPED && failed(unit)) {
+                return@Session
+            }
             // The unit stays linked after a session and only dials iAP on a fresh link.
             if (Profiles.accepts(this, unit.address)) relinkAfterSession(unit)
         }
@@ -498,7 +544,7 @@ class SlipstreamService : Service() {
             if (session != null) return@Runnable
             relinks.addLast(now())
             status("Resetting connection to ${shown(unit)}")
-            bluetooth.relink(unit)
+            relink(unit)
         }
         pendingRelink = relink
         handler.postDelayed(relink, delay)

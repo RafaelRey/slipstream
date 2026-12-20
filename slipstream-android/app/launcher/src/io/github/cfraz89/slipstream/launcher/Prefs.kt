@@ -3,16 +3,26 @@ package io.github.cfraz89.slipstream.launcher
 import android.content.Context
 import android.content.SharedPreferences
 
-enum class HomePart(private val pref: String, val title: String) {
-    CLOCK("home_clock", "Clock"),
-    WEATHER("home_weather", "Weather"),
-    MEDIA("home_media", "Media");
+/** One of a widget's settings, edited from its edit button or the phone; stored per profile. */
+sealed interface WidgetSetting {
+    val title: String
 
-    fun shown(context: Context) = Prefs.profile(context).getBoolean(pref, true)
+    class Toggle(private val pref: String, override val title: String, private val default: Boolean = true) : WidgetSetting {
+        fun on(context: Context) = Prefs.profile(context).getBoolean(pref, default)
 
-    fun setShown(context: Context, on: Boolean) {
-        Prefs.profile(context).edit().putBoolean(pref, on).apply()
+        fun set(context: Context, on: Boolean) {
+            Prefs.profile(context).edit().putBoolean(pref, on).apply()
+        }
     }
+}
+
+/** The info widget's modules. */
+enum class HomePart(val setting: WidgetSetting.Toggle) {
+    CLOCK(WidgetSetting.Toggle("home_clock", "Clock")),
+    WEATHER(WidgetSetting.Toggle("home_weather", "Weather")),
+    MEDIA(WidgetSetting.Toggle("home_media", "Media"));
+
+    fun shown(context: Context) = setting.on(context)
 }
 
 /**
@@ -47,12 +57,12 @@ object Prefs {
     fun isPanel(side: String?) = side?.startsWith(":") == true
 
     /** A panel's [label] string and [icon] drawable. */
-    class Panel(val value: String, val label: Int, val icon: Int)
+    class Panel(val value: String, val label: Int, val icon: Int, val settings: List<WidgetSetting> = emptyList())
 
     val PANELS = listOf(
         Panel(SHORTCUTS, R.string.shortcuts, io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_shortcuts),
         Panel(NOTIFICATIONS, R.string.notifications, io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_bell),
-        Panel(INFO_PANEL, R.string.info_panel, io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_clock),
+        Panel(INFO_PANEL, R.string.info_panel, io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_clock, HomePart.entries.map { it.setting }),
         Panel(APPS, R.string.apps, io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_apps),
     )
 

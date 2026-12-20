@@ -62,6 +62,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -127,6 +131,8 @@ class HomeActivity : ComponentActivity() {
         const val STATE_DRAWER = "drawer"
         const val WEATHER_REFRESH_MS = 15 * 60 * 1000L
         const val PARTS_REFRESH_MS = 2_000L
+        /** The info panel puts its modules in a row from this wide. */
+        val INFO_ROW_WIDTH = 600.dp
         const val DRAWER_MS = 280
         const val FLATTEN_MS = 250
         /** The navbar's tint over the wallpaper's darkest gradient stop. */
@@ -229,9 +235,13 @@ class HomeActivity : ComponentActivity() {
     /** Polled: the profile can change mid-session. */
     private val refreshParts = object : Runnable {
         override fun run() {
-            parts = HomePart.entries.filter { it.shown(this@HomeActivity) }.toSet()
+            readParts()
             handler.postDelayed(this, PARTS_REFRESH_MS)
         }
+    }
+
+    private fun readParts() {
+        parts = HomePart.entries.filter { it.shown(this) }.toSet()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -594,21 +604,15 @@ class HomeActivity : ComponentActivity() {
     private fun Dashboard(bars: HomeBars.Bars) {
         val inset = bars.insets
         for (side in bars.split) {
-            val head = Rect(side.rect).apply { bottom = top + side.header; offset(-inset.left, -inset.top) }
             val body = bars.body(side)
             val app = side.app
-            if (app == null) {
-                Box(Modifier.at(head), contentAlignment = Alignment.CenterStart) { SideButton(side.value) }
-            } else if (!side.full) {
+            if (app != null && !side.full) {
                 CaptionBar(bars, side, app)
                 RoundedCorners(side.rect, bars.covered)
             }
             when (side.value) {
                 Prefs.SHORTCUTS -> Shortcuts(Modifier.at(body))
-                Prefs.INFO_PANEL -> Column(Modifier.at(body)) {
-                    if (HomePart.CLOCK in parts || HomePart.WEATHER in parts) Status(stacked = body.width() < body.height() * 1.5f)
-                    if (HomePart.MEDIA in parts) NowPlayingPanel(nowPlaying)
-                }
+                Prefs.INFO_PANEL -> Widget(Prefs.panel(side.value), Modifier.at(body)) { InfoPanel(Modifier.fillMaxSize()) }
                 Prefs.NOTIFICATIONS -> NotificationList(Modifier.at(body), bars.displayId)
                 Prefs.APPS -> Box(Modifier.at(body)) {
                     LaunchedEffect(Unit) { loadApps() }
@@ -616,6 +620,115 @@ class HomeActivity : ComponentActivity() {
                 }
                 else -> SideTile(side.value, Modifier.at(body)) {
                     Thread(bars.openSplit, "slipstream-split").start()
+                }
+            }
+        }
+    }
+
+    /** [content] with an edit button for [panel]'s settings, which it edits in place. */
+    @Composable
+    private fun Widget(panel: Prefs.Panel?, modifier: Modifier, content: @Composable () -> Unit) {
+        var editing by remember(panel) { mutableStateOf(false) }
+        Box(modifier) {
+            content()
+            val settings = panel?.settings.orEmpty()
+            if (settings.isEmpty()) return@Box
+            val button = dimensionResource(R.dimen.playing_button_size)
+            Icon(
+                painterResource(io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_edit),
+                contentDescription = stringResource(R.string.edit_widget),
+                tint = Palette.textSecondary,
+                modifier = Modifier.align(Alignment.TopEnd).size(button)
+                    .tappable(CircleShape) { editing = true }
+                    .padding(dimensionResource(R.dimen.playing_button_padding)),
+            )
+            AnimatedVisibility(editing, Modifier.matchParentSize(), enter = fadeIn(), exit = fadeOut()) {
+                WidgetSettings(panel!!, Modifier.fillMaxSize()) { editing = false }
+            }
+        }
+    }
+
+    @Composable
+    private fun WidgetSettings(panel: Prefs.Panel, modifier: Modifier, onDone: () -> Unit) {
+        val context = LocalContext.current
+        // Bumped on a change, as settings are read straight from prefs.
+        var changes by remember { mutableIntStateOf(0) }
+        val gap = dimensionResource(R.dimen.status_icon_gap)
+        Column(
+            modifier.clip(CardShape).background(Color(0xE6000000)).verticalScroll(rememberScrollState())
+                .padding(dimensionResource(R.dimen.status_padding)),
+            verticalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(panel.label), Modifier.weight(1f), style = hudText(sp(R.dimen.side_button_text_size), FontWeight.SemiBold))
+                Icon(
+                    painterResource(io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_check),
+                    contentDescription = stringResource(R.string.done),
+                    tint = Palette.onAccent,
+                    modifier = Modifier.size(dimensionResource(R.dimen.playing_button_size))
+                        .background(Palette.accent, CircleShape)
+                        .tappable(CircleShape, onClick = onDone)
+                        .padding(dimensionResource(R.dimen.playing_button_padding)),
+                )
+            }
+            key(changes) {
+                for (setting in panel.settings) {
+                    when (setting) {
+                        is WidgetSetting.Toggle -> {
+                            val on = setting.on(context)
+                            SettingRow(setting.title, on) {
+                                setting.set(context, !on)
+                                changes++
+                                readParts()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun SettingRow(title: String, on: Boolean, onClick: () -> Unit) {
+        val gap = dimensionResource(R.dimen.status_icon_gap)
+        Row(
+            Modifier.fillMaxWidth().height(dimensionResource(R.dimen.side_button_height))
+                .tappable(CardShape, onClick = onClick).padding(horizontal = gap),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, Modifier.weight(1f), style = hudText(sp(R.dimen.side_button_text_size)))
+            Box(
+                Modifier.size(dimensionResource(R.dimen.side_button_icon_size)).clip(CircleShape)
+                    .background(if (on) Palette.accent else Color.Transparent)
+                    .border(2.dp, if (on) Palette.accent else Palette.textSecondary, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (on) Icon(painterResource(io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_check), null, tint = Palette.onAccent)
+            }
+        }
+    }
+
+    /** The clock, weather and media in a row when there's room, else stacked. */
+    @Composable
+    private fun InfoPanel(modifier: Modifier) {
+        BoxWithConstraints(modifier) {
+            val status = HomePart.CLOCK in parts || HomePart.WEATHER in parts
+            val stacked = maxWidth < maxHeight * 1.5f
+            if (maxWidth >= INFO_ROW_WIDTH && maxWidth > maxHeight) {
+                val padding = dimensionResource(R.dimen.status_padding)
+                Row(
+                    Modifier.fillMaxSize().padding(start = padding),
+                    horizontalArrangement = Arrangement.spacedBy(padding),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (HomePart.CLOCK in parts) Clock(Modifier.weight(1f))
+                    if (HomePart.WEATHER in parts) Weather(Alignment.Start)
+                    if (HomePart.MEDIA in parts) Box(Modifier.weight(1.5f)) { NowPlayingPanel(nowPlaying) }
+                }
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    if (status) Status(stacked = stacked)
+                    if (HomePart.MEDIA in parts) NowPlayingPanel(nowPlaying)
                 }
             }
         }
@@ -663,37 +776,6 @@ class HomeActivity : ComponentActivity() {
                 Modifier.weight(1f),
                 style = hudText(sp(R.dimen.caption_text_size)), maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-        }
-    }
-
-    /** What a side shows; picked on the phone. */
-    @Composable
-    private fun SideButton(value: String?) {
-        val pm = packageManager
-        val app = remember(value) {
-            value?.takeUnless { Prefs.isPanel(it) }?.let { runCatching { pm.getApplicationInfo(it, 0) }.getOrNull() }
-        }
-        val panel = Prefs.panel(value)
-        val label = when {
-            panel != null -> stringResource(panel.label)
-            app != null -> remember(app) { app.loadLabel(pm).toString() }
-            else -> stringResource(R.string.choose_app)
-        }
-        val gap = dimensionResource(R.dimen.status_icon_gap)
-        val icon = Modifier.size(dimensionResource(R.dimen.side_button_icon_size))
-        Row(
-            Modifier
-                .height(dimensionResource(R.dimen.side_button_height))
-                .background(Color(0x8C000000), CircleShape)
-                .padding(horizontal = gap * 1.5f),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            when {
-                app != null -> DrawableImage(remember(app) { app.loadIcon(pm) }, icon)
-                panel != null -> Icon(painterResource(panel.icon), null, icon, tint = Palette.text)
-            }
-            Spacer(Modifier.width(gap))
-            Text(label, style = hudText(sp(R.dimen.side_button_text_size)), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 

@@ -98,8 +98,6 @@ object BarWindow {
     private const val REVEALED_REFRESH_MS = 100L
     /** Over home, blurred behind. */
     const val TINT = 0.6f
-    /** Over each panel, holding its button: room for a gloved finger. */
-    private const val SIDE_HEADER_DP = 52
     /** Over each docked app, tapped to make it fullscreen. */
     private const val CAPTION_DP = 48
     private val main = Handler(Looper.getMainLooper())
@@ -132,10 +130,9 @@ object BarWindow {
             }
         }
         val dpi = ScreenStream.density(context, UnitSettings.current(context), null) / 160f
-        val header = (SIDE_HEADER_DP * dpi).roundToInt()
         val caption = (CAPTION_DP * dpi).roundToInt()
         val split = if (dashboard) {
-            HomeBars.split(area, (0 until Prefs.SIDES).map { Prefs.side(context, it) }, header, Prefs.splitLayout(context), caption)
+            HomeBars.split(area, (0 until Prefs.SIDES).map { Prefs.side(context, it) }, 0, Prefs.splitLayout(context), caption)
                 // Where a fullscreen app goes.
                 .map { if (it.full) HomeBars.Side(it.index, Rect(apps), 0, it.value, full = true) else it }
         } else {

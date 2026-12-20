@@ -11,6 +11,8 @@
     <string name="no_notifications">No notifications</string>
     <string name="dismiss">Dismiss</string>
     <string name="close">Close</string>
+    <string name="edit_widget">Edit widget</string>
+    <string name="done">Done</string>
     <string name="status_temperature">%1$d°</string>
     <string name="playing_previous">Previous</string>
     <string name="playing_toggle">Play or pause</string>

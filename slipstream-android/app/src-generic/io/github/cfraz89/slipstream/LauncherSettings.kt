@@ -72,6 +72,12 @@ import io.github.cfraz89.slipstream.launcher.HomeBars
 import io.github.cfraz89.slipstream.launcher.Prefs
 import io.github.cfraz89.slipstream.launcher.ShortcutStore
 import io.github.cfraz89.slipstream.launcher.SplitLayout
+import io.github.cfraz89.slipstream.launcher.WidgetSetting
+import androidx.compose.runtime.key
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.res.stringResource
 import io.github.cfraz89.slipstream.launcher.Wallpapers
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -83,7 +89,8 @@ fun LauncherCard(context: Context, onChange: () -> Unit) {
     Variant.homeAppToLayout(context)
     Heading("Layout")
     HeadingNote("Tap a side to change it, drag between them to resize")
-    LayoutCard(context)
+    var sides by remember { mutableStateOf(List(Prefs.SIDES) { Prefs.side(context, it) }) }
+    LayoutCard(context, sides) { sides = it }
     Heading("Wallpaper")
     SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
         WallpaperRow(context, onChange)
@@ -92,15 +99,23 @@ fun LauncherCard(context: Context, onChange: () -> Unit) {
 
 /** Home's sides to tap and resize, with its orientations along the top and left. */
 @Composable
-private fun LayoutCard(context: Context) {
+private fun LayoutCard(context: Context, sides: List<String?>, onSides: (List<String?>) -> Unit) {
     var layout by remember { mutableStateOf(Prefs.splitLayout(context)) }
-    var sides by remember { mutableStateOf(List(Prefs.SIDES) { Prefs.side(context, it) }) }
     var picking by rememberSaveable { mutableIntStateOf(0) }
+    var editing by remember { mutableStateOf<Prefs.Panel?>(null) }
+    editing?.let { panel ->
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            confirmButton = { TextButton({ editing = null }) { Text("Done") } },
+            title = { Text(stringResource(panel.label)) },
+            text = { WidgetSettingsList(context, panel) },
+        )
+    }
     val relayout = { Thread({ HomeBars.current?.relayout?.invoke() }, "slipstream-split").start() }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         val value = it.data?.getStringExtra(AppPickerActivity.EXTRA_PACKAGE) ?: return@rememberLauncherForActivityResult
         Prefs.setSide(context, picking, value)
-        sides = List(Prefs.SIDES) { i -> Prefs.side(context, i) }
+        onSides(List(Prefs.SIDES) { i -> Prefs.side(context, i) })
         relayout()
     }
     val widgets = Prefs.PANELS
@@ -111,9 +126,12 @@ private fun LayoutCard(context: Context) {
         relayout()
     }
     SectionCard(MaterialTheme.colorScheme.surfaceContainer, padding = PaddingValues(16.dp)) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val width = maxWidth - RULE - RULE_GAP
-            val height = width / SKETCH_ASPECT
+        val aspect = remember {
+            headUnitScreen(context, Profiles.currentId(context))?.let { (w, h) -> w / h.toFloat() } ?: SKETCH_ASPECT
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            val height = minOf((maxWidth - RULE - RULE_GAP) / aspect, LAYOUT_MAX_HEIGHT)
+            val width = height * aspect
             Column(verticalArrangement = Arrangement.spacedBy(RULE_GAP)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(RULE_GAP)) {
                     Orientation(UiR.drawable.ic_sl_rotate, "Auto", layout.stacked == null, Modifier.size(RULE)) {
@@ -127,7 +145,7 @@ private fun LayoutCard(context: Context) {
                     Orientation(UiR.drawable.ic_sl_split_stacked, "Vertical", layout.stacked == true, Modifier.width(RULE).height(height)) {
                         choose(layout.copy(stacked = true))
                     }
-                    LayoutPreview(layout, sides, Modifier.size(width, height), { choose(layout.copy(share = it)) }) { side ->
+                    LayoutPreview(layout, sides, Modifier.size(width, height), { choose(layout.copy(share = it)) }, { editing = it }) { side ->
                         picking = side
                         pick.launch(
                             Profiles.editing(context, Intent(context, AppPickerActivity::class.java))
@@ -176,6 +194,7 @@ private fun LayoutPreview(
     sides: List<String?>,
     modifier: Modifier,
     onResize: (Float) -> Unit,
+    onEdit: (Prefs.Panel) -> Unit,
     onPick: (Int) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -197,12 +216,18 @@ private fun LayoutPreview(
             val bounds = with(density) {
                 Modifier.offset(r.left.toDp(), r.top.toDp()).size(r.width().toDp(), r.height().toDp())
             }
-            Column(
-                bounds.clip(RoundedCornerShape(12.dp)).background(colors.secondaryContainer)
-                    .clickable { onPick(side.index) }.padding(8.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) { SideContent(side.value, labelled = r.height() >= compact && r.width() >= compact) }
+            Box(bounds.clip(RoundedCornerShape(12.dp)).background(colors.secondaryContainer).clickable { onPick(side.index) }) {
+                Column(
+                    Modifier.fillMaxSize().padding(8.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) { SideContent(side.value, labelled = r.height() >= compact && r.width() >= compact) }
+                Prefs.panel(side.value)?.takeIf { it.settings.isNotEmpty() }?.let { panel ->
+                    FilledTonalIconButton({ onEdit(panel) }, Modifier.align(Alignment.TopEnd).padding(4.dp).size(36.dp)) {
+                        Icon(painterResource(UiR.drawable.ic_sl_edit), "Edit ${stringResource(panel.label)}", Modifier.size(18.dp))
+                    }
+                }
+            }
         }
         val wide = layout.stacked?.not() ?: (w >= h)
         val length = if (wide) w else h
@@ -355,8 +380,33 @@ fun DrawScope.fill(r: Rect, color: Color) = drawRoundRect(
     color, Offset(r.left.toFloat(), r.top.toFloat()), Size(r.width().toFloat(), r.height().toFloat()), CornerRadius(sketchCorner()),
 )
 
+/** [panel]'s settings, as its edit button on home shows them. */
+@Composable
+private fun WidgetSettingsList(context: Context, panel: Prefs.Panel) {
+    // Bumped on a change, as settings are read straight from prefs.
+    var changes by remember { mutableIntStateOf(0) }
+    Column {
+        key(changes) {
+            for (setting in panel.settings) {
+                when (setting) {
+                    is WidgetSetting.Toggle -> {
+                        val on = setting.on(context)
+                        ListItem(
+                            checked = on,
+                            onCheckedChange = { setting.set(context, it); changes++ },
+                            trailingContent = { RowSwitch(on) },
+                            colors = ListItemDefaults.onCard(),
+                        ) { Text(setting.title) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** Width over height, like most head units. */
 private const val SKETCH_ASPECT = 1.8f
+private val LAYOUT_MAX_HEIGHT = 360.dp
 
 private val WALLPAPERS = listOf(
     Wallpapers.PHONE to "The phone's wallpaper",

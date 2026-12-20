@@ -71,6 +71,10 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -158,15 +162,21 @@ fun previewScreens(context: Context, id: String): List<PreviewScreen> {
 }
 
 /** Of [screens] that have streamed, the connected head unit's, else the first. */
-private fun defaultScreen(screens: List<PreviewScreen>): PreviewScreen? {
+private fun defaultScreen(screens: List<PreviewScreen>, lastUnit: String? = null): PreviewScreen? {
     val streamed = screens.filter { it.size != null }
     val connected = Profiles.activeUnitAddress()?.takeIf { PhoneRemoteActivity.connected }
-    return streamed.firstOrNull { it.address.equals(connected, ignoreCase = true) } ?: streamed.firstOrNull()
+    return listOfNotNull(connected, lastUnit).firstNotNullOfOrNull { address ->
+        streamed.firstOrNull { it.address.equals(address, ignoreCase = true) }
+    } ?: streamed.firstOrNull()
 }
+
+/** [id]'s connected or last connected head unit's screen. */
+fun headUnitScreen(context: Context, id: String): Pair<Int, Int>? =
+    defaultScreen(previewScreens(context, id), Bluetooth.lastUnit(context))?.size
 
 /** [id]'s connected or first head unit's screen, else the phone's. */
 fun previewPanel(context: Context, id: String): Pair<Int, Int> =
-    defaultScreen(previewScreens(context, id))?.size ?: panelSize(context)
+    headUnitScreen(context, id) ?: panelSize(context)
 
 /**
  * The display and phone previews side by side, each opening full screen on a tap, the display at
@@ -177,41 +187,51 @@ fun ProfilePreviews(
     context: Context,
     slipstream: Boolean,
     modifier: Modifier,
+    showDisplay: Boolean = true,
     showPhone: Boolean = true,
+    labels: Boolean = true,
     onDisplay: (Pair<Int, Int>?) -> Unit,
     onPhone: () -> Unit,
     collapse: PreviewsCollapse? = null,
-    /** Buttons in the previews' corners. */
-    displayAction: CornerAction? = null,
-    phoneAction: CornerAction? = null,
+    /** Buttons beside the previews. */
+    displayAction: PreviewAction? = null,
+    phoneAction: PreviewAction? = null,
 ) {
     val config = LocalConfiguration.current
     val phone = config.screenWidthDp.toFloat() / config.screenHeightDp
     val id = remember { Profiles.currentId(context) }
     val screens = remember { previewScreens(context, id) }
-    var screen by remember { mutableStateOf(defaultScreen(screens)) }
+    var screen by remember { mutableStateOf(defaultScreen(screens, Bluetooth.lastUnit(context))) }
     val panel = screen?.size ?: remember { panelSize(context) }
     val panelAspect = panel.first / panel.second.toFloat()
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val gap = 12.dp
-        // Sized for both, so the phone alone keeps its size.
-        val full = (maxWidth - gap) / (panelAspect + phone)
-        val collapsed = minOf(COLLAPSED, full)
         val fraction = collapse?.fraction ?: 0f
-        val height = lerp(full, collapsed, fraction)
-        val label = lerp(LABEL, 0.dp, fraction)
+        val carded = labels || displayAction != null || phoneAction != null
+        val inner = if (carded) maxWidth - CARD_PADDING * 2 else maxWidth
+        // Its short side at most half the phone's.
+        val shortest = minOf(config.screenWidthDp, config.screenHeightDp).dp / 2 / minOf(1f, panelAspect)
+        val displayFull = minOf(inner / panelAspect, shortest)
+        val phoneFull = maxWidth * PHONE_SHARE / phone
+        fun shrunk(full: Dp) = lerp(full, minOf(COLLAPSED, full), fraction)
         if (collapse != null) {
-            val range = with(LocalDensity.current) { (full + LABEL - collapsed).toPx() }
+            val shrinks = listOfNotNull(
+                (displayFull - minOf(COLLAPSED, displayFull)).takeIf { showDisplay },
+                (phoneFull - minOf(COLLAPSED, phoneFull)).takeIf { showPhone },
+            )
+            val range = with(LocalDensity.current) { shrinks.fold(0.dp) { a, b -> a + b }.toPx() }
             SideEffect { collapse.range = range }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap, androidx.compose.ui.Alignment.CenterHorizontally)) {
-            // Connected, the session keeps it current.
-            if (slipstream && !PhoneRemoteActivity.connected) RetakeOnChange(context, id, panel)
-            Labelled("Head unit", label) {
-                Box(Modifier.height(height).aspectRatio(panelAspect).clip(SHAPE).background(Color.Black).clickable {
-                    DisplayStills.cancel()
-                    onDisplay(screen?.size)
-                }) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (showDisplay) PreviewCard(if (labels) "Head unit" else null, displayAction) {
+                // Connected, the session keeps it current.
+                if (slipstream && !PhoneRemoteActivity.connected) RetakeOnChange(context, id, panel)
+                Box(
+                    Modifier.height(shrunk(displayFull)).aspectRatio(panelAspect)
+                        .clip(SHAPE).background(Color.Black).clickable {
+                            DisplayStills.cancel()
+                            onDisplay(screen?.size)
+                        },
+                ) {
                     val still = DisplayStills.cached(context, id, panel)
                     if (still != null) {
                         Image(still.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -221,18 +241,34 @@ fun ProfilePreviews(
                     if (screens.isNotEmpty()) {
                         ScreenPicker(screens, screen, Modifier.align(Alignment.TopStart).padding(6.dp)) { screen = it }
                     }
-                    displayAction?.let { CornerButton(it, Modifier.align(Alignment.BottomEnd)) }
                 }
             }
-            if (showPhone) Labelled("Phone", label) {
-                Box {
-                    PhoneThumbnail(context, Modifier.height(height).aspectRatio(phone).clip(SHAPE), onPhone)
-                    phoneAction?.let { CornerButton(it, Modifier.align(Alignment.BottomEnd)) }
-                }
+            if (showPhone) PreviewCard(if (labels) "Phone" else null, phoneAction) {
+                PhoneThumbnail(context, Modifier.height(shrunk(phoneFull)).aspectRatio(phone).clip(SHAPE), onPhone)
             }
         }
     }
 }
+
+/** [preview] centred, with [label] and [action] under it; in a card only when there are either. */
+@Composable
+private fun PreviewCard(label: String?, action: PreviewAction?, preview: @Composable () -> Unit) {
+    if (label == null && action == null) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { preview() }
+        return
+    }
+    SectionCard(MaterialTheme.colorScheme.surfaceContainer, padding = PaddingValues(CARD_PADDING)) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { preview() }
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label.orEmpty(), Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.titleMedium)
+            action?.let { ActionButton(it) }
+        }
+    }
+}
+
+/** Of the width, for the phone preview. */
+private const val PHONE_SHARE = 1 / 3f
+private val CARD_PADDING = 16.dp
 
 @Composable
 private fun AndroidAutoTile(context: Context, modifier: Modifier) {
@@ -249,16 +285,14 @@ private fun AndroidAutoTile(context: Context, modifier: Modifier) {
     }
 }
 
-class CornerAction(val icon: Int, val description: String, val onClick: () -> Unit)
+class PreviewAction(val icon: Int, val label: String, val onClick: () -> Unit)
 
 @Composable
-private fun CornerButton(action: CornerAction, modifier: Modifier) {
-    val colors = MaterialTheme.colorScheme
-    Box(
-        modifier.padding(6.dp).size(36.dp).clip(CircleShape).background(colors.primaryContainer).clickable(onClick = action.onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(painterResource(action.icon), action.description, Modifier.size(20.dp), tint = colors.onPrimaryContainer)
+private fun ActionButton(action: PreviewAction) {
+    FilledTonalButton(action.onClick, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+        Icon(painterResource(action.icon), null, Modifier.size(ButtonDefaults.IconSize))
+        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+        Text(action.label)
     }
 }
 
@@ -288,23 +322,6 @@ class PreviewsCollapse {
 }
 
 private val COLLAPSED = 128.dp
-/** A label and its gap. */
-private val LABEL = 26.dp
-
-@Composable
-private fun Labelled(label: String, height: Dp, content: @Composable () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        content()
-        Box(Modifier.height(height).clipToBounds(), contentAlignment = Alignment.BottomCenter) {
-            Text(
-                label,
-                Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
 
 /** Which of [screens] the head unit preview shows. */
 @Composable

@@ -28,8 +28,6 @@ import io.github.cfraz89.slipstream.launcher.AllAppsActivity
 import io.github.cfraz89.slipstream.launcher.HomeBars
 import io.github.cfraz89.slipstream.launcher.ShortcutStore
 import io.github.cfraz89.slipstream.launcher.Prefs as LauncherPrefs
-import java.io.File
-import java.io.IOException
 
 /** The generic build: a normal app, using its shell server for what the platform build gets as a system app. */
 object Variant {
@@ -48,21 +46,9 @@ object Variant {
     /** Constant for the shell server, which has no app context. */
     const val APP_ID = "io.github.cfraz89.slipstream"
 
-    private var logcat: java.lang.Process? = null
-
-    /** Logs to Android/data/.../files/slipstream.log*, 40 MB in all, for reading after a ride. */
     fun prepare(context: Context) {
         Profiles.global(context).edit().putBoolean("linked", false).apply()
-        val dir = context.getExternalFilesDir(null)
-        if (dir == null || logcat != null) return
-        try {
-            logcat = ProcessBuilder(
-                "logcat", "-v", "time", "-T", "1", "-f", File(dir, LOG_FILE).path,
-                "-r", "4096", "-n", "9", "*:I",
-            ).start()
-        } catch (e: IOException) {
-            Log.w(TAG, "No log file", e)
-        }
+        LogFiles.start(context)
     }
 
     fun foregroundServiceTypes() = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
@@ -124,7 +110,7 @@ object Variant {
                 if (state.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) {
                     return@postDelayed
                 }
-                logcat?.destroy()
+                LogFiles.stop()
                 Process.killProcess(Process.myPid())
             }, STOP_GRACE_MS)
         }

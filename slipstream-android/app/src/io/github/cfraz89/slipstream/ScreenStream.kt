@@ -459,7 +459,7 @@ class ScreenStream(
             var out = sample
             if (out == null) {
                 val dir = context.getExternalFilesDir(null)
-                if (dir == null) {
+                if (dir == null || !Logging.on(context)) {
                     sampled = SAMPLE_BUFFERS
                     return
                 }

@@ -61,10 +61,14 @@ object Server {
             ?: UUID.randomUUID().toString().also { prefs.edit().putString("token", it).commit() }
     }
 
+    /** Off the binder thread, for each server that arrives. */
+    var onConnected: (() -> Unit)? = null
+
     fun received(binder: IBinder) {
         service = IDisplayService.Stub.asInterface(binder)
         Log.i(TAG, "Server connected")
         arrived.countDown()
+        onConnected?.let { Thread(it, "slipstream-server-connected").start() }
     }
 
     /** Without blocking; asks for it in the background where there's none. */

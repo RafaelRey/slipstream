@@ -61,8 +61,10 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
             (1 shl 10) or // TRUSTED
             (1 shl 14) // OWN_FOCUS
 
-        /** In Downloads so users can send it without adb. */
-        const val SYSTEM_LOG = "/sdcard/Download/slipstream-system.log"
+        private const val SYSTEM_LOG_NAME = "slipstream-system.log"
+        /** Out of the user's sight; reports read it through [systemLog]. */
+        const val SYSTEM_LOG = "/data/local/tmp/$SYSTEM_LOG_NAME"
+        private const val OLD_SYSTEM_LOG = "/sdcard/Download/$SYSTEM_LOG_NAME"
         val SYSTEM_LOG_SUFFIXES = listOf("", ".1", ".2", ".3")
         const val UPDATE_APK = "/data/local/tmp/slipstream-update.apk"
 
@@ -148,9 +150,11 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     private var awake: StayAwake? = null
     private var fingers = Fingers()
     private var systemLog: Process? = null
+    /** Files of this size, or no log while zero; set by the app on connecting. */
+    private var systemLogKb = 0
 
     init {
-        startSystemLog()
+        SYSTEM_LOG_SUFFIXES.forEach { File(OLD_SYSTEM_LOG + it).delete() }
     }
 
     private val displayId get() = display?.display?.displayId
@@ -181,14 +185,36 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         }
     }
 
-    /** System logs the app can't read itself. Four 8 MB files. */
-    private fun startSystemLog() {
+    @Synchronized
+    override fun setSystemLog(on: Boolean, fileKb: Int) {
+        systemLogKb = if (on) fileKb else 0
+        startSystemLog()
+    }
+
+    @Synchronized
+    override fun clearSystemLog() {
+        stopSystemLog()
+        SYSTEM_LOG_SUFFIXES.forEach { File(SYSTEM_LOG + it).delete() }
+        startSystemLog()
+    }
+
+    override fun systemLogSize(): Long = SYSTEM_LOG_SUFFIXES.sumOf { File(SYSTEM_LOG + it).length() }
+
+    private fun stopSystemLog() {
+        systemLog?.destroy()
+        systemLog = null
         // A previous service's logcat outlives it; two writers would rotate over each other.
-        run("pkill", "-f", SYSTEM_LOG)
+        run("pkill", "-f", SYSTEM_LOG_NAME)
+    }
+
+    /** System logs the app can't read itself, in [SYSTEM_LOG_SUFFIXES]' files of [systemLogKb]. */
+    private fun startSystemLog() {
+        stopSystemLog()
+        if (systemLogKb <= 0) return
         try {
             val command = listOf(
                 "logcat", "-b", "main,system,crash", "-v", "time", "-T", "1",
-                "-f", SYSTEM_LOG, "-r", "8192", "-n", "3", "*:W",
+                "-f", SYSTEM_LOG, "-r", systemLogKb.toString(), "-n", (SYSTEM_LOG_SUFFIXES.size - 1).toString(), "*:W",
             ) + SYSTEM_LOG_TAGS.map { "$it:I" }
             systemLog = ProcessBuilder(command).start()
         } catch (e: IOException) {

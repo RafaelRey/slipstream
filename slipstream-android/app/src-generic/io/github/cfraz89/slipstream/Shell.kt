@@ -288,6 +288,31 @@ object Shell {
         }
     }
 
+    fun setSystemLog(on: Boolean, fileKb: Int) = withService(Unit) { s ->
+        try {
+            s.setSystemLog(on, fileKb)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Couldn't set the system log", e)
+        }
+    }
+
+    fun clearSystemLog() = withService(Unit) { s ->
+        try {
+            s.clearSystemLog()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Couldn't clear the system log", e)
+        }
+    }
+
+    /** Zero without the server. */
+    fun systemLogSize(): Long = withService(0L) { s ->
+        try {
+            s.systemLogSize()
+        } catch (e: RuntimeException) {
+            0L
+        }
+    }
+
     /** False without the server. */
     fun forceStop(pkg: String): Boolean = withService(false) { s ->
         try {

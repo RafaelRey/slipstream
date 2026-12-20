@@ -61,6 +61,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import android.text.format.Formatter
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -139,6 +142,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         private const val DEVICE = "device/{$ARG_ID}"
         private const val PROFILE = "profile/{$ARG_ID}"
         private const val MENU = "menu"
+        private const val LOGGING = "logging"
         /** A profile id to open straight into; back then closes settings. */
         const val EXTRA_PROFILE = "io.github.cfraz89.slipstream.settings.PROFILE"
         /** Likewise a head unit's address. */
@@ -284,6 +288,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
             },
         ) {
             composable(TABS) { Tabs(scrolls) }
+            composable(LOGGING) { LoggingScreen() }
             composable(
                 DEVICE,
                 listOf(
@@ -738,6 +743,12 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
             leadingContent = { GlyphBadge(R.drawable.ic_sl_bug) },
             supportingContent = { Text("Send details and logs of an issue") },
         ) { Text("Report an issue") }
+        ListItem(
+            onClick = { nav?.navigate(LOGGING) },
+            leadingContent = { GlyphBadge(R.drawable.ic_sl_logs) },
+            supportingContent = { Text(if (Logging.on(context)) "On, up to ${Logging.maxMb(context)} MB" else "Off") },
+            trailingContent = { Chevron() },
+        ) { Text("Logging") }
         if (Reports.configured(context)) {
             val reports = Profiles.global(context).getBoolean(Reports.PREF, true)
             ListItem(
@@ -751,6 +762,80 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 supportingContent = { Text("Forward crash reports to Sentry") },
                 trailingContent = { RowSwitch(reports) },
             ) { Text("Send crash reports") }
+        }
+    }
+
+    @Composable
+    private fun LoggingScreen() {
+        val context = this
+        val card = MaterialTheme.colorScheme.surfaceContainer
+        var used by remember { mutableStateOf<Long?>(null) }
+        var measured by remember { mutableIntStateOf(0) }
+        var confirming by remember { mutableStateOf(false) }
+        LaunchedEffect(measured) { used = withContext(Dispatchers.IO) { LogFiles.size(context) } }
+        /** Applied off the main thread: the system log is the shell server's. */
+        fun inBackground(work: () -> Unit) {
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { work() }
+                measured++
+            }
+        }
+        fun change(save: () -> Unit) {
+            save()
+            revision++
+            inBackground { LogFiles.apply(context) }
+        }
+        key(revision) {
+            val on = Logging.on(context)
+            Page({ TopBar("Logging", ::back) }, rememberScrollState()) {
+                TabNote("Logs stay on this phone, and go with issue reports you send.")
+                SectionCard(card) {
+                    ListItem(
+                        checked = on,
+                        onCheckedChange = { change { Logging.setOn(context, it) } },
+                        leadingContent = { GlyphBadge(R.drawable.ic_sl_logs) },
+                        trailingContent = { RowSwitch(on) },
+                        colors = ListItemDefaults.onCard(),
+                    ) { Text("Keep logs") }
+                    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
+                        Text(
+                            "Max size",
+                            Modifier.padding(bottom = 8.dp),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (on) 1f else 0.38f),
+                        )
+                        ConnectedChoice(
+                            Logging.SIZES_MB, Logging.maxMb(context), { mb -> change { Logging.setMaxMb(context, mb) } },
+                            Modifier.fillMaxWidth(),
+                            fill = true,
+                            enabled = { on },
+                        ) { Text("$it MB") }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                SectionCard(card) {
+                    ListItem(
+                        onClick = { confirming = true },
+                        leadingContent = { GlyphBadge(R.drawable.ic_sl_delete) },
+                        supportingContent = { Text(used?.let { "${Formatter.formatShortFileSize(context, it)} used" } ?: "Measuring…") },
+                        colors = ListItemDefaults.onCard(),
+                    ) { Text("Clear logs") }
+                }
+            }
+        }
+        if (confirming) {
+            AlertDialog(
+                onDismissRequest = { confirming = false },
+                title = { Text("Clear logs?") },
+                text = { Text("Issue reports will only cover what happens from now on.") },
+                confirmButton = {
+                    TextButton({
+                        confirming = false
+                        inBackground { LogFiles.clear(context) }
+                    }) { Text("Clear") }
+                },
+                dismissButton = { TextButton({ confirming = false }) { Text("Cancel") } },
+            )
         }
     }
 

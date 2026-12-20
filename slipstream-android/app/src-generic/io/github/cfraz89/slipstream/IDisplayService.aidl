@@ -103,6 +103,15 @@ interface IDisplayService {
     /** Force-stops {@code pkg}. */
     void forceStop(String pkg) = 47;
 
+    /** Starts or stops the system log, in files of {@code fileKb}. */
+    void setSystemLog(boolean on, int fileKb) = 48;
+
+    /** Deletes the system log, carrying on with its settings. */
+    void clearSystemLog() = 49;
+
+    /** The system log's bytes. */
+    long systemLogSize() = 50;
+
     /** Packages of the display's app tasks, top first; Slipstream's own are left out. */
     String[] recentApps() = 41;
 

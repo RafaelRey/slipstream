@@ -24,6 +24,7 @@ import android.window.OnBackInvokedDispatcher
 import android.app.ActivityOptions
 import android.graphics.drawable.GradientDrawable
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import android.view.Gravity
 import android.view.WindowManager
@@ -56,6 +57,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.background
@@ -113,6 +115,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -131,8 +134,27 @@ class HomeActivity : ComponentActivity() {
         const val STATE_DRAWER = "drawer"
         const val WEATHER_REFRESH_MS = 15 * 60 * 1000L
         const val PARTS_REFRESH_MS = 2_000L
-        /** The info panel puts its modules in a row from this wide. */
-        val INFO_ROW_WIDTH = 600.dp
+        /** The overview puts its modules in a row from this wide, while shorter than [OVERVIEW_ROW_MAX_HEIGHT]. */
+        val OVERVIEW_ROW_WIDTH = 480.dp
+        val OVERVIEW_ROW_MAX_HEIGHT = 200.dp
+        /** Narrower, its weather goes under the clock. */
+        val OVERVIEW_STACK_WIDTH = 280.dp
+        /** It's at full size from this wide and tall, scaling down to [MIN_SCALE] below. */
+        val OVERVIEW_FULL_WIDTH = 360.dp
+        val OVERVIEW_FULL_HEIGHT = 220.dp
+        /** The least widgets scale to. */
+        const val MIN_SCALE = 0.55f
+        /** A caption line, at full size. */
+        val OVERVIEW_LINE = 22.dp
+        val OVERVIEW_MEDIA_HEIGHT = 52.dp
+        /** The smallest the time or temperature is shown. */
+        val OVERVIEW_MIN_TEXT = 24.dp
+        /** Of a line's height, its text. */
+        const val FIT = 0.85f
+        /** Shorter, notifications scroll across. */
+        val NOTIFICATIONS_ACROSS_HEIGHT = 180.dp
+        /** A notification card at full size. */
+        val NOTIFICATIONS_FULL_WIDTH = 320.dp
         const val DRAWER_MS = 280
         const val FLATTEN_MS = 250
         /** The navbar's tint over the wallpaper's darkest gradient stop. */
@@ -612,7 +634,7 @@ class HomeActivity : ComponentActivity() {
             }
             when (side.value) {
                 Prefs.SHORTCUTS -> Shortcuts(Modifier.at(body))
-                Prefs.INFO_PANEL -> Widget(Prefs.panel(side.value), Modifier.at(body)) { InfoPanel(Modifier.fillMaxSize()) }
+                Prefs.OVERVIEW -> Overview(Modifier.at(body))
                 Prefs.NOTIFICATIONS -> NotificationList(Modifier.at(body), bars.displayId)
                 Prefs.APPS -> Box(Modifier.at(body)) {
                     LaunchedEffect(Unit) { loadApps() }
@@ -625,110 +647,59 @@ class HomeActivity : ComponentActivity() {
         }
     }
 
-    /** [content] with an edit button for [panel]'s settings, which it edits in place. */
+    /** Clock, weather and media in a row when wide and short, else media under the rest; shrinking, then shedding parts. */
     @Composable
-    private fun Widget(panel: Prefs.Panel?, modifier: Modifier, content: @Composable () -> Unit) {
-        var editing by remember(panel) { mutableStateOf(false) }
-        Box(modifier) {
-            content()
-            val settings = panel?.settings.orEmpty()
-            if (settings.isEmpty()) return@Box
-            val button = dimensionResource(R.dimen.playing_button_size)
-            Icon(
-                painterResource(io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_edit),
-                contentDescription = stringResource(R.string.edit_widget),
-                tint = Palette.textSecondary,
-                modifier = Modifier.align(Alignment.TopEnd).size(button)
-                    .tappable(CircleShape) { editing = true }
-                    .padding(dimensionResource(R.dimen.playing_button_padding)),
-            )
-            AnimatedVisibility(editing, Modifier.matchParentSize(), enter = fadeIn(), exit = fadeOut()) {
-                WidgetSettings(panel!!, Modifier.fillMaxSize()) { editing = false }
-            }
-        }
-    }
-
-    @Composable
-    private fun WidgetSettings(panel: Prefs.Panel, modifier: Modifier, onDone: () -> Unit) {
-        val context = LocalContext.current
-        // Bumped on a change, as settings are read straight from prefs.
-        var changes by remember { mutableIntStateOf(0) }
-        val gap = dimensionResource(R.dimen.status_icon_gap)
-        Column(
-            modifier.clip(CardShape).background(Color(0xE6000000)).verticalScroll(rememberScrollState())
-                .padding(dimensionResource(R.dimen.status_padding)),
-            verticalArrangement = Arrangement.spacedBy(gap),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(panel.label), Modifier.weight(1f), style = hudText(sp(R.dimen.side_button_text_size), FontWeight.SemiBold))
-                Icon(
-                    painterResource(io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_check),
-                    contentDescription = stringResource(R.string.done),
-                    tint = Palette.onAccent,
-                    modifier = Modifier.size(dimensionResource(R.dimen.playing_button_size))
-                        .background(Palette.accent, CircleShape)
-                        .tappable(CircleShape, onClick = onDone)
-                        .padding(dimensionResource(R.dimen.playing_button_padding)),
-                )
-            }
-            key(changes) {
-                for (setting in panel.settings) {
-                    when (setting) {
-                        is WidgetSetting.Toggle -> {
-                            val on = setting.on(context)
-                            SettingRow(setting.title, on) {
-                                setting.set(context, !on)
-                                changes++
-                                readParts()
-                            }
+    private fun Overview(modifier: Modifier) {
+        BoxWithConstraints(modifier.clipToBounds()) {
+            val scale = minOf(maxWidth / OVERVIEW_FULL_WIDTH, maxHeight / OVERVIEW_FULL_HEIGHT).coerceIn(MIN_SCALE, 1f)
+            val pad = dimensionResource(R.dimen.status_padding) * scale
+            val gap = dimensionResource(R.dimen.status_icon_gap) * scale
+            val w = maxWidth - pad * 2
+            val h = maxHeight - pad * 2
+            val full = dimensionResource(R.dimen.status_clock_height) * scale
+            val line = OVERVIEW_LINE * scale
+            val clock = HomePart.CLOCK in parts
+            val media = HomePart.MEDIA in parts && nowPlaying.track != null
+            var showWeather = HomePart.WEATHER in parts && weather != null
+            Box(Modifier.fillMaxSize().padding(pad)) {
+                if (w >= OVERVIEW_ROW_WIDTH && h < OVERVIEW_ROW_MAX_HEIGHT) {
+                    val details = h >= full + line
+                    val height = minOf(full, h - if (details) line else 0.dp)
+                    Row(
+                        Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(pad),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (clock) Clock(Modifier.weight(1f), height, details, scale)
+                        if (showWeather) Weather(Alignment.Start, height, details, scale)
+                        if (media) NowPlayingRow(nowPlaying, Modifier.weight(1.5f), scale)
+                    }
+                    return@Box
+                }
+                val avail = h - if (media) OVERVIEW_MEDIA_HEIGHT * scale + gap else 0.dp
+                // Side by side unless too narrow; stacked, they need twice the height.
+                var stacked = clock && showWeather && w < OVERVIEW_STACK_WIDTH
+                if (stacked && (avail - gap) / 2 < OVERVIEW_MIN_TEXT) {
+                    showWeather = false
+                    stacked = false
+                }
+                val rows = if (stacked) 2 else 1
+                val details = (avail - gap * (rows - 1)) / rows >= OVERVIEW_MIN_TEXT + line
+                val height = minOf(full, (avail - gap * (rows - 1)) / rows - if (details) line else 0.dp)
+                val status = (clock || showWeather) && height >= OVERVIEW_MIN_TEXT
+                Column(Modifier.fillMaxSize()) {
+                    if (status && stacked) {
+                        Clock(Modifier.fillMaxWidth(), height, details, scale)
+                        Spacer(Modifier.height(gap))
+                        Weather(Alignment.Start, height, details, scale)
+                    } else if (status) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (clock) Clock(Modifier.weight(1f), height, details, scale) else Spacer(Modifier.weight(1f))
+                            if (showWeather) Weather(Alignment.End, height, details, scale)
                         }
                     }
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun SettingRow(title: String, on: Boolean, onClick: () -> Unit) {
-        val gap = dimensionResource(R.dimen.status_icon_gap)
-        Row(
-            Modifier.fillMaxWidth().height(dimensionResource(R.dimen.side_button_height))
-                .tappable(CardShape, onClick = onClick).padding(horizontal = gap),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(title, Modifier.weight(1f), style = hudText(sp(R.dimen.side_button_text_size)))
-            Box(
-                Modifier.size(dimensionResource(R.dimen.side_button_icon_size)).clip(CircleShape)
-                    .background(if (on) Palette.accent else Color.Transparent)
-                    .border(2.dp, if (on) Palette.accent else Palette.textSecondary, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (on) Icon(painterResource(io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_check), null, tint = Palette.onAccent)
-            }
-        }
-    }
-
-    /** The clock, weather and media in a row when there's room, else stacked. */
-    @Composable
-    private fun InfoPanel(modifier: Modifier) {
-        BoxWithConstraints(modifier) {
-            val status = HomePart.CLOCK in parts || HomePart.WEATHER in parts
-            val stacked = maxWidth < maxHeight * 1.5f
-            if (maxWidth >= INFO_ROW_WIDTH && maxWidth > maxHeight) {
-                val padding = dimensionResource(R.dimen.status_padding)
-                Row(
-                    Modifier.fillMaxSize().padding(start = padding),
-                    horizontalArrangement = Arrangement.spacedBy(padding),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (HomePart.CLOCK in parts) Clock(Modifier.weight(1f))
-                    if (HomePart.WEATHER in parts) Weather(Alignment.Start)
-                    if (HomePart.MEDIA in parts) Box(Modifier.weight(1.5f)) { NowPlayingPanel(nowPlaying) }
-                }
-            } else {
-                Column(Modifier.fillMaxSize()) {
-                    if (status) Status(stacked = stacked)
-                    if (HomePart.MEDIA in parts) NowPlayingPanel(nowPlaying)
+                    Spacer(Modifier.weight(1f))
+                    if (media) NowPlayingRow(nowPlaying, Modifier.fillMaxWidth(), scale)
                 }
             }
         }
@@ -788,43 +759,63 @@ class HomeActivity : ComponentActivity() {
             }
             return
         }
-        val gap = dimensionResource(R.dimen.status_icon_gap)
-        LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
-            items(items, key = { it.key }) { item ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(CardShape)
-                        .background(Color(0x59000000))
-                        .tappable(CardShape) { open(item, displayId) }
-                        .padding(gap),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    item.icon?.let { DrawableImage(it, Modifier.size(dimensionResource(R.dimen.notification_icon_size))) }
-                    Spacer(Modifier.width(gap))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            item.title, style = hudText(sp(R.dimen.notification_title_size), FontWeight.SemiBold),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        if (item.text.isNotEmpty()) {
-                            Text(
-                                item.text, style = hudText(sp(R.dimen.notification_text_size), color = Palette.textSecondary),
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+        BoxWithConstraints(modifier) {
+            // Short, the cards go side by side and scroll across; each scaled to the space.
+            val across = maxHeight < NOTIFICATIONS_ACROSS_HEIGHT
+            val scale = (if (across) maxHeight / NOTIFICATIONS_ACROSS_HEIGHT else maxWidth / NOTIFICATIONS_FULL_WIDTH)
+                .coerceIn(MIN_SCALE, 1f)
+            val gap = dimensionResource(R.dimen.status_icon_gap) * scale
+            if (across) {
+                val width = minOf(maxWidth * 0.85f, NOTIFICATIONS_FULL_WIDTH * scale)
+                LazyRow(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    items(items, key = { it.key }) { item ->
+                        NotificationCard(item, displayId, Modifier.width(width).fillMaxHeight(), scale)
                     }
-                    Icon(
-                        painterResource(io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_close),
-                        contentDescription = stringResource(R.string.dismiss),
-                        tint = Palette.text,
-                        modifier = Modifier
-                            .size(dimensionResource(R.dimen.taskbar_button_size))
-                            .tappable(CircleShape) { Notifications.dismiss(item) }
-                            .padding(dimensionResource(R.dimen.icon_button_padding)),
+                }
+            } else {
+                LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
+                    items(items, key = { it.key }) { item ->
+                        NotificationCard(item, displayId, Modifier.fillMaxWidth(), scale)
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun NotificationCard(item: Notifications.Item, displayId: Int, modifier: Modifier, scale: Float) {
+        val gap = dimensionResource(R.dimen.status_icon_gap) * scale
+        Row(
+            modifier
+                .clip(CardShape)
+                .background(Color(0x59000000))
+                .tappable(CardShape) { open(item, displayId) }
+                .padding(gap),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            item.icon?.let { DrawableImage(it, Modifier.size(dimensionResource(R.dimen.notification_icon_size) * scale)) }
+            Spacer(Modifier.width(gap))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    item.title, style = hudText(sp(R.dimen.notification_title_size) * scale, FontWeight.SemiBold),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (item.text.isNotEmpty()) {
+                    Text(
+                        item.text, style = hudText(sp(R.dimen.notification_text_size) * scale, color = Palette.textSecondary),
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
+            Icon(
+                painterResource(io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_close),
+                contentDescription = stringResource(R.string.dismiss),
+                tint = Palette.text,
+                modifier = Modifier
+                    .size(maxOf(dimensionResource(R.dimen.taskbar_button_size) * scale, 40.dp))
+                    .tappable(CircleShape) { Notifications.dismiss(item) }
+                    .padding(dimensionResource(R.dimen.icon_button_padding) * scale),
+            )
         }
     }
 
@@ -932,8 +923,14 @@ class HomeActivity : ComponentActivity() {
         }
     }
 
+    /** The time fitted to [height] and the width, with the [date] under it. */
     @Composable
-    private fun Clock(modifier: Modifier) {
+    private fun Clock(
+        modifier: Modifier,
+        height: Dp = dimensionResource(R.dimen.status_clock_height),
+        date: Boolean = true,
+        scale: Float = 1f,
+    ) {
         val now = rememberMinute()
         val context = LocalContext.current
         val locale = Locale.getDefault()
@@ -943,55 +940,65 @@ class HomeActivity : ComponentActivity() {
             ),
             locale,
         ).format(Date(now))
-        val date = SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, "EEEEdMMMM"), locale)
+        val day = SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, "EEEEdMMMM"), locale)
             .format(Date(now))
+        // The full size where there's room, down to fit [height].
+        val max = minOf(sp(R.dimen.status_clock_max).value, with(LocalDensity.current) { (height * FIT).toSp().value })
+        val min = minOf(sp(R.dimen.status_clock_min).value, max)
         Column(modifier) {
             BasicText(
                 time,
-                style = hudText(sp(R.dimen.status_clock_max), FontWeight.SemiBold),
+                style = hudText(max.sp, FontWeight.SemiBold),
                 maxLines = 1,
-                autoSize = TextAutoSize.StepBased(
-                    sp(R.dimen.status_clock_min),
-                    sp(R.dimen.status_clock_max),
-                ),
+                autoSize = TextAutoSize.StepBased(min.sp, max.sp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(dimensionResource(R.dimen.status_clock_height))
+                    .height(height)
                     .wrapContentHeight(Alignment.CenterVertically),
             )
-            Text(
-                date.uppercase(locale),
-                style = hudCaption(),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (date) {
+                Text(
+                    day.uppercase(locale),
+                    style = hudCaption(scale),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 
+    /** The temperature fitted to [height], with the [sky] under it. */
     @Composable
-    private fun Weather(alignment: Alignment.Horizontal) {
+    private fun Weather(
+        alignment: Alignment.Horizontal,
+        height: Dp = dimensionResource(R.dimen.status_clock_height),
+        sky: Boolean = true,
+        captionScale: Float = 1f,
+    ) {
         val locale = Locale.getDefault()
+        val scale = (height / dimensionResource(R.dimen.status_clock_height)).coerceAtMost(1f)
         Column(horizontalAlignment = alignment) {
             weather?.let { now ->
                 Row(
-                    Modifier.height(dimensionResource(R.dimen.status_clock_height)),
+                    Modifier.height(height),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
                         painterResource(now.icon),
                         contentDescription = null,
                         tint = Palette.accent,
-                        modifier = Modifier.size(dimensionResource(R.dimen.status_icon_size)),
+                        modifier = Modifier.size(dimensionResource(R.dimen.status_icon_size) * scale),
                     )
-                    Spacer(Modifier.width(dimensionResource(R.dimen.status_icon_gap)))
+                    Spacer(Modifier.width(dimensionResource(R.dimen.status_icon_gap) * scale))
                     Text(
                         stringResource(R.string.status_temperature, now.temperature),
-                        style = hudText(sp(R.dimen.status_temperature_size), FontWeight.SemiBold),
+                        style = hudText(sp(R.dimen.status_temperature_size) * scale, FontWeight.SemiBold),
+                        maxLines = 1,
                     )
                 }
             }
-            val sky = weather?.sky.orEmpty()
-            if (sky.isNotEmpty()) Text(sky.uppercase(locale), style = hudCaption(), maxLines = 1)
+            val shown = weather?.sky.orEmpty()
+            if (sky && shown.isNotEmpty()) Text(shown.uppercase(locale), style = hudCaption(captionScale), maxLines = 1)
         }
     }
 

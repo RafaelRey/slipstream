@@ -146,8 +146,8 @@ object Variant {
 
     fun disconnect(device: BluetoothDevice) {}
 
-    /** [busy]: connecting to or connected to a CarPlay unit. */
-    fun carPlayBusy(context: Context, busy: Boolean) = AndroidAutoSwitch.update(context, busy)
+    /** [unit]: connecting to or connected to it over CarPlay; null when neither. */
+    fun carPlayBusy(context: Context, unit: String?) = AndroidAutoSwitch.update(context, unit)
 
     /** Prompts the unit to offer a fresh iAP channel by reconnecting it. */
     fun renewLink(device: BluetoothDevice) = Shell.reconnectDevice(device.address)

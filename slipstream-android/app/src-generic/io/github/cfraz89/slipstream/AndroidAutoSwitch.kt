@@ -8,50 +8,50 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * Where [suppressing], cuts Android Auto off Bluetooth during a CarPlay connection: its wireless
- * channel to a unit that offers both holds the unit off iAP.
+ * Cuts Android Auto off Bluetooth during a CarPlay connection to a unit that [Devices.suppressesAndroidAuto]:
+ * its wireless channel to a unit that offers both holds the unit off iAP.
  */
 object AndroidAutoSwitch {
-    private const val PREF = "android_auto_suppress"
     private const val OP = "BLUETOOTH_CONNECT"
     /** Elapsed realtime, which survives the app restarting. */
     private const val BUSY_AT = "android_auto_busy_at"
+    private const val BUSY_UNIT = "android_auto_busy_unit"
     /** Held past the link dropping, which a reset or retry does briefly. */
     private const val LINGER_MS = 60_000L
 
     private val worker = Executors.newSingleThreadScheduledExecutor()
     @Volatile private var applied: Boolean? = null
-    @Volatile private var busy = false
+    @Volatile private var busyUnit: String? = null
     @Volatile private var busyAt = 0L
+    /** The last [busyUnit], held through the linger. */
+    @Volatile private var lastUnit: String? = null
     @Volatile private var release: ScheduledFuture<*>? = null
 
-    fun suppressing(context: Context) = Profiles.global(context).getBoolean(PREF, true)
+    fun refresh(context: Context) = update(context, busyUnit)
 
-    fun setSuppressing(context: Context, on: Boolean) {
-        Profiles.global(context).edit().putBoolean(PREF, on).apply()
-        refresh(context)
-    }
-
-    fun refresh(context: Context) = update(context, busy)
-
-    /** [busy]: connecting to or connected to a CarPlay unit. */
-    fun update(context: Context, busy: Boolean) {
+    /** [unit]: connecting to or connected to it over CarPlay; null when neither. */
+    fun update(context: Context, unit: String?) {
         val now = SystemClock.elapsedRealtime()
         val prefs = Profiles.global(context)
         // Kept, so a restarted app still holds Android Auto off while the unit reconnects.
-        if (busyAt == 0L) busyAt = prefs.getLong(BUSY_AT, 0L).takeIf { it <= now } ?: 0L
-        if (busy) {
-            busyAt = now
-            prefs.edit().putLong(BUSY_AT, now).apply()
+        if (busyAt == 0L) {
+            busyAt = prefs.getLong(BUSY_AT, 0L).takeIf { it <= now } ?: 0L
+            lastUnit = prefs.getString(BUSY_UNIT, null)
         }
-        this.busy = busy
+        if (unit != null) {
+            busyAt = now
+            lastUnit = unit
+            prefs.edit().putLong(BUSY_AT, now).putString(BUSY_UNIT, unit).apply()
+        }
+        busyUnit = unit
+        val busy = unit != null
         if (!AndroidAuto.installed(context)) return
         val lingering = !busy && busyAt != 0L && now - busyAt < LINGER_MS
         if (lingering && release?.isDone != false) {
             val app = context.applicationContext
             release = worker.schedule({ refresh(app) }, LINGER_MS - (now - busyAt), TimeUnit.MILLISECONDS)
         }
-        val on = !SlipstreamMode.isOn(context) || !(busy || lingering) || !suppressing(context)
+        val on = !SlipstreamMode.isOn(context) || !(busy || lingering) || !Devices.suppressesAndroidAuto(context, lastUnit)
         if (on == applied) return
         applied = on
         worker.execute {

@@ -450,7 +450,6 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                             ModeCard()
                             Previews(profile.id, null, Modifier.padding(vertical = 8.dp))
                             if (!isDefault) ProfileIdentity(this@SettingsActivity, profile, onRenamed = { title = it })
-                            ProfileMenu()
                         }
                     }
                     for (s in Section.entries) composable(s.name) { MenuPage(id) { _, _ -> SectionContent(s) } }
@@ -470,13 +469,6 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 } }
             }
         }
-    }
-
-    @Composable
-    private fun ProfileMenu() {
-        if (!SlipstreamMode.isOn(this) || !AndroidAuto.installed(this)) return
-        Heading("Settings")
-        SectionCard(MaterialTheme.colorScheme.surfaceContainer) { AndroidAutoSuppressRow() }
     }
 
     @Composable
@@ -688,54 +680,6 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                     colors = ListItemDefaults.onCard(),
                 ) { Text(part.title) }
             }
-        }
-    }
-
-    @Composable
-    private fun androidAutoIcon() = remember {
-        try {
-            packageManager.getApplicationIcon(AndroidAuto.PACKAGE)
-        } catch (e: PackageManager.NameNotFoundException) {
-            null
-        }
-    }
-
-    @Composable
-    private fun AndroidAutoSuppressRow() {
-        val icon = androidAutoIcon()
-        val on = AndroidAutoSwitch.suppressing(this)
-        var explaining by remember { mutableStateOf(false) }
-        ListItem(
-            checked = on,
-            onCheckedChange = {
-                AndroidAutoSwitch.setSuppressing(this, it)
-                revision++
-            },
-            leadingContent = { PictureBadge(icon) },
-            supportingContent = { Text("Disable Android Auto during connection") },
-            trailingContent = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { explaining = true }) {
-                        Icon(painterResource(R.drawable.ic_sl_info), "Why")
-                    }
-                    RowSwitch(on)
-                }
-            },
-            colors = ListItemDefaults.onCard(),
-        ) { Text("Suppress Android Auto") }
-        if (explaining) {
-            AlertDialog(
-                onDismissRequest = { explaining = false },
-                title = { Text("Suppress Android Auto") },
-                text = {
-                    Text(
-                        "Head units that support both CarPlay and Android Auto can latch onto Android Auto " +
-                            "and stop offering CarPlay. Turning Android Auto off while Slipstream connects keeps " +
-                            "CarPlay connecting reliably. It's turned back on once the connection ends.",
-                    )
-                },
-                confirmButton = { TextButton(onClick = { explaining = false }) { Text("Close") } },
-            )
         }
     }
 

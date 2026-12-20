@@ -165,7 +165,7 @@ object Variant {
     /** Paging makes it unnecessary. */
     fun renewLink(device: BluetoothDevice) = false
 
-    fun carPlayBusy(context: Context, busy: Boolean) {}
+    fun carPlayBusy(context: Context, unit: String?) {}
 
     fun bluetoothAddress(context: Context, adapter: BluetoothAdapter): String? = adapter.address
 

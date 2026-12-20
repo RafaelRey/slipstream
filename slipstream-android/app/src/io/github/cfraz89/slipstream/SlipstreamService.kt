@@ -147,7 +147,7 @@ class SlipstreamService : Service() {
                 }
                 if (held()) return@setOnUnitLinked
                 // Before Android Auto's wireless setup takes a channel to it.
-                Variant.carPlayBusy(this, true)
+                Variant.carPlayBusy(this, unit.address)
                 gaveUpOn = null
                 waitingSince = now()
                 offerWait = OFFER_WAIT_MS
@@ -204,8 +204,8 @@ class SlipstreamService : Service() {
             OFFER_ID,
             Notification.Builder(this, OFFER_CHANNEL)
                 .setSmallIcon(Variant.NOTIFICATION_ICON)
-                .setContentTitle("${shown(unit)} available")
-                .setContentText("Tap to enable and connect")
+                .setContentTitle("${shown(unit)} (Disabled)")
+                .setContentText("Tap to connect")
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
                 .setContentIntent(enable)
@@ -396,8 +396,9 @@ class SlipstreamService : Service() {
             val unit = bluetooth.headUnit()
             Variant.carPlayBusy(
                 this@SlipstreamService,
-                session != null ||
-                    (unit != null && bluetooth.isLinked(unit) && Profiles.accepts(this@SlipstreamService, unit.address)),
+                unit?.address?.takeIf {
+                    session != null || (bluetooth.isLinked(unit) && Profiles.accepts(this@SlipstreamService, it))
+                },
             )
             if (session != null) return
             // Linked before the service started, or still linked after a disconnect.
@@ -594,7 +595,7 @@ class SlipstreamService : Service() {
             if (stopping != null) Profiles.disconnected(this)
             stopping?.stop()
             bluetooth.stop()
-            Variant.carPlayBusy(this, false)
+            Variant.carPlayBusy(this, null)
             wifi.leave()
             // After the WiFi is released.
             Variant.onServiceDestroyed(this)

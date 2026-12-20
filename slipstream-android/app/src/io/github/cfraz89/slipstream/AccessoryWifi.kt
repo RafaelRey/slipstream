@@ -80,6 +80,7 @@ class AccessoryWifi(context: Context, private val handler: Handler) {
     private val wifi = context.getSystemService(WifiManager::class.java)
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private var multicast: WifiManager.MulticastLock? = null
+    private var locks = emptyList<WifiManager.WifiLock>()
     private var callback: ConnectivityManager.NetworkCallback? = null
     private var pending: Result? = null
     private var primarySsid: String? = null
@@ -168,6 +169,11 @@ class AccessoryWifi(context: Context, private val handler: Handler) {
         if (!hasUsableAddress(link)) return
         connectivity.bindProcessToNetwork(network)
         multicast = wifi.createMulticastLock("slipstream").also { it.acquire() }
+        // No power save while streaming: low latency needs the screen on, high performance doesn't.
+        @Suppress("DEPRECATION")
+        locks = listOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF).map { mode ->
+            wifi.createWifiLock(mode, "slipstream").apply { setReferenceCounted(false); acquire() }
+        }
         answer(iface, mac(iface, caps.transportInfo as? WifiInfo))
     }
 
@@ -189,6 +195,8 @@ class AccessoryWifi(context: Context, private val handler: Handler) {
         connectivity.bindProcessToNetwork(null)
         multicast?.release()
         multicast = null
+        locks.forEach { it.release() }
+        locks = emptyList()
         callback?.let { connectivity.unregisterNetworkCallback(it) }
         callback = null
         primarySsid?.let { ssid ->

@@ -90,8 +90,8 @@ fun hudText(size: TextUnit, weight: FontWeight = FontWeight.Medium, color: Color
     )
 
 @Composable
-fun hudCaption(): TextStyle =
-    hudText(sp(R.dimen.status_detail_size), color = Palette.textSecondary)
+fun hudCaption(scale: Float = 1f): TextStyle =
+    hudText(sp(R.dimen.status_detail_size) * scale, color = Palette.textSecondary)
         .copy(letterSpacing = 0.12.em)
 
 @Composable

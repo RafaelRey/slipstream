@@ -2,6 +2,8 @@ package io.github.cfraz89.slipstream
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import io.github.cfraz89.slipstream.aa.AndroidAuto
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -241,8 +244,93 @@ fun DeviceSettings(
             SectionCard(MaterialTheme.colorScheme.surfaceContainer) { DeviceDisplay(context, device) }
         }
         SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
+            AndroidAutoRows(context, device, onChange)
+        }
+        SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
             SwitchgearRow(context, device)
         }
+    }
+}
+
+@Composable
+private fun AndroidAutoRows(context: Context, device: KnownDevice, onChange: () -> Unit) {
+    val icon = remember {
+        try {
+            context.packageManager.getApplicationIcon(AndroidAuto.PACKAGE)
+        } catch (e: PackageManager.NameNotFoundException) {
+            null
+        }
+    }
+    val supports = device.androidAuto == true
+    val suppressing = supports && device.suppressAndroidAuto
+    var explaining by remember { mutableStateOf(false) }
+    ListItem(
+        checked = supports,
+        onCheckedChange = {
+            Devices.edit(context, device.address, device.name) { d -> d.copy(androidAuto = it) }
+            AndroidAutoSwitch.refresh(context)
+            onChange()
+        },
+        leadingContent = { PictureBadge(icon) },
+        trailingContent = { RowSwitch(supports) },
+        colors = ListItemDefaults.onCard(),
+    ) { Text("Supports Android Auto") }
+    ListItem(
+        checked = suppressing,
+        onCheckedChange = {
+            Devices.edit(context, device.address, device.name) { d -> d.copy(suppressAndroidAuto = it) }
+            AndroidAutoSwitch.refresh(context)
+            onChange()
+        },
+        enabled = supports,
+        leadingContent = {
+            Box(Modifier.size(40.dp)) {
+                PictureBadge(icon)
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(4.dp, 4.dp)
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .padding(2.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.tertiaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painterResource(UiR.drawable.ic_sl_pause),
+                        null,
+                        Modifier.size(12.dp),
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
+                }
+            }
+        },
+        supportingContent = { Text("Disable Android Auto during connection") },
+        trailingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { explaining = true }) {
+                    Icon(painterResource(UiR.drawable.ic_sl_info), "Why")
+                }
+                RowSwitch(suppressing, enabled = supports)
+            }
+        },
+        colors = ListItemDefaults.onCard(),
+    ) { Text("Suppress Android Auto") }
+    if (explaining) {
+        AlertDialog(
+            onDismissRequest = { explaining = false },
+            title = { Text("Suppress Android Auto") },
+            text = {
+                Text(
+                    "Head units that support both CarPlay and Android Auto can latch onto Android Auto " +
+                        "and stop offering CarPlay. Turning Android Auto off while Slipstream connects keeps " +
+                        "CarPlay connecting reliably. It's turned back on once the connection ends.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { explaining = false }) { Text("Close") } },
+        )
     }
 }
 

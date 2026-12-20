@@ -160,7 +160,16 @@ class Bluetooth(
             if (projecting) hold(it, now + HOLD_MS) else if (now >= heldUntil) hold(null, 0L)
         }
         val candidates = linked + listOfNotNull(held?.let(adapter::getRemoteDevice))
-        return candidates.firstOrNull { it.address != unpaused && it.uuids?.any { u -> u.uuid == ANDROID_AUTO } == true }
+        return candidates.firstOrNull {
+            it.address != unpaused && (Devices.androidAuto(context, it.address) || advertisesAndroidAuto(it.uuids))
+        }
+    }
+
+    private fun advertisesAndroidAuto(uuids: Array<out Parcelable>?) =
+        uuids?.any { it is ParcelUuid && it.uuid == ANDROID_AUTO } == true
+
+    private fun noteAndroidAuto(device: BluetoothDevice) {
+        if (advertisesAndroidAuto(device.uuids)) Devices.sawAndroidAuto(context, device.address, "advertised")
     }
 
     @Volatile private var projecting = false
@@ -168,7 +177,10 @@ class Bluetooth(
     /** Withdraws or restores the records to match [pauseFor]. */
     @Synchronized
     fun refreshRecord() {
-        projecting = Variant.nativeAndroidAuto(context)
+        val now = Variant.nativeAndroidAuto(context)
+        if (now != projecting) Log.i(TAG, "Android Auto ${if (now) "projecting" else "stopped"}; linked $links")
+        projecting = now
+        if (projecting) links.forEach { Devices.sawAndroidAuto(context, it, "projected") }
         val unit = pauseFor()
         if (unit?.address != pausedFor?.address) pausedFor = unit
         val onAndroidAuto = unit != null && projecting
@@ -220,12 +232,17 @@ class Bluetooth(
             override fun onServiceConnected(which: Int, proxy: BluetoothProfile) {
                 try {
                     for (device in proxy.connectedDevices) {
-                        if (isTarget(device)) links.add(device.address)
-                        if (lastLinked == null && isTarget(device)) {
+                        if (!isTarget(device)) continue
+                        links.add(device.address)
+                        noteAndroidAuto(device)
+                        if (Devices.disabled(context, device.address)) {
+                            onUnitLinked(device)
+                        } else if (lastLinked == null) {
                             Log.i(TAG, "Head unit ${device.address} is connected")
                             setLinked(device)
                         }
                     }
+                    refreshRecord()
                 } catch (e: SecurityException) {
                     Log.w(TAG, "Can't list connected devices: ${e.message}")
                 }
@@ -336,7 +353,9 @@ class Bluetooth(
 
     private fun inProfile(device: BluetoothDevice) = Profiles.profileOf(context, device.address) != null
 
-    private fun isTarget(device: BluetoothDevice): Boolean = inProfile(device) || hostsIap(device.uuids)
+    /** Some units hide iAP from SDP and call themselves headphones; once one has dialled us, it's [Devices.known]. */
+    private fun isTarget(device: BluetoothDevice): Boolean =
+        inProfile(device) || hostsIap(device.uuids) || Devices.known(context, device.address)
 
     /** For unbonded units. */
     fun discover() {
@@ -560,6 +579,7 @@ class Bluetooth(
                         if (it.address == pausedFor?.address) hold(it.address, System.currentTimeMillis() + HOLD_MS)
                     } else if (isTarget(it) || it.bluetoothClass?.deviceClass in CAR_CLASSES) {
                         links.add(it.address)
+                        noteAndroidAuto(it)
                     }
                     refreshRecord()
                 }
@@ -636,6 +656,7 @@ class Bluetooth(
                         "Services of ${device.address}: " +
                             (uuids?.contentToString() ?: "none"),
                     )
+                    if (advertisesAndroidAuto(uuids)) Devices.sawAndroidAuto(context, device.address, "advertised")
                     if (device.address == probing?.address) {
                         handler.removeCallbacks(probeTimeout)
                         probing = null

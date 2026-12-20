@@ -5,15 +5,12 @@
     <string name="apps">Apps</string>
     <string name="pick_an_app">Pick an app</string>
     <string name="choose_app">Choose on phone</string>
-    <string name="info_panel">Info panel</string>
+    <string name="overview">Overview</string>
     <string name="shortcuts">Favourites</string>
     <string name="notifications">Notifications</string>
     <string name="no_notifications">No notifications</string>
     <string name="dismiss">Dismiss</string>
-    <string name="close">Close</string>
-    <string name="edit_widget">Edit widget</string>
-    <string name="done">Done</string>
-    <string name="status_temperature">%1$d°</string>
+    <string name="close">Close</string>    <string name="status_temperature">%1$d°</string>
     <string name="playing_previous">Previous</string>
     <string name="playing_toggle">Play or pause</string>
     <string name="playing_next">Next</string>

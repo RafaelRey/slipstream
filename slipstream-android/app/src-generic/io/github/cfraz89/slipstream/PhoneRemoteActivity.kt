@@ -803,14 +803,14 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         when {
             home.mode != HomeMode.WAITING -> {}
             asking != null ->
-                Notice(asking.second, "Enable and connect", icon = unitIcon(asking.first, asking.second)) {
+                Notice("${asking.second} (Disabled)", "Connect", icon = unitIcon(asking.first, asking.second)) {
                     enableDevice(asking.first)
                 }
             found != null -> {
                 val name = Devices.title(this@PhoneRemoteActivity, found.address, deviceName(found))
                 Notice(name, "Pair and connect", icon = unitIcon(found.address, name)) {
                     // Android Auto takes a unit the moment it pairs.
-                    Variant.carPlayBusy(this@PhoneRemoteActivity, true)
+                    Variant.carPlayBusy(this@PhoneRemoteActivity, found.address)
                     try {
                         if (found.createBond()) {
                             pairing = found

@@ -50,7 +50,7 @@ object Prefs {
     /** Sides showing home's panels; no package can be named these. */
     const val SHORTCUTS = ":shortcuts"
     const val NOTIFICATIONS = ":notifications"
-    const val INFO_PANEL = ":info"
+    const val OVERVIEW = ":overview"
     const val APPS = ":apps"
     const val SIDES = 2
 
@@ -62,7 +62,7 @@ object Prefs {
     val PANELS = listOf(
         Panel(SHORTCUTS, R.string.shortcuts, io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_shortcuts),
         Panel(NOTIFICATIONS, R.string.notifications, io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_bell),
-        Panel(INFO_PANEL, R.string.info_panel, io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_clock, HomePart.entries.map { it.setting }),
+        Panel(OVERVIEW, R.string.overview, io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_clock, HomePart.entries.map { it.setting }),
         Panel(APPS, R.string.apps, io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_apps),
     )
 

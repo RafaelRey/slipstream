@@ -84,7 +84,10 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         const val REPEAT_TIMEOUT_MS = 400L
         const val REPEAT_DELAY_MS = 50L
 
-        const val PRIMARY_JOIN_MS = 20_000L
+        const val PRIMARY_JOIN_MS = 30_000L
+        const val PRIMARY_RETRY_MS = 8_000L
+        /** Above the 50 where Android counts a network bad and looks elsewhere. */
+        const val CONNECTED_SCORE = 60
         const val PRIMARY_POLL_MS = 500L
         const val WIFI_ON_MS = 5_000L
         const val ASSISTANT_WAIT_MS = 3_000L
@@ -833,15 +836,28 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
             }
         }
         run("cmd", "wifi", "set-network-selection-config", "enabled", "enabled", "-a", "2")
-        if (passphrase.isNullOrEmpty()) {
+        // Rides out a crowded channel: a missed ARP reply or a weak spell doesn't drop the AP.
+        run("cmd", "wifi", "set-ipreach-disconnect", "disabled")
+        fun connect() = if (passphrase.isNullOrEmpty()) {
             run("cmd", "wifi", "connect-network", ssid, "open", "-d")
         } else {
             run("cmd", "wifi", "connect-network", ssid, "wpa2", passphrase, "-d")
         }
+        connect()
         val connected = "Wifi is connected to \"$ssid\""
         val deadline = SystemClock.uptimeMillis() + PRIMARY_JOIN_MS
+        var askedAt = SystemClock.uptimeMillis()
         while (SystemClock.uptimeMillis() < deadline) {
-            if (connected in run("cmd", "wifi", "status")) return true
+            if (connected in run("cmd", "wifi", "status")) {
+                run("cmd", "wifi", "set-connected-score", CONNECTED_SCORE.toString())
+                return true
+            }
+            // A rejected association gets the AP blocklisted; asking again clears that.
+            if (SystemClock.uptimeMillis() - askedAt >= PRIMARY_RETRY_MS) {
+                Log.i(TAG, "Not on $ssid yet; asking again")
+                connect()
+                askedAt = SystemClock.uptimeMillis()
+            }
             SystemClock.sleep(PRIMARY_POLL_MS)
         }
         Log.w(TAG, "WiFi not switched over to $ssid after ${PRIMARY_JOIN_MS}ms")
@@ -860,6 +876,8 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
             }
         }
         run("cmd", "wifi", "set-network-selection-config", "enabled", "enabled", "-a", "0")
+        run("cmd", "wifi", "set-ipreach-disconnect", "enabled")
+        run("cmd", "wifi", "reset-connected-score")
     }
 
     // Hidden, need READ_WALLPAPER_INTERNAL. For cropping the original wallpaper to the head unit's shape.

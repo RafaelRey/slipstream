@@ -53,6 +53,12 @@ class Session(
     /** Video started at some point. */
     @Volatile var streamed = false
         private set
+    /** The core's reason it ended; null if it finished cleanly. */
+    @Volatile var error: String? = null
+        private set
+    /** What went wrong, in the user's terms, where known. */
+    @Volatile var failure: String? = null
+        private set
 
     /** RFCOMM is relayed through a socket pair: the core needs a plain fd. */
     fun start(name: String?, address: String?, codec: Int) {
@@ -124,6 +130,7 @@ class Session(
 
                 override fun failed(reason: String) {
                     status("Couldn't join $ssid")
+                    failure = "Couldn't join $ssid"
                     Native.wifiJoined(handle, null, reason)
                 }
             })
@@ -278,6 +285,7 @@ class Session(
 
     override fun ended(error: String?) {
         Log.i(TAG, "Session ended" + if (error == null) "" else ": $error")
+        this.error = error
         streaming(false)
         status("Session ended")
         val cleanup = Runnable {

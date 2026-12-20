@@ -59,6 +59,8 @@ object AndroidAuto {
     private var contentHeight = 0
 
     val active get() = running
+    /** Showing Android Auto rather than a notice. */
+    val streaming get() = session?.handshook == true
 
     const val PACKAGE = "com.google.android.projection.gearhead"
 
@@ -133,30 +135,36 @@ object AndroidAuto {
     /** The head unit server takes connections but never answers; for the phone remote. */
     var stuck by mutableStateOf(false)
         private set
-    /** Sessions in a row whose handshake never completed. */
-    @Volatile private var unanswered = 0
-    private const val STUCK_AFTER = 2
+    /** Unanswered this long, the server is stuck. */
+    private const val STUCK_MS = 10_000L
     private const val CHANNEL = "androidauto"
     private const val STUCK_ID = 7
+    private const val START_SERVER = "In Android Auto's settings on the phone: ⋮ → Start head unit server."
+
+    /** Restarts a stuck server's app once, leaving the server for the user to start. */
+    private fun silent(context: Context, silentMs: Long): Boolean {
+        if (silentMs < STUCK_MS || stuck) return true
+        stuck = true
+        AaLog.w("Android Auto's head unit server isn't answering; restarting Android Auto")
+        if (Shell.forceStop(PACKAGE)) {
+            notice("Android Auto was stuck", "It's been restarted. $START_SERVER")
+            notifyStuck(context, "Start its head unit server")
+        } else {
+            notice("Android Auto is stuck", "In Android Auto's settings on the phone: ⋮ → Stop head unit server, then ⋮ → Start head unit server.")
+            notifyStuck(context, "Stop and start its head unit server")
+        }
+        return true
+    }
 
     private fun dial(context: Context, g: AaGeometry, initial: Surface) {
         synchronized(surfaceLock) {
             target = initial
             noticeShown = false
         }
-        unanswered = 0
         var tries = 0
-        var stuckShown = false
         try {
             while (running) {
                 if (session == null) {
-                    if (unanswered >= STUCK_AFTER && !stuckShown) {
-                        AaLog.w("Android Auto's head unit server isn't answering; it needs restarting")
-                        notice("Android Auto is stuck", "In Android Auto's settings on the phone: ⋮ → Stop head unit server, then ⋮ → Start head unit server.")
-                        notifyStuck(context)
-                        stuckShown = true
-                        stuck = true
-                    }
                     val socket = Socket()
                     try {
                         socket.connect(InetSocketAddress("127.0.0.1", PORT), CONNECT_TIMEOUT_MS)
@@ -168,7 +176,7 @@ object AndroidAuto {
                         socket.close()
                         found(context, false)
                         missing = true
-                        notice(
+                        if (stuck) notice("Android Auto was stuck", "It's been restarted. $START_SERVER") else notice(
                             "Android Auto isn't ready",
                             "Start Android Auto's head unit server on the phone: in Android Auto's settings, tap " +
                                 "Version 10 times, then ⋮ → Start head unit server.\n\nOr switch Slipstream to " +
@@ -189,9 +197,8 @@ object AndroidAuto {
                         AaLog.e("Couldn't start a session", e)
                         socket.close()
                     }
-                } else if (stuckShown && session?.handshook == true) {
+                } else if (stuck && session?.handshook == true) {
                     context.getSystemService(NotificationManager::class.java).cancel(STUCK_ID)
-                    stuckShown = false
                     stuck = false
                 }
                 Thread.sleep(RETRY_MS)
@@ -227,7 +234,7 @@ object AndroidAuto {
         target
     }
 
-    private fun notifyStuck(context: Context) {
+    private fun notifyStuck(context: Context, text: String) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, "Android Auto", NotificationManager.IMPORTANCE_HIGH),
@@ -240,7 +247,7 @@ object AndroidAuto {
             Notification.Builder(context, CHANNEL)
                 .setSmallIcon(Variant.NOTIFICATION_ICON)
                 .setContentTitle("Android Auto is stuck")
-                .setContentText("Stop and start its head unit server")
+                .setContentText(text)
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .build(),
@@ -300,8 +307,7 @@ object AndroidAuto {
         val decoder = VideoDecoder(::decoderSurface, g.frameWidth, g.frameHeight)
         lateinit var started: AaSession
         // Outside the lock: close() holds it while ending a session.
-        started = AaSession(AapLink(socket, context), decoder, g) { handshook ->
-            unanswered = if (handshook) 0 else unanswered + 1
+        started = AaSession(AapLink(socket, context), decoder, g, { silentMs -> silent(context, silentMs) }) {
             if (session === started) session = null
         }
         session = started
@@ -325,7 +331,7 @@ object AndroidAuto {
             if (portrait) VideoConfiguration.VideoCodecResolutionType._720x1280 else VideoConfiguration.VideoCodecResolutionType._1280x720,
             frameWidth, frameHeight,
             frameWidth - contentWidth, frameHeight - contentHeight,
-            ScreenStream.density(context) * contentWidth / width,
+            ScreenStream.density(context) * ScreenStream.AA_DENSITY / ScreenStream.DENSITY * contentWidth / width,
         )
     }
 

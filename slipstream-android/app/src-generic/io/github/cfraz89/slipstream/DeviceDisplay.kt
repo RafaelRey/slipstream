@@ -55,7 +55,7 @@ private const val MIN = 25
 private const val MAX = 300
 private const val STEP = 25
 private const val SETTLE_MS = SCALE_SETTLE_MS
-private const val AA_SETTLE_MS = 1_500L
+private const val LIVE_SETTLE_MS = 1_500L
 private const val LIVE_INTERVAL_MS = 1_500L
 private const val LIVE_TIMEOUT_MS = 2_000L
 private const val LIVE_STILL_SCALE = 0.5f
@@ -73,13 +73,15 @@ fun DeviceDisplay(context: Context, device: KnownDevice) {
 
     LaunchedEffect(scale) {
         if (scale == saved) return@LaunchedEffect
-        // Each applies by reconnecting Android Auto.
-        delay(if (live && !SlipstreamMode.isOn(profile)) AA_SETTLE_MS else SETTLE_MS)
+        // Applied live, each step reconnects Android Auto or reflows every app on the display.
+        val active = address.equals(Profiles.activeUnitAddress(), ignoreCase = true)
+        delay(if (active) LIVE_SETTLE_MS else SETTLE_MS)
         UnitSettings.put(context, address, ScreenStream.KEY_SCALE, scale.toString())
         UnitSettings.put(context, address, ScreenStream.KEY_DENSITY, null)
         DisplayStills.forget(context, profileId)
         saved = scale
-        if (live) Session.current?.layoutChanged()
+        // Not [live]: applying a step restarts the stream, which drops it a moment.
+        if (active) Session.current?.layoutChanged()
     }
 
     ScalePreview(context, profile, profileId, device, scale, live)

@@ -16,6 +16,7 @@ import android.hardware.display.VirtualDisplay
 import android.view.Display
 import io.github.cfraz89.slipstream.hidden.ActivityTaskManager
 import io.github.cfraz89.slipstream.hidden.ActivityThread
+import io.github.cfraz89.slipstream.launcher.HomeBars
 import io.github.cfraz89.slipstream.hidden.Hidden
 import io.github.cfraz89.slipstream.hidden.HiddenBluetoothDevice
 import io.github.cfraz89.slipstream.hidden.HiddenInputEvent
@@ -25,6 +26,7 @@ import io.github.cfraz89.slipstream.hidden.IWindowManager
 import io.github.cfraz89.slipstream.hidden.InputManagerGlobal
 import io.github.cfraz89.slipstream.hidden.RootTaskInfo
 import io.github.cfraz89.slipstream.hidden.WindowContainerTransaction
+import io.github.cfraz89.slipstream.hidden.WindowContainerTransaction.Companion.addInsets
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -85,8 +87,13 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         const val WIFI_ON_MS = 5_000L
         const val ASSISTANT_WAIT_MS = 3_000L
         const val FIT_MS = 250L
+        /** A docked app's caption bar shows this long after a touch on it. */
+        const val REVEAL_MS = 5_000L
         /** So an app that won't stay open isn't started over and over. */
         const val REOPEN_MS = 5_000L
+        const val IMMERSIVE_MS = 1_000L
+        /** "Window{hash u0 pkg/activity}". */
+        val WINDOW_PACKAGE = Regex("""Window\{\w+ u\d+ ([\w.]+)/""")
         const val ACTIVITY_TYPE_STANDARD = 1
         const val DEVICE_DROP_MS = 10_000L
         /** Lets the unit reconnect first, as it would on its own. */
@@ -253,6 +260,7 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     @Synchronized
     override fun touch(action: Int, pointer: Int, x: Float, y: Float) {
         val id = displayId ?: return
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) reveal(x.toInt(), y.toInt())
         val event = fingers.event(action, pointer, x, y) ?: return
         try {
             inject(event, id)
@@ -261,6 +269,20 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         } finally {
             event.recycle()
         }
+    }
+
+    /** Shows the caption bar of the dock at [x], [y] for [REVEAL_MS], or keeps it showing. */
+    private fun reveal(x: Int, y: Int) {
+        if (caption <= 0) return
+        val pkg = docks.entries.firstOrNull { it.value.contains(x, y) }?.key ?: return
+        val shown = (revealed[pkg] ?: 0) > SystemClock.uptimeMillis()
+        revealed[pkg] = SystemClock.uptimeMillis() + REVEAL_MS
+        if (!shown) repeater.execute(::fitTasks)
+    }
+
+    override fun revealedApps(): Array<String> {
+        val now = SystemClock.uptimeMillis()
+        return revealed.filterValues { it > now }.keys.toTypedArray()
     }
 
     override fun allowNotificationListener(component: String) {
@@ -327,11 +349,20 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     /** Of [docks], those switched to, which sit with the other apps. */
     private val undocked: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private var fitting: ScheduledFuture<*>? = null
-    /** Of each dock's top, a caption bar inset that apps lay out below. */
+    /** The navbar, which apps on the whole display lay out clear of. */
+    @Volatile private var navbar: Rect? = null
+    /** Each task's inset frames by type, as last given. On [repeater]. */
+    private val insetFrames = HashMap<Pair<Int, Int>, Rect>()
+    private val insetOwner = android.os.Binder()
+    /** Packages whose windows hide the system bars, so are kept clear of ours. */
+    @Volatile private var immersive: Set<String> = emptySet()
+    /** Of each dock's top, home's caption bar, which apps lay out below. */
     @Volatile private var caption = 0
-    /** Tasks given [caption], and the frame they were given. On [repeater]. */
-    private val captioned = HashMap<Int, Rect>()
-    private val captionOwner = android.os.Binder()
+    /** Packages drawing their own caption bar, clear of its bounding rects. */
+    @Volatile private var captioned: Set<String> = emptySet()
+    /** Until when each docked package's caption bar shows, after a touch on it. */
+    private val revealed = ConcurrentHashMap<String, Long>()
+    private var immersiveAt = 0L
     /** When each docked app was last opened. */
     private val reopened = ConcurrentHashMap<String, Long>()
     /** Home's task and whether it was last made focusable. On [repeater]. */
@@ -339,10 +370,11 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
 
     /** Freeform lets tasks take bounds short of the display. */
     @Synchronized
-    override fun setBounds(apps: IntArray, home: String, docks: IntArray, docked: Array<String>, caption: Int) {
+    override fun setBounds(apps: IntArray, home: String, docks: IntArray, docked: Array<String>, caption: Int, navbar: IntArray) {
         this.caption = caption
         val id = displayId ?: return
         fun IntArray.rect(at: Int = 0) = if (size >= at + 4) Rect(this[at], this[at + 1], this[at + 2], this[at + 3]) else null
+        this.navbar = navbar.rect()
         val bounds = apps.rect()
         appBounds = bounds
         this.home = home
@@ -389,17 +421,35 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         val mode = display?.display?.mode ?: return
         val whole = Rect(0, 0, mode.physicalWidth, mode.physicalHeight)
         try {
+            refreshImmersive()
             val atm = ActivityTaskManager.getService()
             val tasks = atm.getAllRootTaskInfosOnDisplay(id)
             val top = tasks.firstOrNull { it.isVisible }
+            // Apps pad for a bottom or top navbar, seldom one at the side.
+            val bar = navbar?.takeIf { it.width() > it.height() }
             for (task in tasks) {
                 if (task.topActivityType != ACTIVITY_TYPE_STANDARD) continue
                 val isHome = task.baseActivity?.flattenToString() == home
                 val pkg = task.baseActivity?.packageName
-                val dock = docks[pkg]?.takeIf { pkg !in undocked }
-                val target = if (isHome) whole else dock ?: bounds
+                // One filling the apps' bounds is placed as if fullscreen.
+                val dock = docks[pkg]?.takeIf { pkg !in undocked && it != bounds }
+                // Under our bars, laid out clear of them, unless it hides them or tasks can't take insets.
+                val under = pkg !in immersive && WindowContainerTransaction.localInsets
+                val strip = if ((revealed[pkg] ?: 0) > SystemClock.uptimeMillis()) caption else 0
+                val target = when {
+                    isHome -> whole
+                    dock != null -> if (under) dock else Rect(dock.left, dock.top + strip, dock.right, dock.bottom)
+                    else -> if (under && bar != null) whole else bounds
+                }
                 if (task.bounds != target) atm.resizeTask(task.taskId, target, 0 /* RESIZE_MODE_SYSTEM */)
-                if (!isHome) caption(atm, task, if (dock != null && caption > 0) Rect(0, 0, dock.width(), caption) else null)
+                if (!isHome) {
+                    val captionFrame = if (dock != null && under && strip > 0) Rect(dock.left, dock.top, dock.right, dock.top + strip) else null
+                    // Apps draw their own bar only around a bounding rect: home's title.
+                    val title = captionFrame?.let { listOf(Rect(0, 0, minOf(it.width(), caption * HomeBars.CAPTION_TITLE), caption)) }
+                    inset(atm, task, android.view.WindowInsets.Type.captionBar(), captionFrame, title.orEmpty())
+                    val navFrame = if (dock == null && under) bar else null
+                    inset(atm, task, android.view.WindowInsets.Type.navigationBars(), navFrame)
+                }
                 // Under an app, a tap on home's bars mustn't raise it or take the app's keys.
                 if (isHome) focusHome(atm, task, task.taskId == top?.taskId)
             }
@@ -422,19 +472,49 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         }
     }
 
-    /** Sets [task]'s caption bar inset to [frame], or clears it. */
-    private fun caption(atm: IActivityTaskManager, task: RootTaskInfo, frame: Rect?) {
-        if (captioned[task.taskId] == frame) return
+    /** Sets [task]'s inset of [type] to [frame], in display coordinates, or clears it; [bounding] relative to [frame]. */
+    private fun inset(atm: IActivityTaskManager, task: RootTaskInfo, type: Int, frame: Rect?, bounding: List<Rect> = emptyList()) {
+        if (!WindowContainerTransaction.localInsets) return
+        val key = task.taskId to type
+        if (insetFrames[key] == frame) return
         val wct = WindowContainerTransaction.new()
         if (frame != null) {
-            wct.addInsetsSource(task.token, captionOwner, 0, android.view.WindowInsets.Type.captionBar(), frame, null, 0)
-            captioned[task.taskId] = frame
+            wct.addInsets(task.token, insetOwner, type, frame, bounding)
+            insetFrames[key] = frame
         } else {
-            wct.removeInsetsSource(task.token, captionOwner, 0, android.view.WindowInsets.Type.captionBar())
-            captioned -= task.taskId
+            wct.removeInsetsSource(task.token, insetOwner, 0, type)
+            insetFrames -= key
         }
         atm.getWindowOrganizerController().applyTransaction(wct)
     }
+
+    /** From each window's requested bar visibility; at most every [IMMERSIVE_MS]. */
+    private fun refreshImmersive() {
+        val now = SystemClock.uptimeMillis()
+        if (now - immersiveAt < IMMERSIVE_MS) return
+        immersiveAt = now
+        val found = HashSet<String>()
+        val drawn = HashSet<String>()
+        var pkg: String? = null
+        for (line in run("dumpsys", "window", "windows").lineSequence()) {
+            val t = line.trim()
+            if (t.startsWith("Window #")) {
+                pkg = WINDOW_PACKAGE.find(t)?.groupValues?.get(1)
+            } else if (pkg != null && t.startsWith("Requested non-default-visibility types:") &&
+                ("navigationBars" in t || "captionBar" in t)
+            ) {
+                found += pkg
+            } else if (pkg != null && "TRANSPARENT_CAPTION_BAR_BACKGROUND" in t) {
+                drawn += pkg
+            }
+        }
+        immersive = found - Variant.APP_ID
+        captioned = drawn - Variant.APP_ID
+    }
+
+    override fun immersiveApps(): Array<String> = immersive.toTypedArray()
+
+    override fun captionedApps(): Array<String> = captioned.toTypedArray()
 
     private fun focusHome(atm: IActivityTaskManager, task: RootTaskInfo, focusable: Boolean) {
         if (homeFocus == task.taskId to focusable) return
@@ -653,6 +733,11 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         }
         Log.i(TAG, "Set $pkg's $op to $mode")
         return true
+    }
+
+    override fun forceStop(pkg: String) {
+        val out = run("am", "force-stop", pkg).trim()
+        if (out.isNotEmpty()) Log.e(TAG, "Couldn't force-stop $pkg: $out") else Log.i(TAG, "Force-stopped $pkg")
     }
 
     /** HyperOS and MIUI refuse it until Developer options' "USB debugging (Security settings)" is on. */

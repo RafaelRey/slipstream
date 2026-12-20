@@ -61,7 +61,7 @@ object Navbar {
     }
 
     /** A view split between apps and the navbar, null when hidden; [display] is [apps] unless [Variant.barsInDisplay]. */
-    data class Layout(val display: Rect, val bar: Bar?, val taskbar: Bar?, val apps: Rect)
+    data class Layout(val display: Rect, val bar: Bar?, val apps: Rect)
 
     /** [scale] as for [ScreenStream.density]. */
     fun layout(context: Context, view: Rect, address: String? = UnitSettings.current(context), scale: Int? = null): Layout {
@@ -81,49 +81,7 @@ object Navbar {
             dock.inset(margin, margin)
             Bar(dock, edge == Edge.LEFT || edge == Edge.RIGHT, padding(context, address, scale))
         }
-        val taskbar = bar?.takeIf { Part.TASKBAR in parts(context) }?.let { Bar(middle(context, it), it.vertical, it.padding) }
-        return Layout(if (Variant.barsInDisplay(context)) Rect(view) else Rect(apps), bar, taskbar, apps)
-    }
-
-    /** Along [bar], before the taskbar. */
-    fun buttonsLength(context: Context, bar: Bar): Float {
-        val h = contentHeight(bar.thickness, bar.padding)
-        return if (Part.BUTTONS in parts(context)) h * BUTTONS_END else h * 0.5f
-    }
-
-    /** Along [bar], after the taskbar, sized for its widest. */
-    fun statusLength(context: Context, bar: Bar): Float {
-        val h = contentHeight(bar.thickness, bar.padding)
-        val parts = parts(context)
-        val text = Paint().apply { textSize = h * 0.36f }
-        val small = Paint().apply { textSize = h * 0.28f }
-        val gap = h * if (bar.vertical) STACKED_GAP else 0.4f
-        var length = h * 0.5f
-        if (bar.vertical) {
-            // Stacked: each its own line, text about 1.3 times its size.
-            if (Part.TEMPERATURE in parts) length += h * 0.4f + gap
-            if (Part.BATTERY in parts) length += h * 0.36f + h * 0.15f + h * 0.4f + gap
-            if (Part.SIGNAL in parts) length += h * 0.4f + gap
-            if (Part.CLOCK in parts) length += h * 0.4f + gap
-        } else {
-            if (Part.CLOCK in parts) length += text.measureText("00:00") + gap
-            if (Part.TEMPERATURE in parts) length += text.measureText("-00°C") + gap
-            if (Part.BATTERY in parts) length += text.measureText("100%") + h * 0.15f + batteryWidth(h) + gap
-            if (Part.SIGNAL in parts) length += signalWidth(h) + small.measureText("5G") + h * 0.12f + gap
-        }
-        return length
-    }
-
-    /** What [bar] leaves free between the buttons and the status. */
-    private fun middle(context: Context, bar: Bar): Rect {
-        val start = buttonsLength(context, bar).roundToInt()
-        val end = statusLength(context, bar).roundToInt()
-        val r = bar.rect
-        return if (bar.vertical) {
-            Rect(r.left, r.top + start, r.right, maxOf(r.top + start, r.bottom - end))
-        } else {
-            Rect(r.left + start, r.top, maxOf(r.left + start, r.right - end), r.bottom)
-        }
+        return Layout(if (Variant.barsInDisplay(context)) Rect(view) else Rect(apps), bar, apps)
     }
 
     enum class Part(val pref: String, val title: String) {
@@ -276,14 +234,6 @@ object Navbar {
     fun refreshTemperature(context: Context) {
         Variant.temperature(context)?.let { temperature = it }
     }
-
-    // In content heights from the left: button centres, then touch boundaries.
-    /** Between status items stacked on a vertical bar. */
-    const val STACKED_GAP = 0.25f
-    const val BACK_X = 0.8f
-    const val HOME_X = 2.4f
-    const val BUTTONS_SPLIT = 1.6f
-    const val BUTTONS_END = 3.2f
 
     val FOREGROUND = Color.rgb(0xe2, 0xe2, 0xe9)
 

@@ -6,29 +6,13 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 
-/** The launcher's shortcuts, then the display's other open apps. Cells are numbered from the bar's start. */
+/** The launcher's shortcuts, then the display's other open apps. */
 object Taskbar {
     /** Of the navbar's contents. */
     const val ICON = 0.85f
-    /** Of the navbar's thickness: clear of the home button, and per cell. */
-    private const val START = 0.15f
-    private const val PITCH = 1.3f
+    /** Along the bar per app, of the navbar's thickness. */
+    const val PITCH = 1.2f
     val PILL = Color.rgb(0x26, 0x2a, 0x31)
-
-    /** Before the first cell, along the bar. */
-    fun inset(bar: Navbar.Bar) = bar.thickness * START
-
-    /** Along the bar, per cell. */
-    fun pitch(bar: Navbar.Bar) = bar.thickness * PITCH
-
-    /** Of [cell]'s start, from the bar's start. */
-    fun start(bar: Navbar.Bar, cell: Int): Float = inset(bar) + pitch(bar) * cell
-
-    /** Apps that fit. */
-    fun capacity(bar: Navbar.Bar): Int {
-        val length = bar.length - 2 * inset(bar)
-        return maxOf(0, (length / pitch(bar)).toInt())
-    }
 
     /**
      * The launcher's shortcuts as components, then the open apps of [recent] (top first) not among

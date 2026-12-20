@@ -89,6 +89,8 @@ object Variant {
 
     fun onStatus(context: Context, text: String, retryable: Boolean) {}
 
+    fun onFailure(context: Context, message: String) {}
+
     fun onLinked(context: Context, linked: Boolean) {}
 
     /** Stays stopped until the next boot. */

@@ -15,30 +15,27 @@ enum class HomePart(private val pref: String, val title: String) {
     }
 }
 
-/** How home's two sides share it: [stacked] one over the other, the first taking [share]. */
-enum class SplitLayout(val title: String, val stacked: Boolean?, val share: Float) {
-    /** Across the long side. */
-    AUTO("Auto 50:50", null, 0.5f),
-    AUTO_2_1("Auto 2:1", null, 2 / 3f),
-    AUTO_1_2("Auto 1:2", null, 1 / 3f),
-    VERTICAL_2_1("Vertical 2:1", true, 2 / 3f),
-    VERTICAL_1_2("Vertical 1:2", true, 1 / 3f),
-    VERTICAL_EVEN("Vertical 50:50", true, 0.5f),
-    HORIZONTAL_2_1("Horizontal 2:1", false, 2 / 3f),
-    HORIZONTAL_1_2("Horizontal 1:2", false, 1 / 3f),
-    HORIZONTAL_EVEN("Horizontal 50:50", false, 0.5f),
-    /** The first side alone. */
-    SINGLE("Single", null, 1f),
-    ;
+/**
+ * How home's two sides share it: [stacked] one over the other, or with null across the long side;
+ * the first taking [share], one of [SHARES]. At 0 or 1 only one side shows.
+ */
+data class SplitLayout(val stacked: Boolean?, val share: Float) {
+    companion object {
+        val SHARES = listOf(0f, 1 / 4f, 1 / 3f, 1 / 2f, 2 / 3f, 3 / 4f, 1f)
+        val AUTO = SplitLayout(null, 0.5f)
 
-    val pref get() = name.lowercase()
-    val sides get() = if (this == SINGLE) 1 else 2
+        fun nearest(share: Float) = SHARES.minBy { kotlin.math.abs(it - share) }
+    }
 }
 
 object Prefs {
     private const val FILE = "slipstream_launcher"
     private const val KEY_SIDE = "home_split_"
-    private const val KEY_SPLIT_LAYOUT = "home_split_layout"
+    private const val KEY_SPLIT_ORIENTATION = "home_split_orientation"
+    private const val KEY_SPLIT_SHARE = "home_split_share"
+    private const val AUTO = "auto"
+    private const val VERTICAL = "vertical"
+    private const val HORIZONTAL = "horizontal"
 
     /** Sides showing home's panels; no package can be named these. */
     const val SHORTCUTS = ":shortcuts"
@@ -48,6 +45,18 @@ object Prefs {
     const val SIDES = 2
 
     fun isPanel(side: String?) = side?.startsWith(":") == true
+
+    /** A panel's [label] string and [icon] drawable. */
+    class Panel(val value: String, val label: Int, val icon: Int)
+
+    val PANELS = listOf(
+        Panel(SHORTCUTS, R.string.shortcuts, io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_shortcuts),
+        Panel(NOTIFICATIONS, R.string.notifications, io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_bell),
+        Panel(INFO_PANEL, R.string.info_panel, io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_clock),
+        Panel(APPS, R.string.apps, io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_apps),
+    )
+
+    fun panel(side: String?) = PANELS.firstOrNull { it.value == side }
 
     fun get(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -73,12 +82,22 @@ object Prefs {
     }
 
     fun splitLayout(context: Context): SplitLayout {
-        val pref = profile(context).getString(KEY_SPLIT_LAYOUT, null)
-        return SplitLayout.entries.firstOrNull { it.pref == pref } ?: SplitLayout.AUTO
+        val prefs = profile(context)
+        val stacked = when (prefs.getString(KEY_SPLIT_ORIENTATION, null)) {
+            VERTICAL -> true
+            HORIZONTAL -> false
+            else -> null
+        }
+        return SplitLayout(stacked, SplitLayout.nearest(prefs.getFloat(KEY_SPLIT_SHARE, 0.5f)))
     }
 
     fun setSplitLayout(context: Context, layout: SplitLayout) {
-        profile(context).edit().putString(KEY_SPLIT_LAYOUT, layout.pref).apply()
+        val orientation = when (layout.stacked) {
+            true -> VERTICAL
+            false -> HORIZONTAL
+            null -> AUTO
+        }
+        profile(context).edit().putString(KEY_SPLIT_ORIENTATION, orientation).putFloat(KEY_SPLIT_SHARE, layout.share).apply()
     }
 
     fun string(context: Context, key: String, fallback: String): String =

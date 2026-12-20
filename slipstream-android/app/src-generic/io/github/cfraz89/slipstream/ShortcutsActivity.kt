@@ -71,7 +71,7 @@ class ShortcutsActivity : ComponentActivity(), ProfileEditor {
                     }
                 }
                 Box(Modifier.fillMaxSize()) {
-                    Page({ TopBar("Shortcuts", onBack = { finish() }) }) {
+                    Page({ TopBar("Favourites",onBack = { finish() }) }) {
                         HeadingNote("Shown on home in this order. Drag to reorder, swipe away to remove.")
                         SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
                             List()

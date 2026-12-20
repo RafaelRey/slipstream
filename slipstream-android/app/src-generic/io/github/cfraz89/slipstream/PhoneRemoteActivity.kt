@@ -30,6 +30,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarVisuals
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
@@ -172,12 +173,16 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         var connected by mutableStateOf(false)
         var status by mutableStateOf(SlipstreamService.WAITING)
         var retryable by mutableStateOf(false)
+        /** The last thing that went wrong, as [Variant.onFailure] gives it. */
+        var failure by mutableStateOf<Failure?>(null)
         /** An unpaired head unit found nearby. */
         var discovered by mutableStateOf<BluetoothDevice?>(null)
         /** Set until pairing ends; the head unit may start it itself after an SDP lookup. */
         var pairing by mutableStateOf<BluetoothDevice?>(null)
         /** A disabled head unit wanting to connect, as address and name. */
         var waitingDevice by mutableStateOf<Pair<String, String>?>(null)
+
+        class Failure(val message: String, val atUptimeMs: Long)
 
         /** Shows the connection screen in place of the remote. */
         fun home() {
@@ -629,7 +634,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         )
         val aaProblem = when {
             preview -> null
-            AndroidAuto.stuck -> "Android Auto is stuck. Stop and start its head unit server."
+            AndroidAuto.stuck -> "Android Auto was stuck and has been restarted. Start its head unit server."
             AndroidAuto.missing -> "Android Auto's head unit server isn't running. Start it from its settings."
             else -> null
         }
@@ -717,9 +722,18 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 }
             }
         }
+        LaunchedEffect(failure) {
+            val shown = failure?.takeIf { SystemClock.uptimeMillis() - it.atUptimeMs < FAILURE_FRESH_MS } ?: return@LaunchedEffect
+            snackbars.currentSnackbarData?.dismiss()
+            snackbars.showSnackbar(FailureVisuals(shown.message))
+        }
         Box(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), contentAlignment = Alignment.BottomCenter) {
-            // Only the switch shows one, so it takes the state's colour, as the pulse does.
             SnackbarHost(snackbars) { data ->
+                if (data.visuals is FailureVisuals) {
+                    Snackbar(data)
+                    return@SnackbarHost
+                }
+                // The switch's snackbar takes the state's colour, as the pulse does.
                 val content = if (listening) onPrimaryContainer else onTertiaryContainer
                 Snackbar(
                     containerColor = if (listening) primaryContainer else tertiaryContainer,
@@ -1126,6 +1140,14 @@ private const val SCREEN_MS = 500
 private const val BURST_MS = 900
 private const val LISTENING_STRENGTH = 0.5f
 private const val LABEL_FADE_MS = 250
+/** Older failures aren't shown on opening home. */
+private const val FAILURE_FRESH_MS = 60_000L
+
+private class FailureVisuals(override val message: String) : SnackbarVisuals {
+    override val actionLabel: String? = null
+    override val withDismissAction = true
+    override val duration = SnackbarDuration.Long
+}
 
 /** The old label out, then the new one in. */
 private fun labelFade() = fadeIn(tween(LABEL_FADE_MS, delayMillis = LABEL_FADE_MS)) togetherWith fadeOut(tween(LABEL_FADE_MS))

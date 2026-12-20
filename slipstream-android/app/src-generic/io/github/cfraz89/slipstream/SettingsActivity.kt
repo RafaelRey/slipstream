@@ -66,9 +66,10 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.RadioButton
-import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.Image
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.material3.Switch
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.Text
@@ -121,8 +122,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     /** A profile's submenus. */
     private enum class Section(val title: String, val icon: Int) {
         REMOTE("Phone Remote", R.drawable.ic_sl_phone),
-        HOME("Home screen", R.drawable.ic_sl_home),
-        NAVBAR("Navbar", R.drawable.ic_sl_screen),
+        UI("Slipstream UI", R.drawable.ic_sl_home),
     }
 
     private var nav: NavHostController? = null
@@ -433,7 +433,8 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                             if (!isDefault) DeleteProfileButton(this@SettingsActivity, profile, ::back)
                         }
                     }
-                    Previews(profile.id, Modifier.padding(start = 32.dp, end = 32.dp, bottom = 12.dp), collapse)
+                    if (section == null) Box(Modifier.padding(horizontal = 16.dp)) { ModeCard() }
+                    Previews(profile.id, section, Modifier.padding(start = 32.dp, end = 32.dp, bottom = 12.dp), collapse)
                 } }
                 SlidingNavHost(inner, MENU, Modifier.weight(1f)) {
                     composable(MENU) {
@@ -463,48 +464,23 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
 
     @Composable
     private fun ProfileMenu() {
-        val slipstream = SlipstreamMode.isOn(this)
-        Heading("Mode")
-        ModeCard()
+        if (!SlipstreamMode.isOn(this) || !AndroidAuto.installed(this)) return
         Heading("Settings")
-        SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
-            SectionRow(Section.REMOTE, "Controls and display")
-            if (slipstream) {
-                SectionRow(Section.HOME, "App, launcher and widgets")
-                ListItem(
-                    onClick = { startActivity(Profiles.editing(this@SettingsActivity, Intent(this@SettingsActivity, ShortcutsActivity::class.java))) },
-                    leadingContent = { GlyphBadge(R.drawable.ic_sl_shortcuts) },
-                    supportingContent = {
-                        val count = ShortcutStore.all(this@SettingsActivity).size
-                        Text(if (count == 1) "1 app" else "$count apps")
-                    },
-                    trailingContent = { Chevron() },
-                    colors = ListItemDefaults.onCard(),
-                ) { Text("Shortcuts") }
-                val bar = Navbar.isOn(this@SettingsActivity)
-                SectionRow(Section.NAVBAR, "Navigation, apps and status") {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Chevron()
-                        VerticalDivider(Modifier.height(32.dp).padding(horizontal = 12.dp))
-                        RowSwitch(bar) { setNavbar(it) }
-                    }
-                }
-                if (AndroidAuto.installed(this@SettingsActivity)) AndroidAutoSuppressRow()
-            } else if (AndroidAuto.installed(this@SettingsActivity)) {
-                AndroidAutoRow()
-            }
-        }
+        SectionCard(MaterialTheme.colorScheme.surfaceContainer) { AndroidAutoSuppressRow() }
     }
 
     @Composable
-    private fun SectionRow(section: Section, supporting: String, trailing: @Composable () -> Unit = { Chevron() }) {
+    private fun FavouritesRow() {
         ListItem(
-            onClick = { openSection(section) },
-            leadingContent = { GlyphBadge(section.icon) },
-            supportingContent = { Text(supporting) },
-            trailingContent = trailing,
+            onClick = { startActivity(Profiles.editing(this@SettingsActivity, Intent(this@SettingsActivity, ShortcutsActivity::class.java))) },
+            leadingContent = { GlyphBadge(R.drawable.ic_sl_shortcuts) },
+            supportingContent = {
+                val count = ShortcutStore.all(this@SettingsActivity).size
+                Text(if (count == 1) "1 app" else "$count apps")
+            },
+            trailingContent = { Chevron() },
             colors = ListItemDefaults.onCard(),
-        ) { Text(section.title) }
+        ) { Text("Favourites") }
     }
 
     private fun setNavbar(on: Boolean) {
@@ -524,12 +500,13 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 Heading("Display")
                 SectionCard(card) { RemoteDim.SettingsRows { revision++ } }
             }
-            Section.HOME -> {
+            Section.UI -> {
                 LauncherCard(this) { revision++ }
-                Heading("Widgets")
-                WidgetsCard(this) { revision++ }
+                Heading("Favourites")
+                SectionCard(card) { FavouritesRow() }
+                Heading("Navbar")
+                NavbarCard()
             }
-            Section.NAVBAR -> NavbarCard()
         }
     }
 
@@ -542,50 +519,118 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         }
     }
 
+    /** Slipstream or Android Auto, with what the chosen one is under it. */
     @Composable
     private fun ModeCard() {
         val slipstream = SlipstreamMode.isOn(this)
-        SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
-            listOf(
-                Triple(true, "Slipstream", "Dual screen UI. Custom UI on head unit, phone becomes remote. Runs apps the same as phone."),
-                Triple(false, "Android Auto", "Simplified car-centric UI, restricted app support"),
-            ).forEach { (on, title, description) ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .selectable(slipstream == on, role = Role.RadioButton) {
-                            SlipstreamMode.setOn(this@SettingsActivity, on, "settings")
-                            revision++
-                        }
-                        .padding(start = 8.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    RadioButton(selected = slipstream == on, onClick = null, modifier = Modifier.padding(12.dp))
-                    Column(Modifier.padding(top = 10.dp)) {
-                        Text(title, style = MaterialTheme.typography.bodyLarge)
-                        Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+        var explaining by remember { mutableStateOf(false) }
+        val icons = remember {
+            MODES.associate { mode ->
+                val pkg = if (mode.slipstream) packageName else AndroidAuto.PACKAGE
+                mode.slipstream to try {
+                    packageManager.getApplicationIcon(pkg).toBitmap().asImageBitmap()
+                } catch (e: PackageManager.NameNotFoundException) {
+                    null
                 }
             }
         }
+        SectionCard(
+            MaterialTheme.colorScheme.surfaceContainer,
+            Modifier.padding(top = 8.dp, bottom = 8.dp),
+            PaddingValues(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Mode", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Tooltipped("About modes") {
+                    IconButton({ explaining = true }) { Icon(painterResource(R.drawable.ic_sl_info), "About modes") }
+                }
+            }
+            ConnectedChoice(
+                MODES, MODES.first { it.slipstream == slipstream },
+                {
+                    SlipstreamMode.setOn(this@SettingsActivity, it.slipstream, "settings")
+                    revision++
+                },
+                Modifier.fillMaxWidth().padding(end = 12.dp),
+                fill = true,
+            ) { mode ->
+                icons[mode.slipstream]?.let { Image(it, null, Modifier.size(ButtonDefaults.IconSize)) }
+                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                Text(mode.title)
+            }
+            Text(
+                MODES.first { it.slipstream == slipstream }.summary,
+                Modifier.padding(top = 12.dp, end = 12.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (explaining) {
+            AlertDialog(
+                onDismissRequest = { explaining = false },
+                title = { Text("Modes") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        for (mode in MODES) Column {
+                            Text(mode.title, style = MaterialTheme.typography.titleSmall)
+                            Text(mode.detail, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        Text("Both use the phone as a remote.", style = MaterialTheme.typography.bodyMedium)
+                    }
+                },
+                confirmButton = { TextButton({ explaining = false }) { Text("OK") } },
+            )
+        }
     }
+
+    private class Mode(val slipstream: Boolean, val title: String, val summary: String, val detail: String)
+
+    private val MODES = listOf(
+        Mode(
+            true, "Slipstream", "Custom tablet UI, run full apps",
+            "Slipstream's own tablet-style UI on the head unit. Runs your full phone apps, side by side.",
+        ),
+        Mode(
+            false, "Android Auto", "Google's simplified UI, limited apps",
+            "Google's Android Auto UI. Only apps built for Android Auto.",
+        ),
+    )
 
     @Composable
     private fun RemoteCard() {
         RemoteEditor { revision++ }
     }
 
+    /** Corner buttons only on the menu, with no [section] open. */
     @Composable
-    private fun Previews(id: String, modifier: Modifier = Modifier, collapse: PreviewsCollapse? = null) {
+    private fun Previews(id: String, section: Section?, modifier: Modifier = Modifier, collapse: PreviewsCollapse? = null) {
         val context = remember(id) { ProfileContext(this, id) }
+        val slipstream = SlipstreamMode.isOn(context)
+        val menu = section == null
         ProfilePreviews(
             context,
-            display = SlipstreamMode.isOn(context),
+            slipstream = slipstream,
             modifier = modifier,
-            onDisplay = { panel -> startActivity(Profiles.editing(context, PreviewActivity.intent(context, panel))) },
+            showPhone = section != Section.UI,
+            onDisplay = { panel ->
+                if (PhoneRemoteActivity.connected) {
+                    notify("Not while the head unit's connected")
+                } else {
+                    startActivity(Profiles.editing(context, PreviewActivity.intent(context, panel)))
+                }
+            },
             // Opened from the remote, back is the remote.
             onPhone = { if (direct == id) finish() else PhoneRemoteActivity.preview(context) },
             collapse = collapse,
+            displayAction = when {
+                !menu -> null
+                slipstream -> CornerAction(R.drawable.ic_sl_edit, "Edit Slipstream UI") { openSection(Section.UI) }
+                AndroidAuto.installed(context) -> CornerAction(R.drawable.ic_sl_settings, "Android Auto settings") {
+                    startActivity(AndroidAuto.settings())
+                }
+                else -> null
+            },
+            phoneAction = if (menu) CornerAction(R.drawable.ic_sl_edit, "Edit phone remote") { openSection(Section.REMOTE) } else null,
         )
     }
 
@@ -598,6 +643,13 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         }
         val on = Navbar.isOn(context)
         SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
+            ListItem(
+                checked = on,
+                onCheckedChange = { setNavbar(it) },
+                leadingContent = { GlyphBadge(R.drawable.ic_sl_screen) },
+                trailingContent = { RowSwitch(on) },
+                colors = ListItemDefaults.onCard(),
+            ) { Text("Show navbar") }
             if (on) {
                 NavbarEdgeRow()
                 BarSizeRow()
@@ -673,17 +725,6 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 confirmButton = { TextButton(onClick = { explaining = false }) { Text("Close") } },
             )
         }
-    }
-
-    @Composable
-    private fun AndroidAutoRow() {
-        val icon = androidAutoIcon()
-        ListItem(
-            onClick = { startActivity(AndroidAuto.settings()) },
-            leadingContent = { PictureBadge(icon) },
-            supportingContent = { Text("Manage head unit server") },
-            colors = ListItemDefaults.onCard(),
-        ) { Text("Android Auto settings") }
     }
 
     @Composable

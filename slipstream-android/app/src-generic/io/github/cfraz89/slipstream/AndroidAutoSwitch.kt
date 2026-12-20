@@ -14,6 +14,8 @@ import java.util.concurrent.TimeUnit
 object AndroidAutoSwitch {
     private const val PREF = "android_auto_suppress"
     private const val OP = "BLUETOOTH_CONNECT"
+    /** Elapsed realtime, which survives the app restarting. */
+    private const val BUSY_AT = "android_auto_busy_at"
     /** Held past the link dropping, which a reset or retry does briefly. */
     private const val LINGER_MS = 60_000L
 
@@ -35,7 +37,13 @@ object AndroidAutoSwitch {
     /** [busy]: connecting to or connected to a CarPlay unit. */
     fun update(context: Context, busy: Boolean) {
         val now = SystemClock.elapsedRealtime()
-        if (busy) busyAt = now
+        val prefs = Profiles.global(context)
+        // Kept, so a restarted app still holds Android Auto off while the unit reconnects.
+        if (busyAt == 0L) busyAt = prefs.getLong(BUSY_AT, 0L).takeIf { it <= now } ?: 0L
+        if (busy) {
+            busyAt = now
+            prefs.edit().putLong(BUSY_AT, now).apply()
+        }
         this.busy = busy
         if (!AndroidAuto.installed(context)) return
         val lingering = !busy && busyAt != 0L && now - busyAt < LINGER_MS

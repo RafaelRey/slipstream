@@ -21,24 +21,56 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.IntOffset
+import io.github.cfraz89.slipstream.ui.R as UiR
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.cfraz89.slipstream.launcher.HomeBars
-import io.github.cfraz89.slipstream.launcher.HomePart
 import io.github.cfraz89.slipstream.launcher.Prefs
+import io.github.cfraz89.slipstream.launcher.ShortcutStore
 import io.github.cfraz89.slipstream.launcher.SplitLayout
 import io.github.cfraz89.slipstream.launcher.Wallpapers
 import androidx.compose.runtime.getValue
@@ -49,57 +81,214 @@ import androidx.compose.runtime.setValue
 @Composable
 fun LauncherCard(context: Context, onChange: () -> Unit) {
     Variant.homeAppToLayout(context)
+    Heading("Layout")
+    HeadingNote("Tap a side to change it, drag between them to resize")
+    LayoutCard(context)
+    Heading("Wallpaper")
     SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
-        SplitRow(context)
         WallpaperRow(context, onChange)
     }
 }
 
+/** Home's sides to tap and resize, with its orientations along the top and left. */
 @Composable
-fun WidgetsCard(context: Context, onChange: () -> Unit) {
-    SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
-        for (part in HomePart.entries) {
-            val shown = part.shown(context)
-            val icon = when (part) {
-                HomePart.CLOCK -> R.drawable.ic_sl_clock
-                HomePart.WEATHER -> io.github.cfraz89.slipstream.launcher.R.drawable.ic_weather_partly
-                HomePart.MEDIA -> R.drawable.ic_sl_music
+private fun LayoutCard(context: Context) {
+    var layout by remember { mutableStateOf(Prefs.splitLayout(context)) }
+    var sides by remember { mutableStateOf(List(Prefs.SIDES) { Prefs.side(context, it) }) }
+    var picking by rememberSaveable { mutableIntStateOf(0) }
+    val relayout = { Thread({ HomeBars.current?.relayout?.invoke() }, "slipstream-split").start() }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val value = it.data?.getStringExtra(AppPickerActivity.EXTRA_PACKAGE) ?: return@rememberLauncherForActivityResult
+        Prefs.setSide(context, picking, value)
+        sides = List(Prefs.SIDES) { i -> Prefs.side(context, i) }
+        relayout()
+    }
+    val widgets = Prefs.PANELS
+    fun choose(chosen: SplitLayout) {
+        if (chosen == layout) return
+        layout = chosen
+        Prefs.setSplitLayout(context, chosen)
+        relayout()
+    }
+    SectionCard(MaterialTheme.colorScheme.surfaceContainer, padding = PaddingValues(16.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val width = maxWidth - RULE - RULE_GAP
+            val height = width / SKETCH_ASPECT
+            Column(verticalArrangement = Arrangement.spacedBy(RULE_GAP)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(RULE_GAP)) {
+                    Orientation(UiR.drawable.ic_sl_rotate, "Auto", layout.stacked == null, Modifier.size(RULE)) {
+                        choose(layout.copy(stacked = null))
+                    }
+                    Orientation(UiR.drawable.ic_sl_split_side, "Horizontal", layout.stacked == false, Modifier.width(width).height(RULE)) {
+                        choose(layout.copy(stacked = false))
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(RULE_GAP)) {
+                    Orientation(UiR.drawable.ic_sl_split_stacked, "Vertical", layout.stacked == true, Modifier.width(RULE).height(height)) {
+                        choose(layout.copy(stacked = true))
+                    }
+                    LayoutPreview(layout, sides, Modifier.size(width, height), { choose(layout.copy(share = it)) }) { side ->
+                        picking = side
+                        pick.launch(
+                            Profiles.editing(context, Intent(context, AppPickerActivity::class.java))
+                                .putExtra(AppPickerActivity.EXTRA_CURRENT, sides[side])
+                                .putExtra(AppPickerActivity.EXTRA_TITLE, "Choose a widget or app")
+                                .putExtra(AppPickerActivity.EXTRA_WIDGETS, widgets.map { it.value }.toTypedArray())
+                                .putExtra(AppPickerActivity.EXTRA_WIDGET_LABELS, widgets.map { context.getString(it.label) }.toTypedArray())
+                                .putExtra(AppPickerActivity.EXTRA_WIDGET_ICONS, widgets.map { it.icon }.toIntArray())
+                                .putExtra(
+                                    AppPickerActivity.EXTRA_FAVOURITES,
+                                    ShortcutStore.all(context).map { it.packageName }.distinct().toTypedArray(),
+                                ),
+                        )
+                    }
+                }
             }
-            ListItem(
-                checked = shown,
-                onCheckedChange = {
-                    part.setShown(context, it)
-                    onChange()
-                },
-                leadingContent = { GlyphBadge(icon) },
-                trailingContent = { RowSwitch(shown) },
-                colors = ListItemDefaults.onCard(),
-            ) { Text(part.title) }
         }
     }
 }
 
-@Composable
-private fun SplitRow(context: Context) {
-    val layout = Prefs.splitLayout(context)
-    ListItem(
-        onClick = { context.startActivity(Profiles.editing(context, Intent(context, SplitActivity::class.java))) },
-        leadingContent = { GlyphBadge(R.drawable.ic_sl_columns) },
-        supportingContent = { Text(layout.title) },
-        trailingContent = { Chevron() },
-        colors = ListItemDefaults.onCard(),
-    ) { Text("Split") }
-}
+private val RULE = 36.dp
+private val RULE_GAP = 6.dp
+private val HANDLE_TOUCH = 32.dp
 
-/** [layout] on a landscape screen, its first side in the accent colour. */
 @Composable
-fun SplitSketch(layout: SplitLayout, chosen: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun Orientation(icon: Int, label: String, chosen: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Sketch(layout.title.substringAfter(' '), chosen, layout.stacked == null && layout.sides > 1, modifier, onClick) { screen, _ ->
-        HomeBars.split(screen, listOf(null, null), 0, layout).forEachIndexed { i, side ->
-            fill(side.rect, if (i == 0) colors.primary else colors.secondary.copy(alpha = 0.5f))
+    val background by animateColorAsState(if (chosen) colors.primary else colors.surfaceContainerHighest, label = "rule")
+    val content by animateColorAsState(if (chosen) colors.onPrimary else colors.onSurfaceVariant, label = "rule label")
+    Box(
+        modifier.clip(RoundedCornerShape(12.dp)).background(background)
+            .selectable(chosen, role = Role.RadioButton, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(painterResource(icon), label, Modifier.size(20.dp), tint = content)
+    }
+}
+
+/**
+ * Home on a landscape screen, each of [layout]'s sides showing what's on it, with a handle between
+ * them stepping through [SplitLayout.SHARES].
+ */
+@Composable
+private fun LayoutPreview(
+    layout: SplitLayout,
+    sides: List<String?>,
+    modifier: Modifier,
+    onResize: (Float) -> Unit,
+    onPick: (Int) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
+    // The handle's unstepped share while held.
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val step = dragging?.let(SplitLayout::nearest) ?: layout.share
+    val share by animateFloatAsState(step, spring(stiffness = Spring.StiffnessMediumLow), label = "share")
+    val current by rememberUpdatedState(layout.share)
+    val resize by rememberUpdatedState(onResize)
+    BoxWithConstraints(modifier.clip(RoundedCornerShape(16.dp)).background(colors.surfaceContainerHighest)) {
+        val w = constraints.maxWidth
+        val h = constraints.maxHeight
+        val density = LocalDensity.current
+        val compact = with(density) { COMPACT_SIDE.roundToPx() }
+        for (side in HomeBars.split(Rect(0, 0, w, h), sides, 0, layout.copy(share = share))) {
+            val r = side.rect
+            if (r.width() <= 0 || r.height() <= 0) continue
+            val bounds = with(density) {
+                Modifier.offset(r.left.toDp(), r.top.toDp()).size(r.width().toDp(), r.height().toDp())
+            }
+            Column(
+                bounds.clip(RoundedCornerShape(12.dp)).background(colors.secondaryContainer)
+                    .clickable { onPick(side.index) }.padding(8.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) { SideContent(side.value, labelled = r.height() >= compact && r.width() >= compact) }
+        }
+        val wide = layout.stacked?.not() ?: (w >= h)
+        val length = if (wide) w else h
+        val touch = with(density) { HANDLE_TOUCH.roundToPx() }
+        val start = (share * length - touch / 2f).roundToInt().coerceIn(0, length - touch)
+        val held = dragging != null
+        val grip by animateColorAsState(if (held) colors.primary else colors.onSurfaceVariant, label = "grip")
+        val marks by animateFloatAsState(if (held) 1f else 0f, label = "marks")
+        // Where the handle can stop, while it's held.
+        if (marks > 0f) {
+            Canvas(Modifier.fillMaxSize().alpha(marks)) {
+                val stroke = 2.dp.toPx()
+                for (s in SplitLayout.SHARES) {
+                    val at = (s * length).coerceIn(touch / 2f, length - touch / 2f)
+                    val color = if (s == step) colors.primary else colors.onSurface.copy(alpha = 0.5f)
+                    val width = if (s == step) stroke * 2 else stroke
+                    if (wide) {
+                        drawLine(color, Offset(at, 0f), Offset(at, size.height), width, StrokeCap.Round, PathEffect.dashPathEffect(floatArrayOf(stroke * 3, stroke * 3)))
+                    } else {
+                        drawLine(color, Offset(0f, at), Offset(size.width, at), width, StrokeCap.Round, PathEffect.dashPathEffect(floatArrayOf(stroke * 3, stroke * 3)))
+                    }
+                }
+            }
+        }
+        Box(
+            Modifier
+                .offset { if (wide) IntOffset(start, 0) else IntOffset(0, start) }
+                .then(if (wide) Modifier.width(HANDLE_TOUCH).fillMaxHeight() else Modifier.height(HANDLE_TOUCH).fillMaxWidth())
+                .pointerInput(wide, length) {
+                    detectDragGestures(
+                        onDragStart = { dragging = current },
+                        onDragEnd = {
+                            dragging?.let { resize(SplitLayout.nearest(it)) }
+                            dragging = null
+                        },
+                        onDragCancel = { dragging = null },
+                    ) { change, amount ->
+                        change.consume()
+                        val from = dragging ?: return@detectDragGestures
+                        val to = (from + (if (wide) amount.x else amount.y) / length).coerceIn(0f, 1f)
+                        if (SplitLayout.nearest(to) != SplitLayout.nearest(from)) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        dragging = to
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.size(if (wide) 6.dp else 40.dp, if (wide) 40.dp else 6.dp)
+                    .background(grip, CircleShape),
+            )
         }
     }
+}
+
+/** Shorter than this, a side shows just its icon. */
+private val COMPACT_SIDE = 88.dp
+
+@Composable
+private fun SideContent(value: String?, labelled: Boolean) {
+    val context = LocalContext.current
+    val pm = context.packageManager
+    val panel = Prefs.panel(value)
+    val app = remember(value) {
+        value?.takeIf { panel == null }?.let { runCatching { pm.getApplicationInfo(it, 0) }.getOrNull() }
+    }
+    when {
+        panel != null -> GlyphBadge(panel.icon)
+        app != null -> PictureBadge(remember(app) { app.loadIcon(pm) })
+        else -> GlyphBadge(io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_add)
+    }
+    if (!labelled) return
+    Spacer(Modifier.height(6.dp))
+    Text(
+        when {
+            panel != null -> context.getString(panel.label)
+            app != null -> remember(app) { app.loadLabel(pm).toString() }
+            else -> "Choose"
+        },
+        color = MaterialTheme.colorScheme.onSecondaryContainer,
+        style = MaterialTheme.typography.labelLarge,
+        textAlign = TextAlign.Center,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /**

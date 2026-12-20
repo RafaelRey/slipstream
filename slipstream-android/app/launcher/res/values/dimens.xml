@@ -32,14 +32,14 @@
     <dimen name="corner_radius">28dp</dimen>
     <dimen name="sheet_corner_radius">28dp</dimen>
     <dimen name="pill_radius">999dp</dimen>
-    <!-- px, matching the 52px waydroid-build gives the shade and drawer blur: past it the
-         SurfaceFlinger filter adds no passes, only cost. -->
-    <dimen name="blur_radius">52px</dimen>
-    <dimen name="side_button_height">36dp</dimen>
-    <dimen name="side_button_icon_size">22dp</dimen>
-    <dimen name="side_button_text_size">15sp</dimen>
-    <dimen name="picker_icon_size">32dp</dimen>
-    <dimen name="picker_cell_width">200dp</dimen>
+    <!-- SystemUI's, for its shade, notifications and dialogs. -->
+    <dimen name="blur_radius">34dp</dimen>
+    <dimen name="side_button_height">44dp</dimen>
+    <dimen name="side_button_icon_size">26dp</dimen>
+    <dimen name="side_button_text_size">17sp</dimen>
+    <!-- In an app tile's caption bar, CAPTION_DP in BarWindow. -->
+    <dimen name="caption_icon_size">26dp</dimen>
+    <dimen name="caption_text_size">17sp</dimen>
     <dimen name="notification_icon_size">36dp</dimen>
     <dimen name="notification_title_size">16sp</dimen>
     <dimen name="notification_text_size">14sp</dimen>

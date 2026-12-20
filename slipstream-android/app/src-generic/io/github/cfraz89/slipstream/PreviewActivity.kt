@@ -10,21 +10,31 @@ import android.os.Looper
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
-import android.widget.Toast
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.cfraz89.slipstream.launcher.LauncherPreview
+import io.github.cfraz89.slipstream.aa.AndroidAuto
 
-/** Slipstream mode's display rendered on the phone. Closes when its app exits. */
+/** The head unit's display, Slipstream's or Android Auto's, rendered on the phone. Closes when its app exits. */
 class PreviewActivity : ComponentActivity(), ProfileEditor {
     override val editingProfile: String?
         get() = intent.getStringExtra(Profiles.EXTRA_PROFILE)
@@ -58,12 +68,14 @@ class PreviewActivity : ComponentActivity(), ProfileEditor {
     @Volatile private var opened: PreviewDisplay.Open? = null
     /** Distinguishes the app exiting from it not having started. */
     private var seenApp = false
+    private val snackbars = SnackbarHostState()
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Settings won't open it then; this is the shell's way in.
         if (PhoneRemoteActivity.connected) {
-            Toast.makeText(this, "Not while the head unit's connected", Toast.LENGTH_SHORT).show()
+            Log.w("slipstream", "No preview while the head unit's connected")
             finish()
             return
         }
@@ -76,7 +88,7 @@ class PreviewActivity : ComponentActivity(), ProfileEditor {
                         TopBar("Preview", ::finish)
                         AndroidView(
                             factory = { context ->
-                                TextureView(context).apply {
+                                TextureView(context).also { texture = it }.apply {
                                     surfaceTextureListener = textureListener
                                     setOnTouchListener { _, event -> touched(event) }
                                 }
@@ -84,6 +96,9 @@ class PreviewActivity : ComponentActivity(), ProfileEditor {
                             modifier = panel?.let { (w, h) -> Modifier.fillMaxWidth().aspectRatio(w / h.toFloat()) }
                                 ?: Modifier.fillMaxWidth().weight(1f),
                         )
+                    }
+                    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), contentAlignment = Alignment.BottomCenter) {
+                        SnackbarHost(snackbars)
                     }
                 }
             }
@@ -100,9 +115,8 @@ class PreviewActivity : ComponentActivity(), ProfileEditor {
             PreviewDisplay.worker.execute {
                 val open = PreviewDisplay.open(this@PreviewActivity, out, width, height)
                 if (open == null) {
-                    runOnUiThread {
-                        Toast.makeText(this@PreviewActivity, "Slipstream's service isn't running", Toast.LENGTH_SHORT).show()
-                        finish()
+                    lifecycleScope.launch {
+                        snackbars.showSnackbar("Slipstream's service isn't running", duration = SnackbarDuration.Indefinite, withDismissAction = true)
                     }
                     return@execute
                 }
@@ -159,8 +173,20 @@ class PreviewActivity : ComponentActivity(), ProfileEditor {
         return true
     }
 
+    private var texture: TextureView? = null
+
+    /** Android Auto's only stills come from what it streams. */
+    private fun keepStill() {
+        val id = editingProfile ?: return
+        if (opened == null || SlipstreamMode.isOn(this) || !AndroidAuto.streaming) return
+        val (width, height) = panel ?: return
+        val frame = texture?.takeIf { it.isAvailable }?.getBitmap(width, height) ?: return
+        DisplayStills.fromPreview(applicationContext, id, width to height, frame)
+    }
+
     /** Not waited on: the relay may be blocked on a frame only this thread delivers. */
     private fun closeDisplay() {
+        keepStill()
         main.removeCallbacks(watchApp)
         // Queued after the open, so a display still opening gets closed too.
         PreviewDisplay.worker.execute {

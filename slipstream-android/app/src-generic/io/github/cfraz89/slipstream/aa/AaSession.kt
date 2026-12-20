@@ -29,6 +29,8 @@ class AaSession(
     private val link: AapLink,
     private val decoder: VideoDecoder,
     private val geometry: AaGeometry,
+    /** Asked through each silence before the version reply; false gives up. */
+    private val onSilent: (silentMs: Long) -> Boolean,
     /** Whether the handshake completed. */
     private val onEnded: (handshook: Boolean) -> Unit,
 ) {
@@ -54,7 +56,8 @@ class AaSession(
         Thread({
             // Always ends, or the dialler waits on this session forever.
             try {
-                if (link.handshake()) {
+                val since = SystemClock.elapsedRealtime()
+                if (link.handshake { running && onSilent(SystemClock.elapsedRealtime() - since) }) {
                     handshook = true
                     link.onQuiet = { running && link.sendEncrypted(ping()) }
                     while (running) {

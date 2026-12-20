@@ -18,7 +18,7 @@ class HiddenApiException(message: String, cause: Throwable? = null) : RuntimeExc
 /**
  * Hidden platform APIs behind Kotlin interfaces. A call goes to the target's public method of the
  * same name and matching parameters; without one, a property reads the field of its name. [Any]
- * parameters stand for hidden types. A result declared as another such interface, or a List of
+ * parameters stand for hidden types, `Array<Any>` for arrays of them. A result declared as another such interface, or a List of
  * one, comes back wrapped, and wrapped arguments go through unwrapped.
  */
 object Hidden {
@@ -76,7 +76,7 @@ object Hidden {
                 }
             }
             val raw = args.orEmpty().map(::unwrap).toTypedArray()
-            val result = when (val member = resolve(type, method)) {
+            val result = when (val member = resolve(type, method, raw)) {
                 is Method -> call { member.invoke(target, *raw) }
                 is Field -> call { member.get(target) }
                 else -> throw HiddenApiException("No ${type.name}.${method.name}")
@@ -87,10 +87,12 @@ object Hidden {
 
     private val members = ConcurrentHashMap<Pair<Class<*>, Method>, Member>()
 
-    private fun resolve(type: Class<*>, method: Method): Member? = members[type to method] ?: run {
+    /** Overloads matching alike are told apart by [args], and then not cached. */
+    private fun resolve(type: Class<*>, method: Method, args: Array<Any?>): Member? = members[type to method] ?: run {
         val params = method.parameterTypes
-        val found = type.methods.firstOrNull { it.name == method.name && matches(it.parameterTypes, params) }
-            ?: if (params.isEmpty()) field(type, method.name) else null
+        val candidates = type.methods.filter { it.name == method.name && matches(it.parameterTypes, params) }
+        if (candidates.size > 1) return candidates.firstOrNull { fits(it.parameterTypes, args) } ?: candidates.first()
+        val found = candidates.firstOrNull() ?: if (params.isEmpty()) field(type, method.name) else null
         found?.also { members[type to method] = it }
     }
 
@@ -103,7 +105,11 @@ object Hidden {
     private fun matches(hidden: Array<Class<*>>, declared: Array<Class<*>>) =
         hidden.size == declared.size && hidden.indices.all { i ->
             val d = declared[i]
-            if (d == Any::class.java) !hidden[i].isPrimitive else hidden[i] == d || hidden[i].isAssignableFrom(d)
+            when {
+                d == Any::class.java -> !hidden[i].isPrimitive
+                d == Array<Any>::class.java -> hidden[i].isArray && !hidden[i].componentType!!.isPrimitive
+                else -> hidden[i] == d || hidden[i].isAssignableFrom(d)
+            }
         }
 
     private fun fits(params: Array<Class<*>>, args: Array<Any?>) =

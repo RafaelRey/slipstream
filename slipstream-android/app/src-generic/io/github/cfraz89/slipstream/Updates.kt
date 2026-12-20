@@ -9,7 +9,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
-import android.widget.Toast
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -149,7 +148,7 @@ object Updates {
 
     private fun failed(context: Context) {
         installing = false
-        main { Toast.makeText(context, "Couldn't install the update", Toast.LENGTH_SHORT).show() }
+        main { Variant.onFailure(context, "Couldn't install the update") }
     }
 
     /** The installer's progress: the confirmation to show, then the outcome. */

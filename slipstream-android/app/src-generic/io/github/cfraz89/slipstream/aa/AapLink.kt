@@ -7,6 +7,7 @@ import android.util.Base64
 import io.github.cfraz89.slipstream.R
 import java.io.DataInputStream
 import java.io.IOException
+import java.io.PushbackInputStream
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
@@ -26,7 +27,7 @@ import javax.net.ssl.X509TrustManager
 class AapLink(private val socket: Socket, context: Context) {
     private companion object {
         const val READ_TIMEOUT_MS = 15_000
-        /** A working server answers at once; one that doesn't is stuck. */
+        /** Between asks of handshake's waiting. */
         const val VERSION_TIMEOUT_MS = 3_000
         const val HANDSHAKE_TIMEOUT_MS = 15_000L
         const val TYPE_ENCAPSULATED_SSL = 3
@@ -36,7 +37,9 @@ class AapLink(private val socket: Socket, context: Context) {
         const val FLAG_ENCRYPTED = 0x08
     }
 
-    private val input = DataInputStream(socket.getInputStream())
+    /** Lets the version reply's first byte be read on its own, so a timeout can't split a message. */
+    private val pushback = PushbackInputStream(socket.getInputStream())
+    private val input = DataInputStream(pushback)
     private val output = socket.getOutputStream()
     private val engine: SSLEngine = sslContext(context).createSSLEngine("android-auto", 5277).apply {
         useClientMode = true
@@ -52,10 +55,11 @@ class AapLink(private val socket: Socket, context: Context) {
         socket.keepAlive = true
     }
 
-    /** Version exchange, TLS, auth complete. */
-    fun handshake(): Boolean {
+    /** Version exchange, TLS, auth complete; waits on the version reply while [waiting]. */
+    fun handshake(waiting: () -> Boolean): Boolean {
         send(AapMessage.VERSION_REQUEST, AapMessage.VERSION_REQUEST.size)
-        val response = readPlain(VERSION_TIMEOUT_MS) ?: return false
+        if (!awaitReply(waiting)) return false
+        val response = readPlain() ?: return false
         if (response.first != TYPE_VERSION_RESPONSE) {
             AaLog.e("Expected a version response, got type ${response.first}")
             return false
@@ -106,6 +110,23 @@ class AapLink(private val socket: Socket, context: Context) {
         send(AapMessage.AUTH_COMPLETE, AapMessage.AUTH_COMPLETE.size)
         AaLog.i("Handshake done")
         return true
+    }
+
+    /** Asks [waiting] after each [VERSION_TIMEOUT_MS] of silence. */
+    private fun awaitReply(waiting: () -> Boolean): Boolean {
+        while (true) {
+            try {
+                socket.soTimeout = VERSION_TIMEOUT_MS
+                val first = pushback.read()
+                if (first < 0) return false
+                pushback.unread(first)
+                return true
+            } catch (e: SocketTimeoutException) {
+                if (!waiting()) return false
+            } catch (e: IOException) {
+                return false
+            }
+        }
     }
 
     private fun readPlain(timeoutMs: Int = READ_TIMEOUT_MS): Pair<Int, ByteArray>? {

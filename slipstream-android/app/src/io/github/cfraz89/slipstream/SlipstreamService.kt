@@ -34,6 +34,8 @@ class SlipstreamService : Service() {
         const val EXTRA_ADDRESS = "io.github.cfraz89.slipstream.ADDRESS"
         const val ACTION_RESUME = "io.github.cfraz89.slipstream.RESUME"
         const val WAITING = "Ready to connect"
+        /** A session's error when we stop it. */
+        private const val STOPPED = "Stopped"
         private const val BLOCKED_CHANNEL = "blocked"
         private const val BLOCKED_ID = 4
         private const val OFFER_CHANNEL = "offer"
@@ -457,6 +459,9 @@ class SlipstreamService : Service() {
         Profiles.connecting(this, unit.address, name(unit))
         val started = Session(this, handler, socket, wifi, { status(it) }, ::promote) { ended ->
             if (session !== ended) return@Session
+            if (!ended.streamed && ended.error != null && ended.error != STOPPED) {
+                Variant.onFailure(this, ended.failure ?: "Couldn't connect to ${shown(unit)}")
+            }
             session = null
             sessionUnit = null
             Profiles.disconnected(this)
@@ -474,6 +479,7 @@ class SlipstreamService : Service() {
             started.start(bluetooth.name(), bluetooth.address(), codec())
         } catch (e: IOException) {
             Log.e(TAG, "Could not start a session", e)
+            Variant.onFailure(this, "Couldn't connect to ${shown(unit)}")
             Bluetooth.closeQuietly(socket)
             session = null
             sessionUnit = null

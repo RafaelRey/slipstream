@@ -78,6 +78,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import io.github.cfraz89.slipstream.launcher.LauncherPreview
 import io.github.cfraz89.slipstream.ui.R as UiR
+import android.content.pm.PackageManager
+import androidx.core.graphics.drawable.toBitmap
+import io.github.cfraz89.slipstream.aa.AndroidAuto
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
@@ -116,7 +119,7 @@ object PreviewDisplay {
             LauncherPreview.profile = null
             return null
         }
-        val bars = Variant.showBars(context, layout)
+        val bars = if (SlipstreamMode.isOn(context)) Variant.showBars(context, layout) else null
         val touch = Variant.touch(context, d.left, d.top, d.width(), d.height())
         val token = Any()
         latest = token
@@ -165,15 +168,22 @@ private fun defaultScreen(screens: List<PreviewScreen>): PreviewScreen? {
 fun previewPanel(context: Context, id: String): Pair<Int, Int> =
     defaultScreen(previewScreens(context, id))?.size ?: panelSize(context)
 
-/** The display and phone previews side by side, each opening full screen on a tap, the display at its panel. */
+/**
+ * The display and phone previews side by side, each opening full screen on a tap, the display at
+ * its panel. Outside [slipstream] the display is Android Auto's, with no still.
+ */
 @Composable
 fun ProfilePreviews(
     context: Context,
-    display: Boolean,
+    slipstream: Boolean,
     modifier: Modifier,
+    showPhone: Boolean = true,
     onDisplay: (Pair<Int, Int>?) -> Unit,
     onPhone: () -> Unit,
     collapse: PreviewsCollapse? = null,
+    /** Buttons in the previews' corners. */
+    displayAction: CornerAction? = null,
+    phoneAction: CornerAction? = null,
 ) {
     val config = LocalConfiguration.current
     val phone = config.screenWidthDp.toFloat() / config.screenHeightDp
@@ -195,27 +205,60 @@ fun ProfilePreviews(
             SideEffect { collapse.range = range }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap, androidx.compose.ui.Alignment.CenterHorizontally)) {
-            if (display) {
-                // Connected, the session keeps it current.
-                if (!PhoneRemoteActivity.connected) RetakeOnChange(context, id, panel)
-                Labelled("Head unit", label) {
-                    Box(Modifier.height(height).aspectRatio(panelAspect).clip(SHAPE).background(Color.Black).clickable {
-                        DisplayStills.cancel()
-                        onDisplay(screen?.size)
-                    }) {
-                        DisplayStills.cached(context, id, panel)?.let {
-                            Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        }
-                        if (screens.isNotEmpty()) {
-                            ScreenPicker(screens, screen, Modifier.align(Alignment.TopStart).padding(6.dp)) { screen = it }
-                        }
+            // Connected, the session keeps it current.
+            if (slipstream && !PhoneRemoteActivity.connected) RetakeOnChange(context, id, panel)
+            Labelled("Head unit", label) {
+                Box(Modifier.height(height).aspectRatio(panelAspect).clip(SHAPE).background(Color.Black).clickable {
+                    DisplayStills.cancel()
+                    onDisplay(screen?.size)
+                }) {
+                    val still = DisplayStills.cached(context, id, panel)
+                    if (still != null) {
+                        Image(still.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    } else if (!slipstream) {
+                        AndroidAutoTile(context, Modifier.align(Alignment.Center))
                     }
+                    if (screens.isNotEmpty()) {
+                        ScreenPicker(screens, screen, Modifier.align(Alignment.TopStart).padding(6.dp)) { screen = it }
+                    }
+                    displayAction?.let { CornerButton(it, Modifier.align(Alignment.BottomEnd)) }
                 }
             }
-            Labelled("Phone", label) {
-                PhoneThumbnail(context, Modifier.height(height).aspectRatio(phone).clip(SHAPE), onPhone)
+            if (showPhone) Labelled("Phone", label) {
+                Box {
+                    PhoneThumbnail(context, Modifier.height(height).aspectRatio(phone).clip(SHAPE), onPhone)
+                    phoneAction?.let { CornerButton(it, Modifier.align(Alignment.BottomEnd)) }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun AndroidAutoTile(context: Context, modifier: Modifier) {
+    val icon = remember {
+        try {
+            context.packageManager.getApplicationIcon(AndroidAuto.PACKAGE).toBitmap().asImageBitmap()
+        } catch (e: PackageManager.NameNotFoundException) {
+            null
+        }
+    }
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        icon?.let { Image(it, null, Modifier.size(40.dp)) }
+        Text("Android Auto", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelMedium, color = Color.White)
+    }
+}
+
+class CornerAction(val icon: Int, val description: String, val onClick: () -> Unit)
+
+@Composable
+private fun CornerButton(action: CornerAction, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier.padding(6.dp).size(36.dp).clip(CircleShape).background(colors.primaryContainer).clickable(onClick = action.onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(painterResource(action.icon), action.description, Modifier.size(20.dp), tint = colors.onPrimaryContainer)
     }
 }
 
@@ -413,7 +456,13 @@ object DisplayStills {
     /** Bumped per still, so readers recompose. */
     private val versions = mutableStateMapOf<String, Int>()
 
-    private fun key(id: String, panel: Pair<Int, Int>) = "$id@${panel.first}x${panel.second}"
+    /** Per mode, which draw different screens. */
+    private fun key(context: Context, id: String, panel: Pair<Int, Int>): String {
+        val mode = if (SlipstreamMode.isOn(ProfileContext(context, id))) "" else AA_SUFFIX
+        return "$id$mode@${panel.first}x${panel.second}"
+    }
+
+    private const val AA_SUFFIX = "-aa"
 
     /** External, so adb can read them. */
     private fun dir(context: Context) = File(context.externalCacheDir ?: context.cacheDir, "stills")
@@ -422,19 +471,20 @@ object DisplayStills {
 
     /** From memory, else disk. */
     fun cached(context: Context, id: String, panel: Pair<Int, Int>): Bitmap? {
-        val key = key(id, panel)
+        val key = key(context, id, panel)
         versions[key]
         return taken[key] ?: BitmapFactory.decodeFile(file(context, key).path)?.also { taken[key] = it }
     }
 
     /** At every panel. */
     fun forget(context: Context, id: String) {
-        taken.keys.removeAll { it.startsWith("$id@") }
-        dir(context).listFiles()?.filter { it.name.startsWith("$id@") }?.forEach { it.delete() }
+        fun ours(name: String) = name.startsWith("$id@") || name.startsWith("$id$AA_SUFFIX@")
+        taken.keys.removeAll(::ours)
+        dir(context).listFiles()?.filter { ours(it.name) }?.forEach { it.delete() }
     }
 
     private fun keep(context: Context, id: String, panel: Pair<Int, Int>, still: Bitmap) {
-        val key = key(id, panel)
+        val key = key(context, id, panel)
         taken[key] = still
         versions[key] = (versions[key] ?: 0) + 1
         val f = file(context, key)
@@ -462,6 +512,14 @@ object DisplayStills {
         executor.execute { keep(context, id, panel, still) }
     }
 
+    /** From a full-size frame of a live preview. Doesn't block. */
+    fun fromPreview(context: Context, id: String, panel: Pair<Int, Int>, frame: Bitmap) {
+        executor.execute {
+            keep(context, id, panel, Bitmap.createScaledBitmap(frame, panel.first / SCALE, panel.second / SCALE, true))
+            frame.recycle()
+        }
+    }
+
     /** Null without the display server, or if the launcher never drew. Blocks. */
     fun take(context: Context, id: String, panel: Pair<Int, Int>): Bitmap? {
         cancelled = false
@@ -479,8 +537,8 @@ object DisplayStills {
     }
 
     private fun capture(context: Context, id: String, panel: Pair<Int, Int>, scale: Int? = null): Bitmap? {
-        // The launcher runs once; a session's display keeps it.
-        if (cancelled || Session.current != null) return null
+        // The launcher runs once; a session's display keeps it. Android Auto's come from its sessions and previews.
+        if (cancelled || Session.current != null || !SlipstreamMode.isOn(ProfileContext(context, id))) return null
         val (width, height) = panel
         val reader = ImageReader.newInstance(
             width, height, PixelFormat.RGBA_8888, 3,

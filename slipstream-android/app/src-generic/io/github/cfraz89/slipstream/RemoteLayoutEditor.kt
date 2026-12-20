@@ -38,9 +38,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.painterResource
@@ -384,16 +381,8 @@ private fun PieceDialog(
                     }
                     if (piece.mode == RemoteLayout.Mode.BUTTONS) {
                         Section("Directions") {
-                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                                CLOCKWISE.forEachIndexed { i, d ->
-                                    SegmentedButton(
-                                        selected = d == direction,
-                                        onClick = { direction = d },
-                                        shape = SegmentedButtonDefaults.itemShape(i, CLOCKWISE.size),
-                                        icon = {},
-                                        label = { DirectionGlyph(d) },
-                                    )
-                                }
+                            ConnectedChoice(CLOCKWISE, direction, { direction = it }, Modifier.fillMaxWidth(), fill = true) {
+                                DirectionGlyph(it)
                             }
                             val taken = layout.used(piece.id) +
                                 Direction.entries.filter { it != direction }.map { piece.binding(it).button }
@@ -576,18 +565,7 @@ private fun <T> Segmented(
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        SingleChoiceSegmentedButtonRow {
-            options.forEachIndexed { i, option ->
-                SegmentedButton(
-                    selected = option == selected,
-                    onClick = { pick(option) },
-                    enabled = option == selected || enabled(option),
-                    shape = SegmentedButtonDefaults.itemShape(i, options.size),
-                    icon = {},
-                    label = { Text(name(option)) },
-                )
-            }
-        }
+        ConnectedChoice(options, selected, pick, enabled = enabled) { Text(name(it)) }
     }
 }
 

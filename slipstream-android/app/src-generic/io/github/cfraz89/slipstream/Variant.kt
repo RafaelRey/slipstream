@@ -26,7 +26,6 @@ import android.view.Surface
 import io.github.cfraz89.slipstream.aa.AndroidAuto
 import io.github.cfraz89.slipstream.launcher.AllAppsActivity
 import io.github.cfraz89.slipstream.launcher.HomeBars
-import io.github.cfraz89.slipstream.launcher.SplitLayout
 import io.github.cfraz89.slipstream.launcher.ShortcutStore
 import io.github.cfraz89.slipstream.launcher.Prefs as LauncherPrefs
 import java.io.File
@@ -43,10 +42,9 @@ object Variant {
 
     fun reportContext(name: String, values: Map<String, Any?>) = Reports.context(name, values)
 
-    /** Of Slipstream mode's display, for [id]'s preview. */
-    fun sessionStill(context: Context, id: String, panel: Pair<Int, Int>, still: android.graphics.Bitmap) {
-        if (SlipstreamMode.isOn(ProfileContext(context, id))) DisplayStills.live(context, id, panel, still)
-    }
+    /** Of the session's display, for [id]'s preview. */
+    fun sessionStill(context: Context, id: String, panel: Pair<Int, Int>, still: android.graphics.Bitmap) =
+        DisplayStills.live(context, id, panel, still)
     /** Constant for the shell server, which has no app context. */
     const val APP_ID = "io.github.cfraz89.slipstream"
 
@@ -76,6 +74,11 @@ object Variant {
         Profiles.global(context).edit().putString("status", text).putBoolean("retryable", retryable).apply()
         PhoneRemoteActivity.status = text
         PhoneRemoteActivity.retryable = retryable
+    }
+
+    /** Something that went wrong, a connection say, for home to show a while. */
+    fun onFailure(context: Context, message: String) {
+        PhoneRemoteActivity.failure = PhoneRemoteActivity.Companion.Failure(message, SystemClock.uptimeMillis())
     }
 
     fun onLinked(context: Context, linked: Boolean) {
@@ -261,7 +264,7 @@ object Variant {
         val app = Choices.current(context)
         if (!Choices.isApp(app)) return
         LauncherPrefs.setSide(context, 0, app.substringBefore('/'))
-        LauncherPrefs.setSplitLayout(context, SplitLayout.SINGLE)
+        LauncherPrefs.setSplitLayout(context, LauncherPrefs.splitLayout(context).copy(share = 1f))
         Choices.choose(context, Choices.LAUNCHER)
     }
 
@@ -323,9 +326,10 @@ object Variant {
         )
     }
 
-    /** Null without the shell server. */
+    /** Null without the shell server in Slipstream mode. */
     fun openPreview(context: Context, width: Int, height: Int, density: Int, target: Surface): Runnable? =
-        Shell.openPreview(target, width, height, density, appFor(context))
+        if (SlipstreamMode.isOn(context)) Shell.openPreview(target, width, height, density, appFor(context))
+        else AndroidAuto.open(context, width, height, target)
 
     fun touch(context: Context, viewX: Int, viewY: Int, viewWidth: Int, viewHeight: Int) =
         Touch { action, pointer, panelX, panelY ->

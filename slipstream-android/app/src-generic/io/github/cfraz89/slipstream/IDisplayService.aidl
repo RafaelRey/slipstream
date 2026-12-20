@@ -100,6 +100,9 @@ interface IDisplayService {
     /** Sets {@code pkg}'s app op {@code op} to allow or ignore, leaving the app running. False on failure. */
     boolean setAppOp(String pkg, String op, boolean allowed) = 40;
 
+    /** Force-stops {@code pkg}. */
+    void forceStop(String pkg) = 47;
+
     /** Packages of the display's app tasks, top first; Slipstream's own are left out. */
     String[] recentApps() = 41;
 
@@ -108,9 +111,20 @@ interface IDisplayService {
      * {@code home} ("pkg/class"), which fills the display and takes focus only on top. Empty
      * {@code apps} gives apps the whole display. Going home opens each of {@code docked}
      * (packages) over it in its rect, four ints each in {@code docks}, until it is switched to.
-     * Each docked app's top {@code caption} px are a caption bar inset.
+     * A dock filling {@code apps} is placed as if fullscreen; others lay out below home's
+     * {@code caption} px bar along their top. Apps that show the system bars on the whole display
+     * lay out clear of {@code navbar}.
      */
-    void setBounds(in int[] apps, String home, in int[] docks, in String[] docked, int caption) = 42;
+    void setBounds(in int[] apps, String home, in int[] docks, in String[] docked, int caption, in int[] navbar) = 42;
+
+    /** Packages hiding the system bars, kept clear of home's. */
+    String[] immersiveApps() = 44;
+
+    /** Docked packages drawing their own caption bar, around home's title at its start. */
+    String[] captionedApps() = 45;
+
+    /** Docked packages whose caption bar shows, for a while after a touch on them. */
+    String[] revealedApps() = 46;
 
     /** Whether the top app fills the apps' bounds over home, rather than sitting docked beside it. */
     boolean coversHome() = 43;

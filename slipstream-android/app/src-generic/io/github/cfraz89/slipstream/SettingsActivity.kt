@@ -1,8 +1,6 @@
 package io.github.cfraz89.slipstream
 
 import android.Manifest
-import android.app.NotificationManager
-import android.content.ComponentName
 import android.content.Intent
 import io.github.cfraz89.slipstream.launcher.ShortcutStore
 import android.content.SharedPreferences
@@ -12,7 +10,6 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -21,9 +18,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.foundation.pager.HorizontalPager
@@ -42,10 +36,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
@@ -60,7 +51,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -74,8 +64,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
-import androidx.compose.material3.Switch
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import io.github.cfraz89.slipstream.aa.AndroidAuto
@@ -89,15 +77,17 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.compose.animation.core.EaseInCubic
 import androidx.compose.animation.core.EaseOutCubic
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -108,11 +98,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /** Devices, profiles and help, as tabs; a device's or profile's page opens over them. */
 class SettingsActivity : ComponentActivity(), ProfileEditor {
@@ -418,6 +405,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     }
 
     /** Changes to the session's profile apply mid-session. */
+    @OptIn(ExperimentalSharedTransitionApi::class)
     @Composable
     private fun ProfileScreen(id: String) {
         val inner = rememberNavController()
@@ -435,24 +423,41 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 key(revision, id) { Profiles.all(this@SettingsActivity).firstOrNull { it.id == id }?.let { profile ->
                     val isDefault = Profiles.default(this@SettingsActivity).id == profile.id
                     if (section != null) {
-                        TopBar(section.title, ::up, subtitle = profile.name)
+                        TopBar(section.title, ::up, subtitle = profile.name) {
+                            val preview: (() -> Unit)? = when (section) {
+                                Section.UI -> { -> previewDisplay(profile.id) }
+                                Section.REMOTE -> { -> previewPhone(profile.id) }
+                                else -> null
+                            }
+                            preview?.let {
+                                Tooltipped("Preview") {
+                                    IconButton(it) { Icon(painterResource(R.drawable.ic_sl_preview), "Preview") }
+                                }
+                            }
+                        }
                     } else {
                         TopBar(if (isDefault) profile.name else title.ifBlank { profile.name }, ::up) {
                             if (!isDefault) DeleteProfileButton(this@SettingsActivity, profile, ::back)
                         }
                     }
-                    // A section's previews stay above it; the menu's scroll with it.
-                    if (section != null) Previews(profile.id, section, Modifier.padding(start = 32.dp, end = 32.dp, bottom = 12.dp), collapse)
                 } }
-                SlidingNavHost(inner, MENU, Modifier.weight(1f)) {
-                    composable(MENU) {
-                        MenuPage(id) { profile, isDefault ->
-                            ModeCard()
-                            Previews(profile.id, null, Modifier.padding(vertical = 8.dp))
-                            if (!isDefault) ProfileIdentity(this@SettingsActivity, profile, onRenamed = { title = it })
+                SharedTransitionLayout(Modifier.weight(1f)) {
+                    SlidingNavHost(inner, MENU) {
+                        composable(MENU) {
+                            MenuPage(id) { profile, isDefault ->
+                                ModeCard()
+                                Previews(profile.id, null, Modifier.padding(vertical = 8.dp), page = this@composable)
+                                if (!isDefault) ProfileIdentity(this@SettingsActivity, profile, onRenamed = { title = it })
+                            }
+                        }
+                        for (s in Section.entries) composable(s.name) {
+                            // Above the page's scroll, shrinking as it scrolls.
+                            Column {
+                                Previews(id, s, Modifier.padding(start = 32.dp, end = 32.dp, bottom = 12.dp), collapse, page = this@composable)
+                                MenuPage(id) { _, _ -> SectionContent(s) }
+                            }
                         }
                     }
-                    for (s in Section.entries) composable(s.name) { MenuPage(id) { _, _ -> SectionContent(s) } }
                 }
             }
         }
@@ -603,10 +608,19 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         RemoteEditor { revision++ }
     }
 
-    /** Corner buttons only on the menu, with no [section] open. */
+    /** As cards on the menu; bare above a [section]. */
+    @OptIn(ExperimentalSharedTransitionApi::class)
     @Composable
-    private fun Previews(id: String, section: Section?, modifier: Modifier = Modifier, collapse: PreviewsCollapse? = null) {
-        val context = remember(id) { ProfileContext(this, id) }
+    private fun SharedTransitionScope.Previews(
+        id: String,
+        section: Section?,
+        modifier: Modifier = Modifier,
+        collapse: PreviewsCollapse? = null,
+        page: AnimatedVisibilityScope,
+    ) {
+        val context = remember(id) { ProfileContext(this@SettingsActivity, id) }
+        @Composable
+        fun shared(key: String) = Modifier.sharedElement(rememberSharedContentState("$id/$key"), page)
         val slipstream = SlipstreamMode.isOn(context)
         val menu = section == null
         ProfilePreviews(
@@ -616,27 +630,34 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
             showDisplay = section != Section.REMOTE,
             showPhone = section != Section.UI,
             labels = menu,
-            onDisplay = { panel ->
-                if (PhoneRemoteActivity.connected) {
-                    notify("Not while the head unit's connected")
-                } else {
-                    startActivity(Profiles.editing(context, PreviewActivity.intent(context, panel)))
-                }
-            },
-            // Opened from the remote, back is the remote.
-            onPhone = { if (direct == id) finish() else PhoneRemoteActivity.preview(context) },
             collapse = collapse,
-            displayAction = when {
+            onDisplay = when {
                 !menu -> null
-                slipstream -> PreviewAction(R.drawable.ic_sl_edit, "Edit") { openSection(Section.UI) }
-                AndroidAuto.installed(context) -> PreviewAction(R.drawable.ic_sl_settings, "Settings") {
-                    startActivity(AndroidAuto.settings())
-                }
+                slipstream -> { -> openSection(Section.UI) }
+                AndroidAuto.installed(context) -> { -> startActivity(AndroidAuto.settings()) }
                 else -> null
             },
-            phoneAction = if (menu) PreviewAction(R.drawable.ic_sl_edit, "Edit") { openSection(Section.REMOTE) } else null,
+            onPhone = if (menu) { -> openSection(Section.REMOTE) } else null,
+            onScreen = { previewScreen = it },
+            displayModifier = shared("display"),
+            phoneModifier = shared("phone"),
         )
     }
+
+    /** The head unit screen the previews show, for the fullscreen preview. */
+    private var previewScreen: Pair<Int, Int>? = null
+
+    private fun previewDisplay(id: String) {
+        if (PhoneRemoteActivity.connected) {
+            notify("Not while the head unit's connected")
+            return
+        }
+        DisplayStills.cancel()
+        val context = ProfileContext(this, id)
+        startActivity(Profiles.editing(context, PreviewActivity.intent(context, previewScreen)))
+    }
+
+    private fun previewPhone(id: String) = PhoneRemoteActivity.preview(ProfileContext(this, id))
 
     @Composable
     private fun NavbarCard() {

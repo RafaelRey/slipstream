@@ -160,6 +160,11 @@ impl LinkState {
         self.first_pending_at = None;
     }
 
+    /// Our SYN+ACK, while the handshake awaits its ACK.
+    pub fn syn_ack(&self) -> Option<Unacked> {
+        self.unacked.iter().find(|u| u.control.syn && u.control.ack).cloned()
+    }
+
     pub fn record_retransmit(&mut self, seq: u8) {
         self.last_tx = Instant::now();
         if let Some(entry) = self.unacked.iter_mut().find(|u| u.seq == seq) {

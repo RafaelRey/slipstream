@@ -2,15 +2,8 @@
 
 package io.github.cfraz89.slipstream
 
-import android.app.PendingIntent
-import android.app.RemoteAction
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
-import android.content.pm.PackageManager
-import android.content.res.Configuration
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
 import android.os.Bundle
 import android.os.Handler
@@ -18,9 +11,6 @@ import android.bluetooth.BluetoothDevice
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
-import android.util.Rational
-import android.view.HapticFeedbackConstants
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
@@ -48,10 +38,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -79,12 +65,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -113,7 +96,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -123,38 +105,30 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.window.Dialog
 import io.github.cfraz89.slipstream.aa.AndroidAuto
 import io.github.cfraz89.slipstream.ui.R as UiR
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LoadingIndicator
 import kotlinx.coroutines.delay
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.cfraz89.slipstream.launcher.AppEntry
 import io.github.cfraz89.slipstream.launcher.AppRepository
 import io.github.cfraz89.slipstream.launcher.LauncherTheme
-import io.github.cfraz89.slipstream.launcher.Prefs
 import io.github.cfraz89.slipstream.launcher.ShortcutStore
 import io.github.cfraz89.slipstream.launcher.hudCaption
 import io.github.cfraz89.slipstream.launcher.hudText
@@ -203,10 +177,11 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         /** Loading apps with icons is slow. */
         @Volatile private var appsCache: List<AppEntry>? = null
 
-        /** The remote with inert controls; the live remote during a session. */
+        /** Over the caller, so back returns to it: inert controls, or live ones during a session. */
         fun preview(context: Context) {
-            val screen = if (connected) PhoneRemoteActivity::class.java else PhoneRemotePreviewActivity::class.java
-            context.startActivity(Profiles.editing(context, Intent(context, screen).putExtra(EXTRA_PREVIEW, true)))
+            context.startActivity(
+                Profiles.editing(context, Intent(context, PhoneRemotePreviewActivity::class.java).putExtra(EXTRA_PREVIEW, true)),
+            )
         }
 
         val open get() = current.get()?.isFinishing == false
@@ -265,7 +240,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         preview = intent.getBooleanExtra(EXTRA_PREVIEW, false) && !connected
-        if (!preview) current = WeakReference(this)
+        if (this !is PhoneRemotePreviewActivity) current = WeakReference(this)
         window.setDecorFitsSystemWindows(false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // Cheap enough to read up front; setup issues wait for the poll.
@@ -722,11 +697,13 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 }
             }
             val version = remember { Updates.label(this@PhoneRemoteActivity) }
-            Text(
-                version,
-                Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
-                style = hudText(12.sp, FontWeight.Normal, onSurfaceVariant),
-            )
+            Row(
+                Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp).heightIn(min = 40.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(version, style = hudText(14.sp, FontWeight.Normal, onSurfaceVariant))
+                update?.takeIf { loaded }?.let { release -> UpdateButton(release) }
+            }
         }
         LaunchedEffect(failure) {
             val shown = failure?.takeIf { SystemClock.uptimeMillis() - it.atUptimeMs < FAILURE_FRESH_MS } ?: return@LaunchedEffect
@@ -865,37 +842,37 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 }
             }
         }
-        update?.takeIf { loaded }?.let { release ->
-            Row(
-                Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(sheet)
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f).padding(end = 16.dp)) {
-                    Text(
-                        "Slipstream ${release.version} (build ${release.build}) available",
-                        style = hudText(15.sp, FontWeight.Normal, onSurface),
-                    )
-                    if (updating) {
-                        var progress by remember { mutableStateOf<Float?>(null) }
-                        LaunchedEffect(Unit) {
-                            while (true) {
-                                progress = Updates.progress
-                                delay(UPDATE_POLL_MS)
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        val bar = Modifier.fillMaxWidth().clip(CircleShape)
-                        progress?.let {
-                            LinearWavyProgressIndicator(progress = { it }, modifier = bar, color = primary, trackColor = primaryContainer)
-                        } ?: LinearWavyProgressIndicator(modifier = bar, color = primary, trackColor = primaryContainer)
-                    }
-                }
-                Pill("Update", busy = updating) {
-                    updating = true
-                    Updates.install(this@PhoneRemoteActivity, release)
+    }
+
+    /** Beside the version; a ring while it installs. */
+    @Composable
+    private fun UpdateButton(release: Updates.Release) {
+        val colors = MaterialTheme.colorScheme
+        if (updating) {
+            var progress by remember { mutableStateOf<Float?>(null) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    progress = Updates.progress
+                    delay(UPDATE_POLL_MS)
                 }
             }
+            val ring = Modifier.padding(start = 12.dp).size(20.dp)
+            progress?.let {
+                CircularProgressIndicator(progress = { it }, modifier = ring, color = colors.primary, strokeWidth = 2.5.dp)
+            } ?: CircularProgressIndicator(ring, color = colors.primary, strokeWidth = 2.5.dp)
+            return
+        }
+        TextButton(
+            onClick = {
+                updating = true
+                Updates.install(this, release)
+            },
+            Modifier.padding(start = 4.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp),
+        ) {
+            Icon(painterResource(R.drawable.ic_sl_update), null, Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Update to build ${release.build}", style = MaterialTheme.typography.labelLarge)
         }
     }
 

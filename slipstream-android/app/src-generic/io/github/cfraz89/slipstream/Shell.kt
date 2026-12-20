@@ -25,7 +25,7 @@ object Shell {
 
     /**
      * Blocks. Relative to the display: [apps], null for all of it; [home] ("pkg/class") fills it;
-     * each of [docked] (packages) sits in its [docks] rect while home is up, below a [caption] px bar.
+     * each of [docked] (packages) sits in its [docks] rect while home is up.
      * Apps showing the system bars on the whole display take the [navbar] as an inset.
      */
     fun setBounds(
@@ -33,14 +33,13 @@ object Shell {
         home: String = "",
         docks: List<Rect> = emptyList(),
         docked: List<String> = emptyList(),
-        caption: Int = 0,
         navbar: Rect? = null,
     ) {
         fun Rect.ints() = intArrayOf(left, top, right, bottom)
         try {
             active?.setBounds(
                 apps?.ints() ?: IntArray(0), home, docks.flatMap { it.ints().asList() }.toIntArray(), docked.toTypedArray(),
-                caption, navbar?.ints() ?: IntArray(0),
+                navbar?.ints() ?: IntArray(0),
             )
         } catch (ignored: RemoteException) {
         }
@@ -48,18 +47,6 @@ object Shell {
 
     fun immersiveApps(): Set<String> = try {
         active?.immersiveApps()?.toSet().orEmpty()
-    } catch (e: RemoteException) {
-        emptySet()
-    }
-
-    fun captionedApps(): Set<String> = try {
-        active?.captionedApps()?.toSet().orEmpty()
-    } catch (e: RemoteException) {
-        emptySet()
-    }
-
-    fun revealedApps(): Set<String> = try {
-        active?.revealedApps()?.toSet().orEmpty()
     } catch (e: RemoteException) {
         emptySet()
     }

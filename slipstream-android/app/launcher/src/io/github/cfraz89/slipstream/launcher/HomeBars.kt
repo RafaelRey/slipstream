@@ -35,7 +35,7 @@ object HomeBars {
 
     /**
      * In px: [insets] keep home's content clear of [panels]. [split] is empty without a dashboard.
-     * Off the main thread: [openSplit], [fullscreen], [relayout].
+     * Off the main thread: [openSplit], [relayout].
      */
     class Bars(
         val displayId: Int,
@@ -44,13 +44,7 @@ object HomeBars {
         val split: List<Side>,
         /** An app is over home. */
         val covered: State<Boolean>,
-        /** Packages drawing their own caption bar, around its title. */
-        val captioned: State<Set<String>>,
-        /** Packages whose caption bar shows, a while after a touch on their tile. */
-        val revealed: State<Set<String>>,
         val openSplit: () -> Unit,
-        /** A side's app (a package) out of its tile, over home. */
-        val fullscreen: (String) -> Unit,
         /** Applies changed sides. */
         val relayout: () -> Unit,
     )
@@ -66,17 +60,13 @@ object HomeBars {
     /** Of the area's short side. */
     private const val MARGIN = 0.025f
 
-    /** An app's caption title, at the bar's start, in bar heights; apps drawing their own bar keep clear of it. */
-    const val CAPTION_TITLE = 5
-
-    /** [values] laid out as [layout] says; panels get a [header], apps a [caption] bar. */
-    fun split(area: Rect, values: List<String?>, header: Int, layout: SplitLayout, caption: Int = header): List<Side> {
+    /** [values] laid out as [layout] says; each side below a [header]. */
+    fun split(area: Rect, values: List<String?>, header: Int, layout: SplitLayout): List<Side> {
         val margin = (minOf(area.width(), area.height()) * MARGIN).roundToInt()
         val share = layout.share
         val inner = Rect(area).apply { inset(margin, margin) }
         fun side(index: Int, rect: Rect): Side {
-            val value = values[index]
-            return Side(index, rect, if (value != null && !Prefs.isPanel(value)) caption else header, value)
+            return Side(index, rect, header, values[index])
         }
         // The other side's app isn't laid out, so it's never docked.
         val alone = when {

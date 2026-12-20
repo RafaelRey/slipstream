@@ -58,7 +58,7 @@ class RemoteDim(private val activity: Activity, private val live: () -> Boolean)
         private const val KEY_FIXED = "remote_brightness"
         private const val IDLE_MIN = 5f
         private const val IDLE_MAX = 90f
-        private const val DEFAULT_IDLE = 50
+        private const val DEFAULT_IDLE = 33
         private const val DEFAULT_FIXED = 50
         /** Adjustment's multiplier at either end; the slider runs -1 to 1 on a log scale. */
         private const val ADJUST_SPAN = 4f

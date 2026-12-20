@@ -1,9 +1,6 @@
 package io.github.cfraz89.slipstream.launcher
 
 import android.app.WallpaperManager
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.animation.ValueAnimator
@@ -32,7 +29,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.ComponentDialog
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.ui.draw.drawWithContent
@@ -52,23 +48,16 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.border
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -84,7 +73,6 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
@@ -93,7 +81,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -628,10 +615,7 @@ class HomeActivity : ComponentActivity() {
         for (side in bars.split) {
             val body = bars.body(side)
             val app = side.app
-            if (app != null && !side.full) {
-                CaptionBar(bars, side, app)
-                RoundedCorners(side.rect, bars.covered)
-            }
+            if (app != null && !side.full) RoundedCorners(side.rect, bars.covered)
             when (side.value) {
                 Prefs.SHORTCUTS -> Shortcuts(Modifier.at(body))
                 Prefs.OVERVIEW -> Overview(Modifier.at(body))
@@ -665,14 +649,23 @@ class HomeActivity : ComponentActivity() {
                 if (w >= OVERVIEW_ROW_WIDTH && h < OVERVIEW_ROW_MAX_HEIGHT) {
                     val details = h >= full + line
                     val height = minOf(full, h - if (details) line else 0.dp)
+                    // Spare width split evenly between the modules, each at least [pad] apart.
                     Row(
                         Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.spacedBy(pad),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (clock) Clock(Modifier.weight(1f), height, details, scale)
-                        if (showWeather) Weather(Alignment.Start, height, details, scale)
-                        if (media) NowPlayingRow(nowPlaying, Modifier.weight(1.5f), scale)
+                        val apart = Modifier.padding(start = pad)
+                        if (clock) Clock(Modifier.width(IntrinsicSize.Max), height, details, scale, fitWidth = false)
+                        if (showWeather) Box(if (clock) apart else Modifier) { Weather(Alignment.Start, height, details, scale) }
+                        if (media) {
+                            NowPlayingRow(
+                                nowPlaying,
+                                Modifier.weight(1f, fill = false).then(if (clock || showWeather) apart else Modifier),
+                                scale,
+                                fill = false,
+                            )
+                        }
                     }
                     return@Box
                 }
@@ -702,51 +695,6 @@ class HomeActivity : ComponentActivity() {
                     if (media) NowPlayingRow(nowPlaying, Modifier.fillMaxWidth(), scale)
                 }
             }
-        }
-    }
-
-    /** Over [app]'s top a while after a touch on it, tapped to make it fullscreen; gone while an app covers home. */
-    @Composable
-    private fun CaptionBar(bars: HomeBars.Bars, side: HomeBars.Side, app: String) {
-        // An app drawing its own bar leaves just the title to us.
-        val titleOnly = app in bars.captioned.value
-        val hidden = remember(bars, app) { derivedStateOf { bars.covered.value || app !in bars.revealed.value } }
-        val radius = with(LocalDensity.current) { dimensionResource(R.dimen.blur_radius).roundToPx() }
-        DisposableEffect(bars, side.index, app, titleOnly) {
-            val strip = Rect(side.rect).apply {
-                bottom = top + side.header
-                if (titleOnly) right = minOf(right, left + side.header * HomeBars.CAPTION_TITLE)
-            }
-            val tint = bars.panels.firstOrNull()?.tint ?: getColor(R.color.picker)
-            val window = floating(
-                HomeBars.Panel(strip, 0f, tint, hidden = hidden) {
-                    Caption(app) { Thread({ bars.fullscreen(app) }, "slipstream-fullscreen").start() }
-                },
-                radius,
-                R.style.SlipstreamAnimation_Caption,
-                overlay = true,
-            )
-            onDispose { window.dismiss() }
-        }
-    }
-
-    @Composable
-    private fun Caption(app: String, onClick: () -> Unit) {
-        val pm = packageManager
-        val info = remember(app) { runCatching { pm.getApplicationInfo(app, 0) }.getOrNull() }
-        val gap = dimensionResource(R.dimen.status_icon_gap)
-        val icon = Modifier.size(dimensionResource(R.dimen.caption_icon_size))
-        Row(
-            Modifier.fillMaxSize().tappable(androidx.compose.ui.graphics.RectangleShape, onClick = onClick).padding(horizontal = gap * 1.5f),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            info?.let { DrawableImage(remember(it) { it.loadIcon(pm) }, icon) }
-            Spacer(Modifier.width(gap))
-            Text(
-                remember(info) { info?.loadLabel(pm)?.toString() ?: app },
-                Modifier.weight(1f),
-                style = hudText(sp(R.dimen.caption_text_size)), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 
@@ -930,6 +878,8 @@ class HomeActivity : ComponentActivity() {
         height: Dp = dimensionResource(R.dimen.status_clock_height),
         date: Boolean = true,
         scale: Float = 1f,
+        /** Shrinks to fit the width; else as wide as the text, which auto-sizing never is. */
+        fitWidth: Boolean = true,
     ) {
         val now = rememberMinute()
         val context = LocalContext.current
@@ -950,9 +900,8 @@ class HomeActivity : ComponentActivity() {
                 time,
                 style = hudText(max.sp, FontWeight.SemiBold),
                 maxLines = 1,
-                autoSize = TextAutoSize.StepBased(min.sp, max.sp),
+                autoSize = if (fitWidth) TextAutoSize.StepBased(min.sp, max.sp) else null,
                 modifier = Modifier
-                    .fillMaxWidth()
                     .height(height)
                     .wrapContentHeight(Alignment.CenterVertically),
             )

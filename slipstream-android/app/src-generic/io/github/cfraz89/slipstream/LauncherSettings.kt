@@ -15,7 +15,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -209,19 +215,23 @@ private fun LayoutPreview(
         val w = constraints.maxWidth
         val h = constraints.maxHeight
         val density = LocalDensity.current
-        val compact = with(density) { COMPACT_SIDE.roundToPx() }
         for (side in HomeBars.split(Rect(0, 0, w, h), sides, 0, layout.copy(share = share))) {
             val r = side.rect
             if (r.width() <= 0 || r.height() <= 0) continue
             val bounds = with(density) {
                 Modifier.offset(r.left.toDp(), r.top.toDp()).size(r.width().toDp(), r.height().toDp())
             }
-            Box(bounds.clip(RoundedCornerShape(12.dp)).background(colors.secondaryContainer).clickable { onPick(side.index) }) {
+            val fill = if (side.value == null) {
+                Modifier.dashedOutline(colors.outline, 12.dp)
+            } else {
+                Modifier.background(colors.secondaryContainer)
+            }
+            Box(bounds.clip(RoundedCornerShape(12.dp)).then(fill).clickable { onPick(side.index) }) {
                 Column(
                     Modifier.fillMaxSize().padding(8.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
-                ) { SideContent(side.value, labelled = r.height() >= compact && r.width() >= compact) }
+                ) { SideContent(side.value) }
                 Prefs.panel(side.value)?.takeIf { it.settings.isNotEmpty() }?.let { panel ->
                     FilledTonalIconButton({ onEdit(panel) }, Modifier.align(Alignment.TopEnd).padding(4.dp).size(36.dp)) {
                         Icon(painterResource(UiR.drawable.ic_sl_edit), "Edit ${stringResource(panel.label)}", Modifier.size(18.dp))
@@ -285,12 +295,11 @@ private fun LayoutPreview(
 }
 
 /** Shorter than this, a side shows just its icon. */
-private val COMPACT_SIDE = 88.dp
-
 @Composable
-private fun SideContent(value: String?, labelled: Boolean) {
+private fun ColumnScope.SideContent(value: String?) {
     val context = LocalContext.current
     val pm = context.packageManager
+    val colors = MaterialTheme.colorScheme
     val panel = Prefs.panel(value)
     val app = remember(value) {
         value?.takeIf { panel == null }?.let { runCatching { pm.getApplicationInfo(it, 0) }.getOrNull() }
@@ -298,21 +307,39 @@ private fun SideContent(value: String?, labelled: Boolean) {
     when {
         panel != null -> GlyphBadge(panel.icon)
         app != null -> PictureBadge(remember(app) { app.loadIcon(pm) })
-        else -> GlyphBadge(io.github.cfraz89.slipstream.ui.R.drawable.ic_sl_add)
+        else -> Icon(painterResource(UiR.drawable.ic_sl_add), null, Modifier.size(32.dp), tint = colors.primary)
     }
-    if (!labelled) return
     Spacer(Modifier.height(6.dp))
-    Text(
+    val style = MaterialTheme.typography.labelLarge
+    BasicText(
         when {
             panel != null -> context.getString(panel.label)
             app != null -> remember(app) { app.loadLabel(pm).toString() }
-            else -> "Choose"
+            else -> "Add"
         },
-        color = MaterialTheme.colorScheme.onSecondaryContainer,
-        style = MaterialTheme.typography.labelLarge,
-        textAlign = TextAlign.Center,
+        Modifier.weight(1f, fill = false),
+        style = style.copy(
+            color = if (value == null) colors.primary else colors.onSecondaryContainer,
+            textAlign = TextAlign.Center,
+        ),
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
+        autoSize = TextAutoSize.StepBased(LABEL_MIN, style.fontSize),
+    )
+}
+
+private val LABEL_MIN = 8.sp
+
+/** A dashed border inside the bounds, rounded to [corner]. */
+private fun Modifier.dashedOutline(color: Color, corner: Dp) = drawBehind {
+    val stroke = 1.5.dp.toPx()
+    val dash = 6.dp.toPx()
+    drawRoundRect(
+        color,
+        topLeft = Offset(stroke / 2, stroke / 2),
+        size = Size(size.width - stroke, size.height - stroke),
+        cornerRadius = CornerRadius(corner.toPx() - stroke / 2),
+        style = Stroke(stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash / 1.5f))),
     )
 }
 

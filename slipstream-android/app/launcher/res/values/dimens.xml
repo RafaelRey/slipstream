@@ -37,9 +37,6 @@
     <dimen name="side_button_height">44dp</dimen>
     <dimen name="side_button_icon_size">26dp</dimen>
     <dimen name="side_button_text_size">17sp</dimen>
-    <!-- In an app tile's caption bar, CAPTION_DP in BarWindow. -->
-    <dimen name="caption_icon_size">26dp</dimen>
-    <dimen name="caption_text_size">17sp</dimen>
     <dimen name="notification_icon_size">36dp</dimen>
     <dimen name="notification_title_size">16sp</dimen>
     <dimen name="notification_text_size">14sp</dimen>

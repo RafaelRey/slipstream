@@ -11,6 +11,9 @@ use crate::{
 };
 use tap::prelude::*;
 
+/// Answers to one SYN before the handshake gives up.
+const MAX_SYN_ANSWERS: u32 = 4;
+
 pub struct Syn<'a, S>(pub &'a Iap2<S>);
 
 impl<S: Stream> Syn<'_, S> {
@@ -81,11 +84,25 @@ impl<S: Stream> Syn<'_, S> {
             .await?;
         tracing::debug!("Sent SYN+ACK, waiting for ACK");
 
-        let (ack_packet, _) = tokio::time::timeout(Duration::from_secs(5), self.0.receive_raw())
-            .await
-            .map_err(|_| {
-                Iap2Error::Timeout(String::from("Timeout waiting for ACK after SYN+ACK"))
-            })??;
+        // Retransmit on the negotiated timeout, or at once if the accessory repeats its SYN.
+        let retx_timeout = params.retx_timeout;
+        let mut answers = 1;
+        let ack_packet = loop {
+            let next = tokio::time::timeout(retx_timeout, self.0.receive_raw()).await;
+            let repeated = matches!(&next, Ok(Ok((p, _))) if p.header.control.syn
+                && !p.header.control.ack
+                && p.header.seq == packet.header.seq);
+            if next.is_err() || repeated {
+                if answers >= MAX_SYN_ANSWERS {
+                    return Err(Iap2Error::Timeout(String::from("No ACK after SYN+ACK")));
+                }
+                answers += 1;
+                tracing::warn!(answers, repeated, "Resending SYN+ACK");
+                self.0.resend_syn_ack().await?;
+                continue;
+            }
+            break next.unwrap()?.0;
+        };
 
         if ack_packet.header.control.syn || !ack_packet.header.control.ack {
             return Err(Iap2Error::UnexpectedPacket(

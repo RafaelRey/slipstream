@@ -162,24 +162,28 @@ fun NowPlayingPanel(playing: NowPlaying) {
 
 /** The track and its controls, shedding the skip buttons, then the art, as it narrows. */
 @Composable
-fun NowPlayingRow(playing: NowPlaying, modifier: Modifier, scale: Float = 1f) {
+fun NowPlayingRow(playing: NowPlaying, modifier: Modifier, scale: Float = 1f, fill: Boolean = true) {
     val track = playing.track ?: return
     BoxWithConstraints(modifier) {
-        val skips = maxWidth >= PLAYING_SKIPS_WIDTH * scale
-        val art = maxWidth >= PLAYING_ART_WIDTH * scale
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        val button = buttonSize(scale)
+        val artSize = dimensionResource(R.dimen.playing_art_size) * scale
+        val textGap = dimensionResource(R.dimen.playing_text_gap) * scale
+        // Skips, then art, go before the title gets too short.
+        val art = maxWidth >= artSize + textGap + button + PLAYING_MIN_TITLE
+        val skips = maxWidth >= (if (art) artSize + textGap else 0.dp) + button * 3 + PLAYING_MIN_TITLE
+        Row(if (fill) Modifier.fillMaxWidth() else Modifier, verticalAlignment = Alignment.CenterVertically) {
             if (art) {
                 DrawableImage(
                     track.art,
                     Modifier
-                        .size(dimensionResource(R.dimen.playing_art_size) * scale)
+                        .size(artSize)
                         .clip(CardShape)
                         .background(Palette.card),
                     crop = true,
                 )
-                Spacer(Modifier.width(dimensionResource(R.dimen.playing_text_gap) * scale))
+                Spacer(Modifier.width(textGap))
             }
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f, fill = fill).padding(end = textGap)) {
                 Text(
                     track.title,
                     style = hudText(sp(R.dimen.playing_title_size) * scale, FontWeight.SemiBold),
@@ -204,15 +208,16 @@ fun NowPlayingRow(playing: NowPlaying, modifier: Modifier, scale: Float = 1f) {
     }
 }
 
-/** At full size: narrower, only play and pause; then no art. */
-private val PLAYING_SKIPS_WIDTH = 280.dp
-private val PLAYING_ART_WIDTH = 170.dp
+private val PLAYING_MIN_TITLE = 80.dp
 /** Touch targets stay at least this big, however small the rest gets. */
-private val PLAYING_MIN_BUTTON = 40.dp
+private val PLAYING_MIN_BUTTON = 48.dp
+
+@Composable
+private fun buttonSize(scale: Float) = maxOf(dimensionResource(R.dimen.playing_button_size) * scale, PLAYING_MIN_BUTTON)
 
 @Composable
 private fun PlayingButton(icon: Int, label: Int, scale: Float = 1f, onClick: () -> Unit) {
-    val size = maxOf(dimensionResource(R.dimen.playing_button_size) * scale, PLAYING_MIN_BUTTON)
+    val size = buttonSize(scale)
     Icon(
         painterResource(icon),
         contentDescription = stringResource(label),

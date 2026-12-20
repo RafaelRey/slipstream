@@ -1,6 +1,6 @@
 # slipstream docs
 
-Four documents, split by how fast they change:
+Five documents, split by how fast they change:
 
 | | | |
 | --- | --- | --- |
@@ -8,6 +8,7 @@ Four documents, split by how fast they change:
 | [investigation-log.md](investigation-log.md) | Dated, newest-first record of what each capture showed and what it changed - including the wrong turns. | Append-only |
 | [captures.md](captures.md) | What each `.pcapng`/`.pklg` in the repo root contains, and what the iPhone reference recordings established. | Occasionally |
 | [tooling.md](tooling.md) | Why the build/run harness is shaped the way it is. | Rarely |
+| [caption-bars.md](caption-bars.md) | The removed caption bars on docked apps: how they worked, and what to know before trying again. | Rarely |
 
 **Durable facts about how the code works live in `CLAUDE.md`, not here** - the architecture, the
 encode backends, the protocol rules that are now enforced in code. If something is true of the

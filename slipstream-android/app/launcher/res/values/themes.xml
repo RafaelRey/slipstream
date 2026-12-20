@@ -36,11 +36,6 @@
         <item name="android:windowExitAnimation">@anim/drawer_exit</item>
     </style>
 
-    <style name="SlipstreamAnimation.Caption" parent="@android:style/Animation">
-        <item name="android:windowEnterAnimation">@anim/caption_enter</item>
-        <item name="android:windowExitAnimation">@anim/caption_exit</item>
-    </style>
-
     <!-- Over one side of the dashboard, blurring only what's under it. -->
     <style name="SlipstreamTheme.Overlay">
         <item name="android:windowIsTranslucent">true</item>

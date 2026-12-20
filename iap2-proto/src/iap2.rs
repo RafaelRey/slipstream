@@ -306,6 +306,19 @@ impl<S: Stream> Iap2<S> {
         }
     }
 
+    /// The same SYN+ACK again, seq and all.
+    pub(crate) async fn resend_syn_ack(&self) -> Result<(), Iap2Error> {
+        let mut link = self.link.lock().await;
+        let Some(sent) = link.syn_ack() else {
+            return Ok(());
+        };
+        let packet = Packet::new(sent.control, sent.seq, link.ack_field(), sent.session_id, sent.payload);
+        link.record_retransmit(sent.seq);
+        drop(link);
+        self.sink.lock().await.send(Frame::Iap2(packet)).await?;
+        Ok(())
+    }
+
     /// Off during identification and auth, which keepalives confuse on some accessories.
     pub async fn set_keepalive_enabled(&self, enabled: bool) {
         self.link.lock().await.keepalive_enabled = enabled;
@@ -591,6 +604,47 @@ mod tests {
         assert_eq!(reply.header.ack, 0xa8);
         assert_eq!(iap2.link.lock().await.in_flight(), 0);
         assert_eq!(iap2.control_session_id().await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_repeated_syn_gets_the_same_syn_ack_again() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let (ours, mut theirs) = tokio::io::duplex(1024);
+        let iap2 = Iap2::wrap(ours);
+        let syn_bytes = hex("ff5a001780a8000068017fffff07d003e81e0601000299");
+        let (Frame::Iap2(syn), _) = Frame::read(&syn_bytes).unwrap() else {
+            panic!("expected an iAP2 packet");
+        };
+        let peer = tokio::spawn(async move {
+            async fn reply(theirs: &mut tokio::io::DuplexStream) -> Packet {
+                let mut buf = [0u8; 128];
+                let n = theirs.read(&mut buf).await.unwrap();
+                let (Frame::Iap2(reply), _) = Frame::read(&buf[..n]).unwrap() else {
+                    panic!("expected an iAP2 packet");
+                };
+                reply
+            }
+            let first = reply(&mut theirs).await;
+            theirs.write_all(&syn_bytes).await.unwrap();
+            let second = reply(&mut theirs).await;
+            let ack = Packet::new(ControlByte::with_ack(), 0xa8, second.header.seq, 0, Vec::new());
+            theirs
+                .write_all(&Frame::Iap2(ack).to_bytes().unwrap())
+                .await
+                .unwrap();
+            (first, second)
+        });
+
+        iap2.resync(syn)
+            .await
+            .expect("the handshake should survive a repeated SYN");
+        let (first, second) = peer.await.unwrap();
+
+        assert!(second.header.control.syn && second.header.control.ack);
+        assert_eq!(second.header.seq, first.header.seq);
+        assert_eq!(second.payload, first.payload);
+        assert_eq!(iap2.link.lock().await.in_flight(), 0);
     }
 
     #[tokio::test]

@@ -25,7 +25,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.asCoroutineDispatcher
 import android.view.Surface
-import android.view.TextureView
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -49,10 +48,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import android.media.Image
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -71,12 +68,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
@@ -190,12 +183,15 @@ fun ProfilePreviews(
     showDisplay: Boolean = true,
     showPhone: Boolean = true,
     labels: Boolean = true,
-    onDisplay: (Pair<Int, Int>?) -> Unit,
-    onPhone: () -> Unit,
     collapse: PreviewsCollapse? = null,
-    /** Buttons beside the previews. */
-    displayAction: PreviewAction? = null,
-    phoneAction: PreviewAction? = null,
+    /** Taps on the cards. */
+    onDisplay: (() -> Unit)? = null,
+    onPhone: (() -> Unit)? = null,
+    /** The head unit screen picked to preview at. */
+    onScreen: (Pair<Int, Int>?) -> Unit = {},
+    /** On each preview, ahead of its size. */
+    displayModifier: Modifier = Modifier,
+    phoneModifier: Modifier = Modifier,
 ) {
     val config = LocalConfiguration.current
     val phone = config.screenWidthDp.toFloat() / config.screenHeightDp
@@ -204,9 +200,10 @@ fun ProfilePreviews(
     var screen by remember { mutableStateOf(defaultScreen(screens, Bluetooth.lastUnit(context))) }
     val panel = screen?.size ?: remember { panelSize(context) }
     val panelAspect = panel.first / panel.second.toFloat()
+    LaunchedEffect(screen) { onScreen(screen?.size) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val fraction = collapse?.fraction ?: 0f
-        val carded = labels || displayAction != null || phoneAction != null
+        val carded = labels
         val inner = if (carded) maxWidth - CARD_PADDING * 2 else maxWidth
         // Its short side at most half the phone's.
         val shortest = minOf(config.screenWidthDp, config.screenHeightDp).dp / 2 / minOf(1f, panelAspect)
@@ -222,16 +219,10 @@ fun ProfilePreviews(
             SideEffect { collapse.range = range }
         }
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (showDisplay) PreviewCard(if (labels) "Head unit" else null, displayAction) {
+            if (showDisplay) PreviewCard(if (labels) "Head unit" else null, onDisplay) {
                 // Connected, the session keeps it current.
                 if (slipstream && !PhoneRemoteActivity.connected) RetakeOnChange(context, id, panel)
-                Box(
-                    Modifier.height(shrunk(displayFull)).aspectRatio(panelAspect)
-                        .clip(SHAPE).background(Color.Black).clickable {
-                            DisplayStills.cancel()
-                            onDisplay(screen?.size)
-                        },
-                ) {
+                Box(displayModifier.height(shrunk(displayFull)).aspectRatio(panelAspect).clip(SHAPE).background(Color.Black)) {
                     val still = DisplayStills.cached(context, id, panel)
                     if (still != null) {
                         Image(still.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -243,25 +234,28 @@ fun ProfilePreviews(
                     }
                 }
             }
-            if (showPhone) PreviewCard(if (labels) "Phone" else null, phoneAction) {
-                PhoneThumbnail(context, Modifier.height(shrunk(phoneFull)).aspectRatio(phone).clip(SHAPE), onPhone)
+            if (showPhone) PreviewCard(if (labels) "Phone" else null, onPhone) {
+                PhoneThumbnail(context, phoneModifier.height(shrunk(phoneFull)).aspectRatio(phone).clip(SHAPE), null)
             }
         }
     }
 }
 
-/** [preview] centred, with [label] and [action] under it; in a card only when there are either. */
+/** [preview] centred under [label], in a card tapped for [onClick]; bare without a label. */
 @Composable
-private fun PreviewCard(label: String?, action: PreviewAction?, preview: @Composable () -> Unit) {
-    if (label == null && action == null) {
+private fun PreviewCard(label: String?, onClick: (() -> Unit)?, preview: @Composable () -> Unit) {
+    if (label == null) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { preview() }
         return
     }
-    SectionCard(MaterialTheme.colorScheme.surfaceContainer, padding = PaddingValues(CARD_PADDING)) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { preview() }
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label.orEmpty(), Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.titleMedium)
-            action?.let { ActionButton(it) }
+    SectionCard(MaterialTheme.colorScheme.surfaceContainer, padding = PaddingValues(0.dp)) {
+        Column(
+            Modifier.fillMaxWidth()
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(CARD_PADDING),
+        ) {
+            Text(label, Modifier.padding(start = 4.dp, bottom = 12.dp), style = MaterialTheme.typography.titleMedium)
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { preview() }
         }
     }
 }
@@ -282,17 +276,6 @@ private fun AndroidAutoTile(context: Context, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         icon?.let { Image(it, null, Modifier.size(40.dp)) }
         Text("Android Auto", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelMedium, color = Color.White)
-    }
-}
-
-class PreviewAction(val icon: Int, val label: String, val onClick: () -> Unit)
-
-@Composable
-private fun ActionButton(action: PreviewAction) {
-    FilledTonalButton(action.onClick, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
-        Icon(painterResource(action.icon), null, Modifier.size(ButtonDefaults.IconSize))
-        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-        Text(action.label)
     }
 }
 

@@ -60,7 +60,6 @@ import androidx.compose.ui.unit.TextUnit
 import io.github.cfraz89.slipstream.launcher.HomeActivity
 import io.github.cfraz89.slipstream.launcher.HomeBars
 import io.github.cfraz89.slipstream.launcher.Prefs
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -95,11 +94,8 @@ object BarWindow {
     /** Apps open and close without telling us. */
     private const val TASKBAR_REFRESH_MS = 1_000L
     private const val TAPPED_MS = 300L
-    private const val REVEALED_REFRESH_MS = 100L
     /** Over home, blurred behind. */
     const val TINT = 0.6f
-    /** Over each docked app, tapped to make it fullscreen. */
-    private const val CAPTION_DP = 48
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var overlaysAllowed = false
 
@@ -129,10 +125,8 @@ object BarWindow {
                 }
             }
         }
-        val dpi = ScreenStream.density(context, UnitSettings.current(context), null) / 160f
-        val caption = (CAPTION_DP * dpi).roundToInt()
         val split = if (dashboard) {
-            HomeBars.split(area, (0 until Prefs.SIDES).map { Prefs.side(context, it) }, 0, Prefs.splitLayout(context), caption)
+            HomeBars.split(area, (0 until Prefs.SIDES).map { Prefs.side(context, it) }, 0, Prefs.splitLayout(context))
                 // Where a fullscreen app goes.
                 .map { if (it.full) HomeBars.Side(it.index, Rect(apps), 0, it.value, full = true) else it }
         } else {
@@ -151,13 +145,13 @@ object BarWindow {
             },
         )
         val bars = HomeBars.Bars(
-            id, insets, panels, split, shown.covered, shown.captioned, shown.revealed, { Variant.goHome(context) }, { Variant.switchTo(context, it) },
+            id, insets, panels, split, shown.covered, { Variant.goHome(context) },
         ) { Session.current?.splitChanged() }
         main.post { HomeBars.current = bars }
         val docked = split.filter { it.app != null }
         Shell.setBounds(
             apps, ComponentName(context, HomeActivity::class.java).flattenToString(),
-            docked.map { it.rect }, docked.map { it.app!! }, caption, strip,
+            docked.map { it.rect }, docked.map { it.app!! }, strip,
         )
         return Runnable {
             main.post {
@@ -176,8 +170,6 @@ object BarWindow {
         /** Apps the taskbar has room for, as laid out. */
         var capacity = 0
         val covered = mutableStateOf(false)
-        val captioned = mutableStateOf(emptySet<String>())
-        val revealed = mutableStateOf(emptySet<String>())
         val flat = mutableStateOf(false)
         val solid = mutableStateOf(false)
     }
@@ -201,10 +193,6 @@ object BarWindow {
         private val tapped = Channel<Unit>(Channel.CONFLATED)
         /** An app fills the apps' bounds over home. */
         val covered: androidx.compose.runtime.State<Boolean> get() = state.covered
-        /** As [HomeBars.Bars.captioned]. */
-        val captioned: androidx.compose.runtime.State<Set<String>> get() = state.captioned
-        /** As [HomeBars.Bars.revealed]. */
-        val revealed: androidx.compose.runtime.State<Set<String>> get() = state.revealed
         /** The navbar flattens against an app: one covers home, or it's [full]. */
         val flat: androidx.compose.runtime.State<Boolean> get() = state.flat
         /** The app under the flat navbar sits clear of it: it's immersive, or the bar's at a side. */
@@ -215,15 +203,6 @@ object BarWindow {
             state.flat.value = full
             if (bar != null) scope.launch { refreshStatus() }
             if (bar != null || dashboard) scope.launch { refreshApps() }
-            if (dashboard) scope.launch { refreshRevealed() }
-        }
-
-        /** Closely, so caption bars show with the app moving under them. */
-        private suspend fun refreshRevealed() {
-            while (true) {
-                state.revealed.value = withContext(Dispatchers.IO) { Shell.revealedApps() }
-                delay(REVEALED_REFRESH_MS)
-            }
         }
 
         /** The navbar, placed and tinted. */
@@ -275,7 +254,6 @@ object BarWindow {
                 }
                 state.active = active
                 state.covered.value = covered
-                if (dashboard) state.captioned.value = withContext(Dispatchers.IO) { Shell.captionedApps() }
                 state.flat.value = covered || full
                 state.solid.value = state.flat.value && (active in immersive || bar?.vertical == true)
                 if (taskbar) {

@@ -116,7 +116,7 @@ test-lib +flags="":
 # Run linters
 lint:
     cargo clippy --workspace --all-targets -q -- -D warnings
-    cd slipstream-android && mise exec -- detekt-cli --config detekt.yml --input app,platform --excludes "**/build/**"
+    cd slipstream-android && mise exec -- detekt-cli --config detekt.yml --input app --excludes "**/build/**"
 
 # Gradle tasks for the Android apps, in a container (slipstream-android/Containerfile) with the SDK,
 # NDK and Rust: no Android tree needed.

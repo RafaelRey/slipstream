@@ -356,8 +356,8 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     @Volatile private var home: String? = null
     /** Packages over home, in order, and where. */
     @Volatile private var docks: Map<String, Rect> = emptyMap()
-    /** Of [docks], those switched to, which sit with the other apps. */
-    private val undocked: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** Of [docks], those switched to; see [Docking.undocked]. */
+    @Volatile private var undocked: Map<String, Long> = emptyMap()
     private var fitting: ScheduledFuture<*>? = null
     /** The navbar, which apps on the whole display lay out clear of. */
     @Volatile private var navbar: Rect? = null
@@ -414,7 +414,7 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
 
     /** Over home, each in its dock; the first ends up on top. */
     private fun openDocked() {
-        undocked.clear()
+        undocked = emptyMap()
         val now = SystemClock.uptimeMillis()
         docks.keys.reversed().forEach {
             reopened[it] = now
@@ -433,6 +433,10 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
             val atm = ActivityTaskManager.getService()
             val tasks = atm.getAllRootTaskInfosOnDisplay(id)
             val top = tasks.firstOrNull { it.isVisible }
+            val running = tasks.mapNotNull { it.baseActivity?.packageName }.toSet()
+            undocked = Docking.undocked(undocked, running, SystemClock.uptimeMillis(), REOPEN_MS)
+            focusable.keys.retainAll(tasks.map { it.taskId }.toSet())
+            val keys = keyApp
             // Apps pad for a bottom or top navbar, seldom one at the side.
             val bar = navbar?.takeIf { it.width() > it.height() }
             for (task in tasks) {
@@ -440,7 +444,7 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
                 val isHome = task.baseActivity?.flattenToString() == home
                 val pkg = task.baseActivity?.packageName
                 // One filling the apps' bounds is placed as if fullscreen.
-                val dock = docks[pkg]?.takeIf { pkg !in undocked && it != bounds }
+                val dock = docks[pkg]?.takeIf { Docking.docked(pkg, docks.keys, undocked) && it != bounds }
                 // Under our bars, laid out clear of them, unless it hides them or tasks can't take insets.
                 val under = pkg !in immersive && WindowContainerTransaction.localInsets
                 val target = when {
@@ -455,13 +459,10 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
                     inset(atm, task, android.view.WindowInsets.Type.navigationBars(), navFrame)
                 }
                 // Under an app, a tap on home's bars mustn't raise it or take the app's keys.
-                val keys = keyApp
-                when {
-                    isHome -> focus(atm, task, if (keys == null) task.taskId == top?.taskId else keys == Variant.APP_ID)
-                    dock != null || task.taskId in focusable -> focus(atm, task, dock == null || keys == null || keys == pkg)
-                }
+                Docking.focusable(isHome, task.taskId == top?.taskId, pkg, dock != null, task.taskId in focusable, keys, Variant.APP_ID)
+                    ?.let { focus(atm, task, it) }
             }
-            reopenClosed(tasks.mapNotNull { it.baseActivity?.packageName }.toSet(), top)
+            reopenClosed(running, top)
         } catch (e: RuntimeException) {
             Log.w(TAG, "Couldn't fit tasks on display $id", e)
         }
@@ -469,12 +470,10 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
 
     /** A docked app closed (by back, say) opens again in its dock, while home shows. */
     private fun reopenClosed(running: Set<String>, top: RootTaskInfo?) {
-        val topApp = top?.baseActivity?.packageName
-        val homeShows = top?.baseActivity?.flattenToString() == home || (topApp in docks && topApp !in undocked)
-        if (!homeShows) return
+        val homeShows = top?.baseActivity?.flattenToString() == home ||
+            Docking.docked(top?.baseActivity?.packageName, docks.keys, undocked)
         val now = SystemClock.uptimeMillis()
-        for (app in docks.keys) {
-            if (app in running || app in undocked || now - (reopened[app] ?: 0L) < REOPEN_MS) continue
+        for (app in Docking.toReopen(docks.keys.toList(), undocked, running, homeShows, reopened, now, REOPEN_MS)) {
             reopened[app] = now
             open(app)
         }
@@ -630,8 +629,7 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         return try {
             val top = ActivityTaskManager.getService().getAllRootTaskInfosOnDisplay(id)
                 .firstOrNull { it.isVisible && it.topActivityType == ACTIVITY_TYPE_STANDARD } ?: return false
-            val pkg = top.baseActivity?.packageName ?: return false
-            pkg != Variant.APP_ID && (docks[pkg] == null || pkg in undocked)
+            Docking.coversHome(top.baseActivity?.packageName, docks.keys, undocked, Variant.APP_ID)
         } catch (e: RuntimeException) {
             Log.w(TAG, "No top app for display $id", e)
             false
@@ -655,7 +653,7 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     override fun bringOver(component: String) {
         val app = ComponentName.unflattenFromString(component)?.packageName ?: return
         // Switched to, a docked app joins the others.
-        if (app in docks) undocked += app
+        if (app in docks) undocked = undocked + (app to SystemClock.uptimeMillis())
         open(component)
         repeater.execute(::fitTasks)
     }

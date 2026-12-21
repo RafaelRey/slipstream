@@ -267,29 +267,30 @@ class SlipstreamService : Service() {
     /** Shown in place of the status outside a session. */
     private var setupIssues = emptyList<String>()
 
-    private var shown: List<Any?>? = null
+    private var shown: Notice? = null
 
     /** Outside a session, mirrors the phone remote's headline and hint. */
     private fun show() = synchronized(notification) {
         val status = SessionStatus.current
-        val (title, text, actions) = if (session != null) {
-            Triple(applicationInfo.loadLabel(packageManager), status.text, listOf(disconnectAction))
-        } else {
+        val notice = Notice.of(session != null, applicationInfo.loadLabel(packageManager), status) {
             val pausedFor = Bluetooth.pausedFor.takeIf { ::bluetooth.isInitialized && bluetooth.paused }
-            val home = Home.state(this, status.text, status.retryable, pausedFor, setupIssues, Home.enabledUnits(this))
-            val actions = when (home.action) {
-                HomeAction.RESUME -> listOf(resumeAction)
-                HomeAction.RETRY -> listOf(retryAction, stopAction)
-                null -> listOf(stopAction)
-            }
-            Triple(home.headline, home.hint, actions)
+            Home.state(this, status.text, status.retryable, pausedFor, setupIssues, Home.enabledUnits(this))
         }
-        val content = listOf(title, text, actions)
-        if (content == shown) return
-        shown = content
-        notification.setContentTitle(title).setContentText(text?.substringBefore('\n'))
+        if (notice == shown) return
+        shown = notice
+        val text = notice.text
+        notification.setContentTitle(notice.title).setContentText(text?.substringBefore('\n'))
             .setStyle(text?.takeIf { '\n' in it }?.let { Notification.BigTextStyle().bigText(it) })
-            .setActions(*actions.toTypedArray())
+            .setActions(
+                *notice.actions.map {
+                    when (it) {
+                        NoticeAction.DISCONNECT -> disconnectAction
+                        NoticeAction.RESUME -> resumeAction
+                        NoticeAction.RETRY -> retryAction
+                        NoticeAction.STOP -> stopAction
+                    }
+                }.toTypedArray(),
+            )
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification.build())
     }
 

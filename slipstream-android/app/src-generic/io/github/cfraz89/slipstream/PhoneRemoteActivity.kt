@@ -188,11 +188,10 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     /** Counts the switch's flips, each of which pulses from the logo. */
     private var toggles by mutableIntStateOf(0)
     private val snackbars = SnackbarHostState()
-    private var issues by mutableStateOf(emptyList<SetupStep>())
-    private var update by mutableStateOf<Updates.Release?>(null)
+    private var setup by mutableStateOf<Loadable<List<SetupStep>>>(Loadable.Loading)
+    private var update by mutableStateOf<Loadable<Updates.Release?>>(Loadable.Loading)
     private var help by mutableStateOf<Help?>(null)
     private var ask by mutableStateOf<Ask?>(null)
-    private var loaded by mutableStateOf(false)
 
     private val main = Handler(Looper.getMainLooper())
     private val dim = RemoteDim(this) { connected && !preview }
@@ -257,7 +256,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         val content = findViewById<View>(android.R.id.content)
         content.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
-                val ready = loaded || !listening || SystemClock.uptimeMillis() > until
+                val ready = setup !is Loadable.Loading || !listening || SystemClock.uptimeMillis() > until
                 if (ready) content.viewTreeObserver.removeOnPreDrawListener(this)
                 return ready
             }
@@ -381,8 +380,8 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         send(code, false)
     }
 
-    /** Names of the enabled head units. Null until read. */
-    private var listenedFor by mutableStateOf<List<String>?>(null)
+    /** Names of the enabled head units; read in [onCreate]. */
+    private var listenedFor by mutableStateOf(emptyList<String>())
 
     private fun listenedFor(): List<String> = Home.enabledUnits(this)
 
@@ -440,22 +439,20 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 val startedAt = SystemClock.uptimeMillis()
                 val on = SlipstreamMode.isListening(this@PhoneRemoteActivity)
                 val found = SetupActions.steps(this@PhoneRemoteActivity)
-                // The list isn't settled until an automatic start has had its say.
+                // The first list isn't settled until an automatic start has had its say.
                 val settled = !ServerStarter.starting
                 val units = listenedFor()
-                val newer = if (preview) null else Updates.available(this@PhoneRemoteActivity)
-                Log.d("slipstream", "Setup poll: ${found.map { it.issue }} in ${SystemClock.uptimeMillis() - startedAt}ms")
+                val newer = if (preview) Loadable.Loaded(null) else Updates.available(this@PhoneRemoteActivity)
+                Log.d("slipstream", "Setup poll: ${found.map { steps -> steps.map { it.issue } }} in ${SystemClock.uptimeMillis() - startedAt}ms")
                 main.post {
                     listening = on
-                    issues = found
-                    update = newer
+                    setup = if (!settled && setup is Loadable.Loading) Loadable.Loading else setup.updatedBy(found)
+                    update = update.updatedBy(newer)
                     listenedFor = units
                     val adapter = getSystemService(android.bluetooth.BluetoothManager::class.java).adapter
                     fun bond(address: String) = adapter.getRemoteDevice(address).bondState
                     NearbyUnits.settle({ bond(it) == BluetoothDevice.BOND_BONDED }, { bond(it) == BluetoothDevice.BOND_BONDING })
-                    if (settled) {
-                        loaded = true
-                    } else {
+                    if (!settled || found is Loadable.Loading) {
                         // Soon after this poll, not on a timer, so slow polls don't queue up.
                         main.removeCallbacks(this)
                         main.postDelayed(this, LOADING_MS)
@@ -675,7 +672,8 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     @Composable
     private fun Connect(shared: Shared) {
         val home = Home.state(
-            this, SessionStatus.current.text, SessionStatus.current.retryable, Bluetooth.pausedFor, issues.map { it.issue.text }, listenedFor, loaded, listening,
+            this, SessionStatus.current.text, SessionStatus.current.retryable, Bluetooth.pausedFor,
+            setup.map { steps -> steps.map { it.issue.text } }, listenedFor, listening,
             NearbyUnits.pairing(NearbyUnits.all)?.let { Devices.title(this, it.address, it.name) },
         )
         Column(Modifier.fillMaxSize().background(surface).safeDrawingPadding()) {
@@ -732,7 +730,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(version, style = hudText(14.sp, FontWeight.Normal, onSurfaceVariant))
-                update?.takeIf { loaded }?.let { release -> UpdateButton(release) }
+                update.getOrNull()?.takeIf { setup !is Loadable.Loading }?.let { release -> UpdateButton(release) }
             }
         }
         LaunchedEffect(failure) {
@@ -787,7 +785,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
             )
         }
         // Setup issues get their own card below.
-        val hint = home.hint.takeIf { issues.isEmpty() }
+        val hint = home.hint.takeIf { setup.getOrNull().isNullOrEmpty() }
         AnimatedContent(hint, transitionSpec = { labelFade() }, label = "hint") { text ->
             if (text != null) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -826,7 +824,8 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 }
             }
         }
-        if (loaded && issues.isNotEmpty()) {
+        val issues = setup.getOrNull().orEmpty()
+        if (issues.isNotEmpty()) {
             Column(
                 Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(sheet)
                     .padding(16.dp),

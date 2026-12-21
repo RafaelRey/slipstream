@@ -171,7 +171,7 @@ object Variant {
 
     fun blocker(context: Context): String? = null
 
-    fun setupIssues(context: Context) = emptyList<String>()
+    fun setupIssues(context: Context): Loadable<List<String>> = Loadable.Loaded(emptyList())
 
     /** A session back within this resumes the screen as it was. */
     private const val KEEP_MS = 5 * 60_000L
@@ -232,7 +232,7 @@ object Variant {
 
     fun showsAndroid(context: Context) = true
 
-    fun temperature(context: Context): String? = null
+    fun temperature(context: Context): Loadable<String> = Loadable.Failed(UnsupportedOperationException("No weather here"))
 
     fun remote(context: Context, code: Int, down: Boolean) {
         Switchgear.remote(context, code, down)

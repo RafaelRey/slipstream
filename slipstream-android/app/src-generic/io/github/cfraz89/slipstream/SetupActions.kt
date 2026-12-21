@@ -39,7 +39,7 @@ object SetupActions {
     @Volatile private var bluetoothTappedAt = 0L
     private const val BLUETOOTH_MS = 10_000L
 
-    fun steps(activity: Activity): List<SetupStep> = SetupIssue.of(activity).map { step(activity, it) }
+    fun steps(activity: Activity): Loadable<List<SetupStep>> = SetupIssue.of(activity).map { issues -> issues.map { step(activity, it) } }
 
     private fun step(activity: Activity, issue: SetupIssue): SetupStep = when (issue) {
         SetupIssue.DEVELOPER_OPTIONS -> SetupStep(issue, "Open", SetupHelp.developerOptions) {

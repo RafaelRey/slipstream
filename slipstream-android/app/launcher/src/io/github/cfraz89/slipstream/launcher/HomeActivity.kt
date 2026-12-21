@@ -116,6 +116,8 @@ import androidx.compose.ui.unit.em
 import io.github.cfraz89.slipstream.DrawableImage
 import io.github.cfraz89.slipstream.FOCUS_INDICATOR
 import io.github.cfraz89.slipstream.FOCUS_OFFSET
+import io.github.cfraz89.slipstream.Loadable
+import io.github.cfraz89.slipstream.updatedBy
 import io.github.cfraz89.slipstream.focusIndicator
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -167,7 +169,7 @@ class HomeActivity : ComponentActivity() {
     private var drawerOpen
         get() = HomeBars.drawerOpen
         set(value) { HomeBars.drawerOpen = value }
-    private var apps by mutableStateOf(emptyList<AppEntry>())
+    private var apps by mutableStateOf<Loadable<List<AppEntry>>>(Loadable.Loading)
 
     private val closeDrawer = OnBackInvokedCallback { closeDrawer() }
 
@@ -191,7 +193,7 @@ class HomeActivity : ComponentActivity() {
     private var wallpaperAt = Offset.Zero
     private var loadedWallpaper: String? = null
     private var wallpaperGeneration = 0
-    private var weather by mutableStateOf<Weather.Now?>(null)
+    private var weather by mutableStateOf<Loadable<Weather.Now>>(Loadable.Loading)
     private var parts by mutableStateOf(HomePart.entries.toSet())
     private var appsButton by mutableStateOf(true)
     private var shortcuts by mutableStateOf<List<AppEntry>>(emptyList())
@@ -290,7 +292,7 @@ class HomeActivity : ComponentActivity() {
         override fun run() {
             Thread({
                 val now = Weather.now(this@HomeActivity)
-                runOnUiThread { if (!isDestroyed) weather = now }
+                runOnUiThread { if (!isDestroyed) weather = weather.updatedBy(now) }
             }, "slipstream-weather").start()
             handler.postDelayed(this, WEATHER_REFRESH_MS)
         }
@@ -347,8 +349,8 @@ class HomeActivity : ComponentActivity() {
 
     private fun loadApps() {
         Thread({
-            val all = AppRepository.launchableApps(this)
-            runOnUiThread { if (!isDestroyed) apps = all }
+            val all = Loadable.of { AppRepository.launchableApps(this) }
+            runOnUiThread { if (!isDestroyed) apps = apps.updatedBy(all) }
         }, "slipstream-apps").start()
     }
 
@@ -749,7 +751,7 @@ class HomeActivity : ComponentActivity() {
             val line = OVERVIEW_LINE * scale
             val clock = HomePart.CLOCK in parts
             val media = HomePart.MEDIA in parts && nowPlaying.track != null
-            var showWeather = HomePart.WEATHER in parts && weather != null
+            var showWeather = HomePart.WEATHER in parts && weather is Loadable.Loaded
             Box(Modifier.fillMaxSize().padding(pad)) {
                 if (w >= OVERVIEW_ROW_WIDTH && h < OVERVIEW_ROW_MAX_HEIGHT) {
                     val details = h >= full + line
@@ -1032,7 +1034,7 @@ class HomeActivity : ComponentActivity() {
         val locale = Locale.getDefault()
         val scale = (height / dimensionResource(R.dimen.status_clock_height)).coerceAtMost(1f)
         Column(horizontalAlignment = alignment) {
-            weather?.let { now ->
+            weather.getOrNull()?.let { now ->
                 Row(
                     Modifier.height(height),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1051,7 +1053,7 @@ class HomeActivity : ComponentActivity() {
                     )
                 }
             }
-            val shown = weather?.sky.orEmpty()
+            val shown = weather.getOrNull()?.sky.orEmpty()
             if (sky && shown.isNotEmpty()) Text(shown.uppercase(locale), style = hudCaption(captionScale), maxLines = 1)
         }
     }

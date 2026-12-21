@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.cfraz89.slipstream.Loadable
 import java.lang.ref.WeakReference
 
 /** The app drawer over whatever's on the display, opened from Slipstream's taskbar. */
@@ -21,7 +22,7 @@ class AllAppsActivity : ComponentActivity() {
         }
     }
 
-    private var apps by mutableStateOf(emptyList<AppEntry>())
+    private var apps by mutableStateOf<Loadable<List<AppEntry>>>(Loadable.Loading)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,7 +30,7 @@ class AllAppsActivity : ComponentActivity() {
         overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, R.anim.drawer_exit)
         window.setDecorFitsSystemWindows(false)
         Thread({
-            val all = AppRepository.launchableApps(this)
+            val all = Loadable.of { AppRepository.launchableApps(this) }
             runOnUiThread { if (!isDestroyed) apps = all }
         }, "slipstream-apps").start()
         setContent {

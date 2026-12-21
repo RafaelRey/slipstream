@@ -26,10 +26,11 @@ enum class NoticeAction { DISCONNECT, RESUME, RETRY, STOP }
 /** The service notification's content. */
 data class Notice(val title: CharSequence, val text: String?, val actions: List<NoticeAction>) {
     companion object {
-        /** In a session, [app]'s name over the [status]; otherwise [home]'s headline and hint. */
+        /** In a session, [app]'s name over the [status]; otherwise [home]'s headline and hint, or the status while it loads. */
         fun of(session: Boolean, app: CharSequence, status: Status, home: () -> HomeState): Notice {
             if (session) return Notice(app, status.text, listOf(NoticeAction.DISCONNECT))
             val state = home()
+            if (state.mode == HomeMode.LOADING) return Notice(app, status.text, listOf(NoticeAction.STOP))
             val actions = when (state.action) {
                 HomeAction.RESUME -> listOf(NoticeAction.RESUME)
                 HomeAction.RETRY -> listOf(NoticeAction.RETRY, NoticeAction.STOP)
@@ -51,27 +52,25 @@ data class UnitNotice(val tag: String, val title: String, val text: String, val 
 }
 
 object Home {
-    /** [units] null until read. */
     fun state(
         context: Context,
         status: String,
         retryable: Boolean,
         pausedFor: BluetoothDevice?,
-        issues: List<String>,
-        units: List<String>?,
-        loaded: Boolean = true,
+        setup: Loadable<List<String>>,
+        units: List<String>,
         enabled: Boolean = true,
         pairing: String? = null,
     ): HomeState = when {
-        !loaded -> HomeState(HomeMode.LOADING, "", null)
+        setup is Loadable.Loading -> HomeState(HomeMode.LOADING, "", null)
         !enabled -> HomeState(HomeMode.OFF, "Slipstream disabled", null)
         pausedFor != null -> HomeState(HomeMode.PAUSED, "Paused",paused(context, pausedFor))
         retryable -> HomeState(HomeMode.FAILED, status, null)
         status != SlipstreamService.WAITING && !status.startsWith("Session ended") ->
             HomeState(HomeMode.CONNECTING, status, null)
         pairing != null -> HomeState(HomeMode.CONNECTING, "Pairing with $pairing", null)
-        issues.isNotEmpty() -> HomeState(HomeMode.WAITING, "Setup needed", issues.joinToString("\n"))
-        else -> HomeState(HomeMode.WAITING, status, units?.let(::waiting))
+        !setup.getOrNull().isNullOrEmpty() -> HomeState(HomeMode.WAITING, "Setup needed", setup.getOrNull().orEmpty().joinToString("\n"))
+        else -> HomeState(HomeMode.WAITING, status, waiting(units))
     }
 
     private fun name(device: BluetoothDevice): String = try {

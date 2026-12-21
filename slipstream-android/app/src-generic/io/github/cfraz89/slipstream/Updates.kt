@@ -52,16 +52,13 @@ object Updates {
 
     val installing get() = install != Install.Idle
 
-    @Volatile private var checkedAt = 0L
-    @Volatile private var checkedFor: Channel? = null
-    @Volatile private var newest: Release? = null
+    private val newest = Refreshed("slipstream-update-check", CHECK_MS, ::latest)
 
     fun channel(context: Context): Channel =
         Profiles.global(context).getString(CHANNEL, null)?.let { runCatching { Channel.valueOf(it) }.getOrNull() } ?: Channel.STABLE
 
     fun setChannel(context: Context, channel: Channel) {
         Profiles.global(context).edit().putString(CHANNEL, channel.name).apply()
-        checkedAt = 0
     }
 
     fun installed(context: Context): String =
@@ -75,26 +72,14 @@ object Updates {
         return "v${installed(context)} · build ${build(context)}" + if (commit.isNotEmpty()) " · $commit" else ""
     }
 
-    /** A newer Slipstream on the chosen channel, from the last check; checks in the background when that's stale. */
-    fun available(context: Context): Release? {
-        val now = System.currentTimeMillis()
-        val channel = channel(context)
-        if (now - checkedAt > CHECK_MS || channel != checkedFor) {
-            checkedAt = now
-            checkedFor = channel
-            newest = null
-            Thread({
-                latest(channel)?.let { if (checkedFor == channel) newest = it }
-            }, "slipstream-update-check").start()
-        }
+    /** A newer Slipstream on the chosen channel, or null where there's none; checks in the background when that's stale. */
+    fun available(context: Context): Loadable<Release?> {
         val installed = build(context)
-        return newest?.takeIf { it.build > installed }
+        return newest.get(channel(context)).map { release -> release?.takeIf { it.build > installed } }
     }
 
     /** Checks again on the next [available]. */
-    fun recheck() {
-        checkedAt = 0
-    }
+    fun recheck() = newest.expire()
 
     @Synchronized
     fun install(context: Context, release: Release) {
@@ -158,7 +143,7 @@ object Updates {
         return file
     }
 
-    /** The newest release [channel] takes. */
+    /** The newest release [channel] takes; throws where it can't be read. */
     private fun latest(channel: Channel): Release? = try {
         val connection = URL("https://api.github.com/repos/$REPO/releases?per_page=30").openConnection() as HttpURLConnection
         connection.connectTimeout = TIMEOUT_MS
@@ -189,10 +174,10 @@ object Updates {
             .maxByOrNull { it.build }
     } catch (e: IOException) {
         Log.w(TAG, "No release info", e)
-        null
+        throw e
     } catch (e: org.json.JSONException) {
         Log.w(TAG, "Unreadable release info", e)
-        null
+        throw e
     }
 
     private fun main(block: () -> Unit) = Handler(Looper.getMainLooper()).post(block)

@@ -753,7 +753,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         val context = this
         val card = MaterialTheme.colorScheme.surfaceContainer
         var channel by remember { mutableStateOf(Updates.channel(context)) }
-        var release by remember { mutableStateOf<Updates.Release?>(null) }
+        var release by remember { mutableStateOf<Loadable<Updates.Release?>>(Loadable.Loading) }
         val installing = Updates.installing
         LaunchedEffect(channel) {
             Updates.recheck()
@@ -785,10 +785,17 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
             }
             Spacer(Modifier.height(16.dp))
             SectionCard(card) {
-                val newer = release
+                val checked = release
+                val newer = checked.getOrNull()
+                val (headline, supporting) = when (checked) {
+                    Loadable.Loading -> "Checking…" to "On ${channel.label}"
+                    is Loadable.Failed -> "Couldn't check" to "On ${channel.label}"
+                    is Loadable.Loaded -> checked.value?.let { "v${it.version} · build ${it.build}" to "Available on ${channel.label}" }
+                        ?: ("Up to date" to "Newest on ${channel.label}")
+                }
                 ListItem(
                     leadingContent = { GlyphBadge(R.drawable.ic_sl_update) },
-                    supportingContent = { Text(if (newer != null) "Available on ${channel.label}" else "Newest on ${channel.label}") },
+                    supportingContent = { Text(supporting) },
                     trailingContent = {
                         if (newer != null) {
                             Button({ Updates.install(context, newer) }, enabled = !installing) {
@@ -797,7 +804,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                         }
                     },
                     colors = ListItemDefaults.onCard(),
-                ) { Text(if (newer != null) "v${newer.version} · build ${newer.build}" else "Up to date") }
+                ) { Text(headline) }
             }
         }
     }
@@ -806,10 +813,10 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     private fun LoggingScreen() {
         val context = this
         val card = MaterialTheme.colorScheme.surfaceContainer
-        var used by remember { mutableStateOf<Long?>(null) }
+        var used by remember { mutableStateOf<Loadable<Long>>(Loadable.Loading) }
         var measured by remember { mutableIntStateOf(0) }
         var confirming by remember { mutableStateOf(false) }
-        LaunchedEffect(measured) { used = withContext(Dispatchers.IO) { LogFiles.size(context) } }
+        LaunchedEffect(measured) { used = withContext(Dispatchers.IO) { Loadable.of { LogFiles.size(context) } } }
         /** Applied off the main thread: the system log is the shell server's. */
         fun inBackground(work: () -> Unit) {
             lifecycleScope.launch {
@@ -854,7 +861,15 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                     ListItem(
                         onClick = { confirming = true },
                         leadingContent = { GlyphBadge(R.drawable.ic_sl_delete) },
-                        supportingContent = { Text(used?.let { "${Formatter.formatShortFileSize(context, it)} used" } ?: "Measuring…") },
+                        supportingContent = {
+                            Text(
+                                when (val size = used) {
+                                    Loadable.Loading -> "Measuring…"
+                                    is Loadable.Failed -> "Size unknown"
+                                    is Loadable.Loaded -> "${Formatter.formatShortFileSize(context, size.value)} used"
+                                },
+                            )
+                        },
                         colors = ListItemDefaults.onCard(),
                     ) { Text("Clear logs") }
                 }

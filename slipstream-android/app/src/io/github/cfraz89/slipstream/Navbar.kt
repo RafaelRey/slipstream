@@ -217,7 +217,7 @@ object Navbar {
     )
 
     /** Cached so drawing doesn't wait on the network. */
-    @Volatile private var temperature: String? = null
+    @Volatile private var temperature: Loadable<String> = Loadable.Loading
 
     @Volatile private var signal: Int? = null
     /** NSA 5G, which reports as LTE. */
@@ -232,7 +232,7 @@ object Navbar {
         val charging = (intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
         listen(context)
         return Status(
-            if (level < 0) null else level * 100 / scale, charging, temperature,
+            if (level < 0) null else level * 100 / scale, charging, temperature.getOrNull(),
             signal, network(context),
         )
     }
@@ -292,7 +292,7 @@ object Navbar {
 
     /** Blocks. */
     fun refreshTemperature(context: Context) {
-        Variant.temperature(context)?.let { temperature = it }
+        temperature = temperature.updatedBy(Variant.temperature(context))
     }
 
     val FOREGROUND = Color.rgb(0xe2, 0xe2, 0xe9)

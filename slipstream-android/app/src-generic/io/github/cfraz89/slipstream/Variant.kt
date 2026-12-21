@@ -176,7 +176,7 @@ object Variant {
 
     fun knowsBluetoothAddress(context: Context) = Profiles.global(context).contains("bluetooth_address")
 
-    fun setupIssues(context: Context) = SetupIssue.of(context).map { it.text }
+    fun setupIssues(context: Context): Loadable<List<String>> = SetupIssue.of(context).map { issues -> issues.map { it.text } }
 
     /**
      * Why a session can't start: Slipstream mode needs the shell server for the display, and the CFMOTO
@@ -351,8 +351,8 @@ object Variant {
     fun showsAndroid(context: Context) = SlipstreamMode.isOn(context)
 
     /** Blocks. */
-    fun temperature(context: Context): String? =
-        io.github.cfraz89.slipstream.launcher.Weather.now(context)?.let { "${it.temperature}${it.unit}" }
+    fun temperature(context: Context): Loadable<String> =
+        io.github.cfraz89.slipstream.launcher.Weather.now(context).map { "${it.temperature}${it.unit}" }
 
     fun remote(context: Context, code: Int, down: Boolean) {
         if (AndroidAuto.active) AndroidAuto.remote(code, down) else Switchgear.remote(context, code, down)

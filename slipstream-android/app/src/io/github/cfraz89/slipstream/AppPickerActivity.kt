@@ -40,13 +40,13 @@ class AppPickerActivity : ComponentActivity(), ProfileEditor {
 
     private class App(val pkg: String, val label: String, val icon: Drawable)
 
-    private var apps by mutableStateOf<List<App>?>(null)
+    private var apps by mutableStateOf<Loadable<List<App>>>(Loadable.Loading)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setDecorFitsSystemWindows(false)
         Thread({
-            val found = load()
+            val found = Loadable.of(::load)
             runOnUiThread { if (!isDestroyed) apps = found }
         }, "slipstream-apps").start()
         val current = if (intent.hasExtra(EXTRA_CURRENT)) intent.getStringExtra(EXTRA_CURRENT) else Choices.current(this).split("/")[0]
@@ -66,7 +66,7 @@ class AppPickerActivity : ComponentActivity(), ProfileEditor {
                             }
                         }
                     }
-                    val list = apps
+                    val list = apps.getOrNull()
                     val favoured = list?.let { all -> favourites.mapNotNull { pkg -> all.firstOrNull { it.pkg == pkg } } }.orEmpty()
                     if (favoured.isNotEmpty()) {
                         Heading("Favourites")

@@ -270,7 +270,7 @@ class SlipstreamService : Service() {
     }
 
     /** Shown in place of the status outside a session. */
-    private var setupIssues = emptyList<String>()
+    private var setupIssues: Loadable<List<String>> = Loadable.Loading
 
     private var shown: Notice? = null
 
@@ -302,7 +302,7 @@ class SlipstreamService : Service() {
     private val checkSetup = object : Runnable {
         override fun run() {
             handler.postDelayed(this, SETUP_CHECK_MS)
-            val found = Variant.setupIssues(this@SlipstreamService)
+            val found = setupIssues.updatedBy(Variant.setupIssues(this@SlipstreamService))
             if (found != setupIssues) {
                 setupIssues = found
                 show()

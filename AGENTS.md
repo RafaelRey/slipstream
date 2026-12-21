@@ -16,6 +16,10 @@ side effects, in any language:
 - Put decisions in pure functions over plain data; keep I/O, platform calls and mutation in a thin
   shell around them. This also makes the logic testable without the platform.
 - Don't merge facts that are genuinely independent just to have fewer variables.
+- A value that's still being found is its own state, never a stand-in like `false`, `null`, an
+  empty list or a default. Wrap it in a loading type: loading, loaded with the value, or failed
+  with the error. In Kotlin that's `Loadable`; map over it rather than unwrapping early, and decide
+  what loading and failure look like where the value is shown.
 
 Settings or formats that only exist since the last release tag need no migration; check with
 `git show slipstream-v<last>:<path>` before adding one.

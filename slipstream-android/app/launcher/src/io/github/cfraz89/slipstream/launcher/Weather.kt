@@ -11,7 +11,9 @@ import android.net.NetworkCapabilities
 import android.os.CancellationSignal
 import android.os.SystemClock
 import android.util.Log
+import io.github.cfraz89.slipstream.Loadable
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
@@ -36,26 +38,33 @@ object Weather {
     private var fetchedAt = 0L
     private val fixes = Executors.newSingleThreadExecutor()
 
-    /** Cached for 15 minutes. Blocks. */
+    /** Cached for 15 minutes, and kept past that when a fetch fails. Blocks. */
     @Synchronized
-    fun now(context: Context): Now? {
+    fun now(context: Context): Loadable<Now> {
         val fresh = SystemClock.elapsedRealtime() - fetchedAt < FRESH_MS
-        if (cached != null && fresh) return cached
-        val location = location(context) ?: return cached.also { Log.w(TAG, "No location for the weather") }
-        val networks = internet(context)
-        if (networks.isEmpty()) Log.w(TAG, "No network with internet for the weather")
+        cached?.takeIf { fresh }?.let { return Loadable.Loaded(it) }
+        val location = location(context) ?: return stale(IOException("No location for the weather"))
+        var error: Exception = IOException("No network with internet for the weather")
         // A VPN excluding the app refuses the socket.
-        for (network in networks) {
+        for (network in internet(context)) {
             try {
-                return fetch(network, location).also {
-                    cached = it
-                    fetchedAt = SystemClock.elapsedRealtime()
-                }
+                return Loadable.Loaded(
+                    fetch(network, location).also {
+                        cached = it
+                        fetchedAt = SystemClock.elapsedRealtime()
+                    },
+                )
             } catch (e: Exception) {
                 Log.w(TAG, "No weather over network $network: ${e.message}")
+                error = e
             }
         }
-        return cached
+        return stale(error)
+    }
+
+    private fun stale(error: Exception): Loadable<Now> {
+        Log.w(TAG, "No weather: ${error.message}")
+        return cached?.let { Loadable.Loaded(it) } ?: Loadable.Failed(error)
     }
 
     /** A recent cached fix, else a new one, else an older cached one. */

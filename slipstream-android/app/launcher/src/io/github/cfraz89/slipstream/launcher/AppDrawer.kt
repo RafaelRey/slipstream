@@ -23,11 +23,12 @@ import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import io.github.cfraz89.slipstream.DrawableImage
+import io.github.cfraz89.slipstream.Loadable
 
 /** Every launchable app. Without [sheet] it fills a window already drawn as one. */
 @Composable
 fun AppDrawer(
-    apps: List<AppEntry>,
+    apps: Loadable<List<AppEntry>>,
     sheet: Boolean = true,
     onChoose: (AppEntry) -> Unit,
 ) {
@@ -51,7 +52,7 @@ fun AppDrawer(
             contentPadding = PaddingValues(pad),
             modifier = Modifier.weight(1f),
         ) {
-            items(apps, key = { it.component.flattenToString() }) { entry ->
+            items(apps.getOrNull().orEmpty(), key = { it.component.flattenToString() }) { entry ->
                 DrawerCell(entry.label, { onChoose(entry) }) {
                     DrawableImage(entry.icon, Modifier.size(iconSize))
                 }

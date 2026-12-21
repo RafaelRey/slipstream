@@ -28,27 +28,33 @@ enum class SetupIssue(val text: String) {
     companion object {
         const val TAILSCALE_PACKAGE = "com.tailscale.ipn"
 
-        /** Blocks briefly. */
-        fun of(context: Context): List<SetupIssue> {
-            val issues = mutableListOf<SetupIssue>()
-            val pm = context.packageManager
+        /** Blocks briefly; loading until wireless debugging is known, where that decides an issue. */
+        fun of(context: Context): Loadable<List<SetupIssue>> {
             val served = Shell.available()
-            // The server starts through wireless debugging, in Developer options.
-            if (!served) {
+            val server = if (served) {
+                Loadable.Loaded(USB_DEBUGGING.takeIf { ServerStarter.usbDebuggingOff(context) == true })
+            } else {
+                // The server starts through wireless debugging, in Developer options.
                 val paired = ServerStarter.paired(context)
                 // Debugging that's off isn't an issue where Slipstream can turn it on.
-                val ready = ServerStarter.canWriteSettings(context) || ServerStarter.wirelessDebugging(context, fresh = false)
-                issues += when {
-                    paired && ready -> SERVER_STOPPED
-                    paired -> WIRELESS_DEBUGGING
-                    ready -> NOT_PAIRED
-                    developerOptionsOff(context) -> DEVELOPER_OPTIONS
-                    else -> WIRELESS_DEBUGGING
-                }
+                val ready = if (ServerStarter.canWriteSettings(context)) Loadable.Loaded(true) else ServerStarter.wirelessDebuggingSeen(context)
                 ServerStarter.ensure(context)
-            } else if (ServerStarter.usbDebuggingOff(context) == true) {
-                issues += USB_DEBUGGING
+                ready.map { on ->
+                    when {
+                        paired && on -> SERVER_STOPPED
+                        paired -> WIRELESS_DEBUGGING
+                        on -> NOT_PAIRED
+                        developerOptionsOff(context) -> DEVELOPER_OPTIONS
+                        else -> WIRELESS_DEBUGGING
+                    }
+                }
             }
+            return server.map { listOfNotNull(it) + others(context, served) }
+        }
+
+        private fun others(context: Context, served: Boolean): List<SetupIssue> {
+            val issues = mutableListOf<SetupIssue>()
+            val pm = context.packageManager
             if (SlipstreamMode.isOn(context)) {
                 if (served && Shell.inputBlocked()) issues += INPUT_BLOCKED
             } else {

@@ -74,32 +74,23 @@ object ServerStarter {
         false
     }
 
-    /**
-     * Android 17 hides the setting from apps, so there it's whether the phone advertises it: [fresh]
-     * looks, blocking briefly; otherwise the last look answers and a new one starts when it's stale.
-     */
-    fun wirelessDebugging(context: Context, fresh: Boolean = true): Boolean {
-        if (Settings.Global.getInt(context.contentResolver, ADB_WIFI, 0) != 0) return true
-        if (Build.VERSION.SDK_INT < 37) return false
-        if (fresh) return advertises(context)
-        val last = advert
-        if ((last == null || System.currentTimeMillis() - last.at > ADVERT_STALE_MS) && probing.compareAndSet(false, true)) {
-            val app = context.applicationContext
-            Thread({ try { advertises(app) } finally { probing.set(false) } }, "slipstream-adb-advert").start()
-        }
-        return last?.on == true
+    /** Android 17 hides the setting from apps, so there it's whether the phone advertises it. Blocks briefly. */
+    fun wirelessDebugging(context: Context): Boolean = settingOn(context) ?: advertises(context)
+
+    /** As [wirelessDebugging], without blocking: from the last look at the advert, which reloads when stale. */
+    fun wirelessDebuggingSeen(context: Context): Loadable<Boolean> =
+        settingOn(context)?.let { Loadable.Loaded(it) } ?: advert.get(context.applicationContext)
+
+    /** Null where only the advert can tell. */
+    private fun settingOn(context: Context): Boolean? = when {
+        Settings.Global.getInt(context.contentResolver, ADB_WIFI, 0) != 0 -> true
+        Build.VERSION.SDK_INT < 37 -> false
+        else -> null
     }
 
-    private class Advert(val on: Boolean, val at: Long)
+    private val advert = Refreshed("slipstream-adb-advert", ADVERT_STALE_MS, ::advertises)
 
-    @Volatile private var advert: Advert? = null
-    private val probing = java.util.concurrent.atomic.AtomicBoolean()
-
-    private fun advertises(context: Context): Boolean {
-        val on = Adb.discover(context, Adb.CONNECT, ADVERTISED_MS) != null
-        advert = Advert(on, System.currentTimeMillis())
-        return on
-    }
+    private fun advertises(context: Context) = Adb.discover(context, Adb.CONNECT, ADVERTISED_MS) != null
 
     /** Granted by the shell server once it has run. */
     fun canWriteSettings(context: Context) =

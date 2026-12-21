@@ -115,7 +115,7 @@ object SetupActions {
             "service has to be on. Enable it on the next screen. It turns itself off once paired.\n\n" +
             "If the switch is greyed out, open Slipstream's App info, tap ⋮, and allow restricted settings.",
         "Enable", {
-            Pairing.beginWhenReading = true
+            Pairing.awaitReader()
             PairingReader.open(activity)
         },
         "Pair Manually", { Pairing.begin(activity) },

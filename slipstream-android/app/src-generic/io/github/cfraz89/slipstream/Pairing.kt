@@ -23,15 +23,31 @@ object Pairing {
     private const val KEY_CODE = "code"
     private const val FIND_MS = 10_000L
 
-    @Volatile var busy = false
+    enum class Step {
+        IDLE,
+
+        /** The user is turning [PairingReader] on; pairing carries on once it's running. */
+        AWAITING_READER,
+        AWAITING_CODE,
+        PAIRING,
+
+        /** Paired; starting the service. */
+        STARTING,
+    }
+
+    @Volatile var step = Step.IDLE
         private set
 
-    /** For [PairingReader]. */
-    @Volatile var waiting = false
-        private set
+    val busy get() = step == Step.PAIRING || step == Step.STARTING
 
-    /** Set while the user turns [PairingReader] on, so pairing carries on once it's running. */
-    @Volatile var beginWhenReading = false
+    /** For [PairingReader]: a code is wanted. */
+    val waiting get() = step == Step.AWAITING_CODE || step == Step.PAIRING
+
+    val beginWhenReading get() = step == Step.AWAITING_READER
+
+    fun awaitReader() {
+        step = Step.AWAITING_READER
+    }
 
     /** Counts [begin]s, so [PairingReader] drives Settings once for each. */
     @Volatile var attempt = 0
@@ -41,8 +57,7 @@ object Pairing {
     @Volatile private var tried: String? = null
 
     fun begin(context: Context) {
-        beginWhenReading = false
-        waiting = true
+        step = Step.AWAITING_CODE
         tried = null
         attempt++
         if (ServerStarter.canWriteSettings(context)) ServerStarter.enableDebugging(context)
@@ -95,7 +110,7 @@ object Pairing {
     }
 
     private fun pair(context: Context, code: String) {
-        busy = true
+        step = Step.PAIRING
         show(context, "Pairing…", "Looking for wireless debugging", false)
         val port = Adb.discover(context, Adb.PAIRING, FIND_MS)
         val error = when {
@@ -105,11 +120,11 @@ object Pairing {
                 "while entering the code, stay on Wi-Fi, and turn off any VPN."
         }
         if (error != null) {
-            busy = false
+            step = Step.AWAITING_CODE
             show(context, "Pairing failed", error, true)
             return
         }
-        waiting = false
+        step = Step.STARTING
         ServerStarter.setPaired(context, true)
         show(context, "Paired", "Starting Slipstream's service", false)
         // While the reader is bound, which lets the app start activities from the background.
@@ -118,7 +133,7 @@ object Pairing {
         }
         PairingReader.disable()
         val started = ServerStarter.start(context)
-        busy = false
+        step = Step.IDLE
         show(
             context,
             if (started) "Slipstream is ready" else "Paired",

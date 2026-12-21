@@ -369,8 +369,8 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     /** Packages whose windows hide the system bars, so are kept clear of ours. */
     @Volatile private var immersive: Set<String> = emptySet()
     private var immersiveAt = 0L
-    /** When each docked app was last opened. */
-    private val reopened = ConcurrentHashMap<String, Long>()
+    /** When each app was last launched here. */
+    private val launched = ConcurrentHashMap<String, Long>()
     /** Tasks last made focusable or not. On [repeater]. */
     private val focusable = HashMap<Int, Boolean>()
     /** As [keysTo] gives it. */
@@ -415,30 +415,7 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     /** Over home, each in its dock; the first ends up on top. */
     private fun openDocked() {
         undocked = emptyMap()
-        val id = displayId ?: return
-        val now = SystemClock.uptimeMillis()
-        val atm = ActivityTaskManager.getService()
-        // Running ones are raised: a VirtualDevice display refuses relaunching them in freeform.
-        val running = try {
-            atm.getAllRootTaskInfosOnDisplay(id).filter { it.baseActivity?.flattenToString() != home }
-                .associateBy { it.baseActivity?.packageName }
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "No tasks on display $id", e)
-            emptyMap()
-        }
-        for (app in docks.keys.reversed()) {
-            reopened[app] = now
-            val task = running[app]
-            if (task == null) {
-                open(app)
-                continue
-            }
-            try {
-                atm.getWindowOrganizerController().applyTransaction(WindowContainerTransaction.new().apply { reorder(task.token, true) })
-            } catch (e: RuntimeException) {
-                Log.w(TAG, "Couldn't raise $app", e)
-            }
-        }
+        docks.keys.reversed().forEach(::open)
     }
 
     /** Tasks open at the default freeform size, including ones apps open. */
@@ -492,10 +469,7 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         val homeShows = top?.baseActivity?.flattenToString() == home ||
             Docking.docked(top?.baseActivity?.packageName, docks.keys, undocked)
         val now = SystemClock.uptimeMillis()
-        for (app in Docking.toReopen(docks.keys.toList(), undocked, running, homeShows, reopened, now, REOPEN_MS)) {
-            reopened[app] = now
-            open(app)
-        }
+        Docking.toReopen(docks.keys.toList(), undocked, running, homeShows, launched, now, REOPEN_MS).forEach(::open)
     }
 
     /** Sets [task]'s inset of [type] to [frame], in display coordinates, or clears it. */
@@ -677,10 +651,35 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         repeater.execute(::fitTasks)
     }
 
+    /** Raises the app's task here if it has one: a VirtualDevice display refuses relaunching it in freeform. */
     private fun open(component: String) {
         val id = displayId ?: return
         val target = resolve(component) ?: return
-        ComponentName.unflattenFromString(target)?.let { moveOver(it.packageName, id) }
+        val app = ComponentName.unflattenFromString(target)?.packageName ?: return
+        moveOver(app, id)
+        val atm = ActivityTaskManager.getService()
+        val task = try {
+            atm.getAllRootTaskInfosOnDisplay(id).firstOrNull {
+                it.baseActivity?.packageName == app && it.baseActivity?.flattenToString() != home
+            }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "No tasks on display $id", e)
+            null
+        }
+        val now = SystemClock.uptimeMillis()
+        when (Docking.open(task != null, launched[app], now, REOPEN_MS)) {
+            Docking.Open.STARTING -> return
+            Docking.Open.RAISE -> {
+                try {
+                    atm.getWindowOrganizerController()
+                        .applyTransaction(WindowContainerTransaction.new().apply { task?.let { reorder(it.token, true) } })
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "Couldn't raise $app", e)
+                }
+                return
+            }
+            Docking.Open.LAUNCH -> launched[app] = now
+        }
         // NEW_TASK | RESET_TASK_IF_NEEDED, as a launcher does; the display's mode also exits PiP.
         val mode = if (appBounds == null) "1" else "5"
         run(

@@ -24,6 +24,15 @@ object Docking {
             else -> null
         }
 
+    enum class Open { RAISE, LAUNCH, STARTING }
+
+    /** A task already on the display is raised; one launched within [gapMs] is still starting. */
+    fun open(onDisplay: Boolean, launchedAt: Long?, now: Long, gapMs: Long) = when {
+        onDisplay -> Open.RAISE
+        launchedAt != null && now - launchedAt < gapMs -> Open.STARTING
+        else -> Open.LAUNCH
+    }
+
     /** Docked apps not running, while home shows, at most once each [gapMs]. */
     fun toReopen(
         docks: List<String>,

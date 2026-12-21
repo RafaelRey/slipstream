@@ -431,8 +431,12 @@ object Variant {
         component?.let { Shell.bringOver(it) }
     }
 
+    /** Closes home's drawer: a raised home gets no new intent. */
     fun goHome(context: Context) {
         val display = Shell.active ?: return
+        if (io.github.cfraz89.slipstream.launcher.HomeBars.drawerOpen) {
+            io.github.cfraz89.slipstream.launcher.HomeBars.toggleDrawer?.invoke()
+        }
         try {
             display.launch(appFor(context))
         } catch (e: RemoteException) {

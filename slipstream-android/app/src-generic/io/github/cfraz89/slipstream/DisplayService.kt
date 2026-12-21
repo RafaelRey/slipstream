@@ -539,8 +539,12 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         val target = resolve(component) ?: return
         // An existing task on the phone would take the launch there.
         ComponentName.unflattenFromString(target)?.let { moveOver(it.packageName, id) }
-        val out = run("am", "start", "--display", id.toString(), "-n", target, *extras)
-        if ("Error" in out || "Warning" in out) Log.w(TAG, "Launching $target: ${out.trim()}")
+        // Home is raised like an app: a VirtualDevice display refuses relaunching it in freeform.
+        val homeTask = if (target == home && extras.isEmpty()) task(id) { it.baseActivity?.flattenToString() == home } else null
+        if (homeTask == null || !raise(homeTask)) {
+            val out = run("am", "start", "--display", id.toString(), "-n", target, *extras)
+            if ("Error" in out || "Warning" in out) Log.w(TAG, "Launching $target: ${out.trim()}")
+        }
         if (target == home && extras.isEmpty()) openDocked()
         // Home on top takes focus without waiting for the next fit.
         if (appBounds != null) repeater.execute(::fitTasks)
@@ -651,35 +655,37 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         repeater.execute(::fitTasks)
     }
 
+    private fun task(id: Int, match: (RootTaskInfo) -> Boolean): RootTaskInfo? = try {
+        ActivityTaskManager.getService().getAllRootTaskInfosOnDisplay(id).firstOrNull(match)
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "No tasks on display $id", e)
+        null
+    }
+
+    /** Whether [task] came to the top. */
+    private fun raise(task: RootTaskInfo): Boolean = try {
+        ActivityTaskManager.getService().getWindowOrganizerController()
+            .applyTransaction(WindowContainerTransaction.new().apply { reorder(task.token, true) })
+        true
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "Couldn't raise ${task.baseActivity}", e)
+        false
+    }
+
     /** Raises the app's task here if it has one: a VirtualDevice display refuses relaunching it in freeform. */
     private fun open(component: String) {
         val id = displayId ?: return
         val target = resolve(component) ?: return
         val app = ComponentName.unflattenFromString(target)?.packageName ?: return
         moveOver(app, id)
-        val atm = ActivityTaskManager.getService()
-        val task = try {
-            atm.getAllRootTaskInfosOnDisplay(id).firstOrNull {
-                it.baseActivity?.packageName == app && it.baseActivity?.flattenToString() != home
-            }
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "No tasks on display $id", e)
-            null
-        }
+        val task = task(id) { it.baseActivity?.packageName == app && it.baseActivity?.flattenToString() != home }
         val now = SystemClock.uptimeMillis()
         when (Docking.open(task != null, launched[app], now, REOPEN_MS)) {
             Docking.Open.STARTING -> return
-            Docking.Open.RAISE -> {
-                try {
-                    atm.getWindowOrganizerController()
-                        .applyTransaction(WindowContainerTransaction.new().apply { task?.let { reorder(it.token, true) } })
-                } catch (e: RuntimeException) {
-                    Log.w(TAG, "Couldn't raise $app", e)
-                }
-                return
-            }
-            Docking.Open.LAUNCH -> launched[app] = now
+            Docking.Open.RAISE -> if (task != null && raise(task)) return
+            Docking.Open.LAUNCH -> {}
         }
+        launched[app] = now
         // NEW_TASK | RESET_TASK_IF_NEEDED, as a launcher does; the display's mode also exits PiP.
         val mode = if (appBounds == null) "1" else "5"
         run(

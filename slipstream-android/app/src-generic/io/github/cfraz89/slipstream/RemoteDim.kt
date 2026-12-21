@@ -89,6 +89,16 @@ class RemoteDim(private val activity: Activity, private val live: () -> Boolean)
             return if (percent > 0) "+$percent%" else "$percent%"
         }
 
+        /**
+         * The backlight to hold, or null to leave it to the system: the [active] level, else [system]'s
+         * while [Mode.DIMMED], which scales it by [idle].
+         */
+        fun target(mode: Mode, live: Boolean, active: Float?, system: Float, idle: Float): Float? = when {
+            mode == Mode.OFF || !live -> null
+            mode == Mode.DIMMED -> ((active ?: system) * idle).coerceAtLeast(FLOOR)
+            else -> active?.coerceAtLeast(FLOOR)
+        }
+
         /** Backlight fraction for a perceptual percent; approximates the system slider's gamma. */
         private fun linear(percent: Int) = (percent / 100f).pow(2.2f)
 
@@ -293,15 +303,17 @@ class RemoteDim(private val activity: Activity, private val live: () -> Boolean)
     private val main = Handler(Looper.getMainLooper())
     private val sensors by lazy { activity.getSystemService(SensorManager::class.java) }
     private val ambient = LuxCurve.Smoother()
-    private var running = false
-    private var dimmed = false
+    enum class Mode { OFF, BRIGHT, DIMMED }
+
+    private var mode = Mode.OFF
+    private val running get() = mode != Mode.OFF
     /** Holding the backlight; otherwise the system sets it. */
     private var overriding = false
     private var ramp: ValueAnimator? = null
 
     private val dim: Runnable = Runnable {
-        if (on(activity)) {
-            dimmed = true
+        if (running && on(activity)) {
+            mode = Mode.DIMMED
             apply(DIM_MS)
         }
     }
@@ -315,7 +327,7 @@ class RemoteDim(private val activity: Activity, private val live: () -> Boolean)
     }
 
     fun start() {
-        running = true
+        mode = Mode.BRIGHT
         sensors.getDefaultSensor(Sensor.TYPE_LIGHT)?.let {
             sensors.registerListener(light, it, SensorManager.SENSOR_DELAY_NORMAL)
         }
@@ -323,18 +335,17 @@ class RemoteDim(private val activity: Activity, private val live: () -> Boolean)
     }
 
     fun stop() {
-        running = false
+        mode = Mode.OFF
         sensors.unregisterListener(light)
         main.removeCallbacks(dim)
-        dimmed = false
         release(0)
     }
 
     fun touched() {
         if (!running) return
         main.removeCallbacks(dim)
-        if (dimmed) {
-            dimmed = false
+        if (mode == Mode.DIMMED) {
+            mode = Mode.BRIGHT
             apply(WAKE_MS)
         }
         main.postDelayed(dim, timeout(activity) * 1000L)
@@ -344,19 +355,17 @@ class RemoteDim(private val activity: Activity, private val live: () -> Boolean)
     fun refresh() {
         if (!running) return
         main.removeCallbacks(dim)
-        dimmed = false
+        mode = Mode.BRIGHT
         apply(ENTER_MS)
         main.postDelayed(dim, timeout(activity) * 1000L)
     }
 
     /** Auto without a light sensor leaves the system level, dimming from it. */
     private fun apply(ms: Int) {
-        val active = active(activity, ambient.lux)
-        if (!live() || (active == null && !dimmed)) return release(ENTER_MS)
-        val base = active ?: systemBrightness(activity)
-        val target = if (dimmed) base * linear(idle(activity)) else base
+        val to = target(mode, live(), active(activity, ambient.lux), systemBrightness(activity), linear(idle(activity)))
+            ?: return release(ENTER_MS)
         overriding = true
-        animate(current(), target.coerceAtLeast(FLOOR), ms)
+        animate(current(), to, ms)
     }
 
     private fun release(ms: Int) {

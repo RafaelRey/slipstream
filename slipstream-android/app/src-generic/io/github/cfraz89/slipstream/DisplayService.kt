@@ -415,10 +415,29 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     /** Over home, each in its dock; the first ends up on top. */
     private fun openDocked() {
         undocked = emptyMap()
+        val id = displayId ?: return
         val now = SystemClock.uptimeMillis()
-        docks.keys.reversed().forEach {
-            reopened[it] = now
-            open(it)
+        val atm = ActivityTaskManager.getService()
+        // Running ones are raised: a VirtualDevice display refuses relaunching them in freeform.
+        val running = try {
+            atm.getAllRootTaskInfosOnDisplay(id).filter { it.baseActivity?.flattenToString() != home }
+                .associateBy { it.baseActivity?.packageName }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "No tasks on display $id", e)
+            emptyMap()
+        }
+        for (app in docks.keys.reversed()) {
+            reopened[app] = now
+            val task = running[app]
+            if (task == null) {
+                open(app)
+                continue
+            }
+            try {
+                atm.getWindowOrganizerController().applyTransaction(WindowContainerTransaction.new().apply { reorder(task.token, true) })
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Couldn't raise $app", e)
+            }
         }
     }
 

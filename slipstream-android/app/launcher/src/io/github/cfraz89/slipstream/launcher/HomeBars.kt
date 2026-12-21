@@ -48,7 +48,8 @@ object HomeBars {
     }
 
     /** What the d-pad has, and what it had before the navbar took it. */
-    data class FocusState(val focus: Focus? = null, val beforeNavbar: Focus? = null)
+    /** [held]: keys whose press home took, so their releases are home's too. */
+    data class FocusState(val focus: Focus? = null, val beforeNavbar: Focus? = null, val held: Set<Enum<*>> = emptySet())
 
     /** Written by the d-pad's thread. */
     var focusState by mutableStateOf(FocusState())

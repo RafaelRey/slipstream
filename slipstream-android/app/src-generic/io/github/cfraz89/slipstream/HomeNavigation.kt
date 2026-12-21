@@ -42,20 +42,35 @@ object HomeNavigation {
         covered: Boolean,
         drawerOpen: Boolean,
     ): FocusOutcome {
+        // A release goes where its press went.
+        if (!down) return FocusOutcome(state.copy(held = state.held - action), action in state.held)
+        val out = press(state, action, panes, navbar, covered, drawerOpen)
+        val held = if (out.claimed) state.held + action else state.held - action
+        return out.copy(state = out.state.copy(held = held))
+    }
+
+    private fun press(
+        state: FocusState,
+        action: Action,
+        panes: List<Pane>,
+        navbar: List<Target>,
+        covered: Boolean,
+        drawerOpen: Boolean,
+    ): FocusOutcome {
         val shown = if (covered || drawerOpen) emptyList() else panes
         val focus = state.focus
-        val onBar = onNavbar(focus) && navbar.isNotEmpty() && !drawerOpen
+        // The navbar, taken by a long press, acts over the drawer too.
+        val onBar = onNavbar(focus) && navbar.isNotEmpty()
         if (action != Action.NAVBAR && !onBar && shown.isEmpty()) return FocusOutcome(FocusState(), false)
         if (focus is Focus.Pane && focus.entered && action != Action.NAVBAR) {
             val widget = shown.firstOrNull { it.index == focus.index }?.app == null
             if (action != Action.HOME && !(widget && action == Action.BACK)) return FocusOutcome(state, false)
-            return FocusOutcome(if (down) at(focus.copy(entered = false), state) else state, true)
+            return FocusOutcome(at(focus.copy(entered = false), state), true)
         }
         val targets = shown.map { Target(Focus.Pane(it.index), it.bounds) } + inBarOrder(navbar)
         if (targets.isEmpty()) return FocusOutcome(state, false)
         if (action == Action.BACK && focus == null) return FocusOutcome(state, false)
         if (action !in HANDLED) return FocusOutcome(state, false)
-        if (!down) return FocusOutcome(state, true)
         return when (action) {
             Action.NAVBAR -> FocusOutcome(toNavbar(state, targets), true)
             Action.NEXT -> FocusOutcome(at(step(targets, focus, 1), state), true)
@@ -86,7 +101,7 @@ object HomeNavigation {
 
     /** Leaving the navbar forgets where it was taken from. */
     private fun at(focus: Focus?, state: FocusState) =
-        FocusState(focus, if (onNavbar(focus)) state.beforeNavbar else null)
+        state.copy(focus = focus, beforeNavbar = if (onNavbar(focus)) state.beforeNavbar else null)
 
     private fun inBarOrder(navbar: List<Target>) = navbar.sortedBy { it.bounds.left + it.bounds.top }
 
@@ -96,7 +111,7 @@ object HomeNavigation {
         val bar = targets.filter { onNavbar(it.focus) }
         if (bar.isEmpty()) return state
         val to = bar.firstOrNull { it.focus == Focus.Home || it.focus == Focus.Apps } ?: bar.first()
-        return FocusState(to.focus, state.focus)
+        return state.copy(focus = to.focus, beforeNavbar = state.focus)
     }
 
     private fun step(targets: List<Target>, from: Focus?, by: Int): Focus {

@@ -25,10 +25,16 @@ fun <T> Loaded(
     content: @Composable (T) -> Unit,
 ) {
     when (value) {
-        Loadable.Loading -> Box(modifier, contentAlignment = Alignment.Center) {
-            LoadingIndicator(Modifier.size(size), color = color)
-        }
+        Loadable.Loading -> Loader(modifier, size, color)
         is Loadable.Failed -> failed(value.error)
         is Loadable.Loaded -> content(value.value)
+    }
+}
+
+/** Material's expressive loading indicator, centred in [modifier]. */
+@Composable
+fun Loader(modifier: Modifier = Modifier, size: Dp = 48.dp, color: Color = MaterialTheme.colorScheme.primary) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        LoadingIndicator(Modifier.size(size), color = color)
     }
 }

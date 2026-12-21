@@ -961,25 +961,27 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         icon: Int? = null,
         onTap: () -> Unit,
     ) {
+        val size = modifier.height(52.dp).widthIn(min = 140.dp)
+        if (busy) {
+            // In the button's place, the same size so nothing around it moves.
+            Box(size, contentAlignment = Alignment.Center) {
+                LoadingIndicator(Modifier.size(48.dp), color = primary)
+            }
+            return
+        }
         Box(
-            modifier
-                .height(52.dp)
-                .widthIn(min = 140.dp)
+            size
                 .tappable(CircleShape, onClick = onTap)
                 .background(primaryContainer)
                 .padding(horizontal = 24.dp),
             contentAlignment = Alignment.Center,
         ) {
-            if (busy) {
-                LoadingIndicator(Modifier.size(40.dp), color = onPrimaryContainer)
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (icon != null) {
-                        Icon(painterResource(icon), null, tint = onPrimaryContainer, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(label.uppercase(), style = hudText(17.sp, FontWeight.SemiBold, onPrimaryContainer).copy(shadow = null))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (icon != null) {
+                    Icon(painterResource(icon), null, tint = onPrimaryContainer, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(8.dp))
                 }
+                Text(label.uppercase(), style = hudText(17.sp, FontWeight.SemiBold, onPrimaryContainer).copy(shadow = null))
             }
         }
     }

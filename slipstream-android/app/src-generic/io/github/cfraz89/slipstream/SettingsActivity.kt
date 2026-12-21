@@ -797,10 +797,10 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                     supportingContent = { Text(supporting) },
                     trailingContent = {
                         Loaded(checked, size = 32.dp) { found ->
-                            if (found != null) {
-                                Button({ Updates.install(context, found) }, enabled = !installing) {
-                                    Text(if (installing) "Updating…" else "Update")
-                                }
+                            when {
+                                found == null -> {}
+                                installing -> Loader(size = 32.dp)
+                                else -> Button({ Updates.install(context, found) }) { Text("Update") }
                             }
                         }
                     },

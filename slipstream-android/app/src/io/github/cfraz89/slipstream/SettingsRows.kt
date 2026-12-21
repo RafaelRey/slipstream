@@ -33,7 +33,7 @@ import io.github.cfraz89.slipstream.ui.R
 // Settings rows shared by both builds. [onChange] makes the screen re-read its settings.
 
 /** Percent. */
-private val SCALES = listOf(75, 90, 100, 115, 130, 150, 175)
+private val SCALES = listOf(50, 60, 75, 90, 100, 115, 130, 150, 175)
 
 /** CarPlay hosts, as name and address. */
 fun pairedDevices(context: Context): List<Pair<String, String>> {

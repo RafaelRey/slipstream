@@ -730,6 +730,11 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         val mode = if (allowed) "allow" else "ignore"
         // Runtime permissions' ops are checked by uid.
         val out = run("appops", "set", "--user", "current", "--uid", pkg, op, mode).trim()
+        // Older builds lack some ops; there's nothing to set or retry.
+        if ("Unknown operation string" in out) {
+            Log.i(TAG, "No $op on this build")
+            return true
+        }
         if (out.isNotEmpty()) {
             Log.e(TAG, "Couldn't set $pkg's $op to $mode: $out")
             return false

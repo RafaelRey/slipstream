@@ -206,6 +206,8 @@ class HomeActivity : ComponentActivity() {
         window.setDecorFitsSystemWindows(false)
         ShortcutStore.listeners += shortcutsChanged
         nowPlaying = NowPlaying(this)
+        // Home opens closed; only a restored instance reopens its drawer.
+        drawerOpen = false
         if (savedInstanceState?.getBoolean(STATE_DRAWER) == true) openDrawer()
         // On the phone, back behaves normally.
         if (!SystemBars.onPhone(this)) {
@@ -222,6 +224,11 @@ class HomeActivity : ComponentActivity() {
         // Its states must predate the composition's first snapshot.
         HomeBars.current
         setContent { LauncherTheme { Home() } }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        closeDrawer()
     }
 
     override fun onEnterAnimationComplete() {
@@ -453,12 +460,18 @@ class HomeActivity : ComponentActivity() {
                 height = r.height()
             }
         }
+        // The display can go before home does.
+        fun showIfDisplayed() = try {
+            show()
+        } catch (e: WindowManager.InvalidDisplayException) {
+            android.util.Log.w("slipstream", "Panel's display is gone", e)
+        }
         place()
-        if (!panel.hidden.value) show()
+        if (!panel.hidden.value) showIfDisplayed()
         var animator: ValueAnimator? = null
         val job = lifecycleScope.launch {
             launch {
-                snapshotFlow { panel.hidden.value }.collect { if (it) hide() else show() }
+                snapshotFlow { panel.hidden.value }.collect { if (it) hide() else showIfDisplayed() }
             }
             if (panel.grip != null) launch {
                 snapshotFlow { panel.collapsed.value }.collect { place() }

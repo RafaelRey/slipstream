@@ -189,28 +189,28 @@ class SlipstreamService : Service() {
 
     /** A disabled unit wants to connect: shown in the app, and notified once per link. */
     private fun offer(unit: BluetoothDevice, notify: Boolean = true) {
-        val address = unit.address.uppercase()
+        val notice = UnitNotice.of(unit.address, shown(unit))
         val name = name(unit)
-        Devices.seen(this, address, name)
-        Variant.deviceWaiting(this, address, shown(unit))
-        if (!offered.add(address) || !notify) return
+        Devices.seen(this, notice.address, name)
+        Variant.deviceWaiting(this, notice.address, shown(unit))
+        if (!offered.add(notice.address) || !notify) return
         Log.i(TAG, "$name is disabled; offering to enable it")
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(OFFER_CHANNEL, "New head units", NotificationManager.IMPORTANCE_HIGH),
         )
         val enable = PendingIntent.getService(
-            this, address.hashCode(),
-            Intent(this, SlipstreamService::class.java).setAction(ACTION_ENABLE).putExtra(EXTRA_ADDRESS, address),
+            this, notice.tag.hashCode(),
+            Intent(this, SlipstreamService::class.java).setAction(ACTION_ENABLE).putExtra(EXTRA_ADDRESS, notice.address),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         manager.notify(
-            address,
+            notice.tag,
             OFFER_ID,
             Notification.Builder(this, OFFER_CHANNEL)
                 .setSmallIcon(Variant.NOTIFICATION_ICON)
-                .setContentTitle("${shown(unit)} (Disabled)")
-                .setContentText("Tap to connect")
+                .setContentTitle(notice.title)
+                .setContentText(notice.text)
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
                 .setContentIntent(enable)

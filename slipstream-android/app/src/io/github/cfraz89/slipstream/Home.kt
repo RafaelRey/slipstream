@@ -40,6 +40,16 @@ data class Notice(val title: CharSequence, val text: String?, val actions: List<
     }
 }
 
+/** A disabled unit's offer to connect, one per unit, tagged by its [address]. */
+data class UnitNotice(val tag: String, val title: String, val text: String, val address: String) {
+    companion object {
+        fun of(address: String, title: String): UnitNotice {
+            val tag = address.uppercase()
+            return UnitNotice(tag, "$title (Disabled)", "Tap to connect", tag)
+        }
+    }
+}
+
 object Home {
     /** [units] null until read. */
     fun state(

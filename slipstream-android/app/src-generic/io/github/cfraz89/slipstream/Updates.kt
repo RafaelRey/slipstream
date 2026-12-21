@@ -8,6 +8,9 @@ import android.content.pm.PackageInstaller
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import java.io.File
 import java.io.IOException
@@ -35,12 +38,19 @@ object Updates {
 
     class Release(val version: String, val build: Long, val apk: String)
 
-    @Volatile var installing = false
+    sealed interface Install {
+        data object Idle : Install
+
+        /** [progress] from 0 to 1; null when the size is unknown. */
+        data class Downloading(val progress: Float?) : Install
+
+        data object Installing : Install
+    }
+
+    var install by mutableStateOf<Install>(Install.Idle)
         private set
 
-    /** Of the download, 0 to 1; null when unknown or installing. */
-    @Volatile var progress: Float? = null
-        private set
+    val installing get() = install != Install.Idle
 
     @Volatile private var checkedAt = 0L
     @Volatile private var checkedFor: Channel? = null
@@ -86,10 +96,11 @@ object Updates {
         checkedAt = 0
     }
 
+    @Synchronized
     fun install(context: Context, release: Release) {
         val app = context.applicationContext
         if (installing) return
-        installing = true
+        install = Install.Downloading(null)
         Thread({ installNow(app, release) }, "slipstream-install").start()
     }
 
@@ -136,14 +147,14 @@ object Updates {
                         if (read < 0) break
                         out.write(buffer, 0, read)
                         done += read
-                        if (total > 0) progress = done.toFloat() / total
+                        if (total > 0) install = Install.Downloading(done.toFloat() / total)
                     }
                 }
             }
         } finally {
             connection.disconnect()
-            progress = null
         }
+        install = Install.Installing
         return file
     }
 
@@ -187,7 +198,7 @@ object Updates {
     private fun main(block: () -> Unit) = Handler(Looper.getMainLooper()).post(block)
 
     private fun failed(context: Context) {
-        installing = false
+        install = Install.Idle
         main { Variant.onFailure(context, "Couldn't install the update") }
     }
 
@@ -200,10 +211,10 @@ object Updates {
                     val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
                     context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
-                PackageInstaller.STATUS_SUCCESS -> installing = false
+                PackageInstaller.STATUS_SUCCESS -> install = Install.Idle
                 else -> {
                     Log.w(TAG, "Install ended: $status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
-                    installing = false
+                    install = Install.Idle
                     if (status != PackageInstaller.STATUS_FAILURE_ABORTED) failed(context)
                 }
             }

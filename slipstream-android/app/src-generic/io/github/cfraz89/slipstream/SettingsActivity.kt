@@ -754,13 +754,12 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         val card = MaterialTheme.colorScheme.surfaceContainer
         var channel by remember { mutableStateOf(Updates.channel(context)) }
         var release by remember { mutableStateOf<Updates.Release?>(null) }
-        var installing by remember { mutableStateOf(false) }
+        val installing = Updates.installing
         LaunchedEffect(channel) {
             Updates.recheck()
             // The check runs in the background; the first call starts it.
             while (true) {
                 release = withContext(Dispatchers.IO) { Updates.available(context) }
-                installing = Updates.installing
                 delay(1_000)
             }
         }
@@ -792,7 +791,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                     supportingContent = { Text(if (newer != null) "Available on ${channel.label}" else "Newest on ${channel.label}") },
                     trailingContent = {
                         if (newer != null) {
-                            Button({ Updates.install(context, newer); installing = true }, enabled = !installing) {
+                            Button({ Updates.install(context, newer) }, enabled = !installing) {
                                 Text(if (installing) "Updating…" else "Update")
                             }
                         }

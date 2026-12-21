@@ -58,8 +58,6 @@ object Variant {
 
     fun onStatus(context: Context, text: String, retryable: Boolean) {
         Profiles.global(context).edit().putString("status", text).putBoolean("retryable", retryable).apply()
-        PhoneRemoteActivity.status = text
-        PhoneRemoteActivity.retryable = retryable
     }
 
     /** Something that went wrong, a connection say, for home to show a while. */

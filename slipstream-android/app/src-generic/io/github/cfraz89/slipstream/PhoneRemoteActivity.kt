@@ -145,8 +145,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
 
     companion object {
         var connected by mutableStateOf(false)
-        var status by mutableStateOf(SlipstreamService.WAITING)
-        var retryable by mutableStateOf(false)
         /** The last thing that went wrong, as [Variant.onFailure] gives it. */
         var failure by mutableStateOf<Failure?>(null)
         /** An unpaired head unit found nearby. */
@@ -659,7 +657,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     @Composable
     private fun Connect(shared: Shared) {
         val home = Home.state(
-            this, status, retryable, Bluetooth.pausedFor, issues.map { it.issue.text }, listenedFor, loaded, listening,
+            this, SessionStatus.current.text, SessionStatus.current.retryable, Bluetooth.pausedFor, issues.map { it.issue.text }, listenedFor, loaded, listening,
             pairing?.let { Devices.title(this, it.address, deviceName(it)) },
         )
         Column(Modifier.fillMaxSize().background(surface).safeDrawingPadding()) {

@@ -259,16 +259,11 @@ class SlipstreamService : Service() {
     /** [retryable] adds a Retry action. */
     fun status(text: String, retryable: Boolean = false) {
         Log.i(TAG, "Status: $text")
+        SessionStatus.current = Status(text, retryable)
         Variant.onStatus(this, text, retryable)
-        synchronized(notification) {
-            statusText = text
-            statusRetryable = retryable
-            show()
-        }
+        show()
     }
 
-    private var statusText = WAITING
-    private var statusRetryable = false
     /** Shown in place of the status outside a session. */
     private var setupIssues = emptyList<String>()
 
@@ -276,11 +271,12 @@ class SlipstreamService : Service() {
 
     /** Outside a session, mirrors the phone remote's headline and hint. */
     private fun show() = synchronized(notification) {
+        val status = SessionStatus.current
         val (title, text, actions) = if (session != null) {
-            Triple(applicationInfo.loadLabel(packageManager), statusText, listOf(disconnectAction))
+            Triple(applicationInfo.loadLabel(packageManager), status.text, listOf(disconnectAction))
         } else {
             val pausedFor = Bluetooth.pausedFor.takeIf { ::bluetooth.isInitialized && bluetooth.paused }
-            val home = Home.state(this, statusText, statusRetryable, pausedFor, setupIssues, Home.enabledUnits(this))
+            val home = Home.state(this, status.text, status.retryable, pausedFor, setupIssues, Home.enabledUnits(this))
             val actions = when (home.action) {
                 HomeAction.RESUME -> listOf(resumeAction)
                 HomeAction.RETRY -> listOf(retryAction, stopAction)

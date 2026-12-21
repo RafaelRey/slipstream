@@ -1,7 +1,7 @@
 # Tooling notes
 
 Things about the build/run harness that cost time to work out. The commands themselves are
-documented in `CLAUDE.md`; this is the "why is it like that" layer.
+in the `Justfile` and `AGENTS.md`; this is the "why is it like that" layer.
 
 ## Worktrees start without a `.env` (2026-07-27)
 

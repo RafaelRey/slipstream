@@ -787,15 +787,15 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     /** The notices, button and cards below the hint. */
     @Composable
     private fun Actions(home: HomeState) {
-        val found = discovered?.takeIf { it.bondState == BluetoothDevice.BOND_NONE }
-        val asking = waitingDevice
-        when {
-            home.mode != HomeMode.WAITING -> {}
-            asking != null ->
-                Notice("${asking.second} (Disabled)", "Connect", icon = unitIcon(asking.first, asking.second)) {
-                    enableDevice(asking.first)
+        val unpaired = discovered?.takeIf { it.bondState == BluetoothDevice.BOND_NONE }
+        when (val offer = UnitOffer.of(home.mode == HomeMode.WAITING, waitingDevice, unpaired)) {
+            UnitOffer.None -> {}
+            is UnitOffer.Enable ->
+                Notice("${offer.name} (Disabled)", "Connect", icon = unitIcon(offer.address, offer.name)) {
+                    enableDevice(offer.address)
                 }
-            found != null -> {
+            is UnitOffer.Pair -> {
+                val found = offer.device
                 val name = Devices.title(this@PhoneRemoteActivity, found.address, deviceName(found))
                 Notice(name, "Pair and connect", icon = unitIcon(found.address, name)) {
                     // Android Auto takes a unit the moment it pairs.

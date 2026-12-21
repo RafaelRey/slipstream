@@ -17,6 +17,7 @@ object ServerStarter {
     private const val PREFS = "adb"
     private const val PAIRED = "paired"
     private const val ADB_WIFI = "adb_wifi_enabled"
+    private const val ADVERTISED_MS = 1_500L
     /** adbd's classic port, reachable over loopback without a network, until a reboot. */
     const val CLASSIC_PORT = 5555
     private const val CLASSIC_WAIT_TRIES = 25
@@ -72,7 +73,9 @@ object ServerStarter {
         false
     }
 
-    fun wirelessDebugging(context: Context) = Settings.Global.getInt(context.contentResolver, ADB_WIFI, 0) != 0
+    /** Android 17 hides the setting from apps, so there it's whether the phone advertises it; blocks briefly. */
+    fun wirelessDebugging(context: Context) = Settings.Global.getInt(context.contentResolver, ADB_WIFI, 0) != 0 ||
+        Build.VERSION.SDK_INT >= 37 && Adb.discover(context, Adb.CONNECT, ADVERTISED_MS) != null
 
     /** Granted by the shell server once it has run. */
     fun canWriteSettings(context: Context) =

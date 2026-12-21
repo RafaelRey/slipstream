@@ -46,19 +46,24 @@ class Refreshed<K, T>(private val name: String, private val staleMs: Long, priva
 
     fun get(key: K): Loadable<T> {
         val last = entry?.takeIf { it.key == key }
+        // Asked for while another key loads, it's loaded once that's done.
+        if (last == null) entry = Entry(key, Loadable.Loading, 0L)
         val stale = last == null || last.value is Loadable.Loading || System.currentTimeMillis() - last.at > staleMs
-        if (stale && loading.compareAndSet(false, true)) {
-            if (last == null) entry = Entry(key, Loadable.Loading, 0L)
-            Thread({
-                try {
-                    val value = Loadable.of { load(key) }
-                    if (entry?.key == key) entry = Entry(key, value, System.currentTimeMillis())
-                } finally {
-                    loading.set(false)
-                }
-            }, name).start()
-        }
+        if (stale) start(key)
         return last?.value ?: Loadable.Loading
+    }
+
+    private fun start(key: K) {
+        if (!loading.compareAndSet(false, true)) return
+        Thread({
+            try {
+                val value = Loadable.of { load(key) }
+                if (entry?.key == key) entry = Entry(key, value, System.currentTimeMillis())
+            } finally {
+                loading.set(false)
+            }
+            entry?.takeIf { it.key != key && it.value is Loadable.Loading }?.let { start(it.key) }
+        }, name).start()
     }
 
     /** The next [get] loads again, keeping the last result until then. */

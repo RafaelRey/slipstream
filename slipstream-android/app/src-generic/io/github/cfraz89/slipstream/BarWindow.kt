@@ -252,13 +252,10 @@ object BarWindow {
         /** Apps the taskbar has room for, as laid out. */
         var capacity = 0
         val covered = mutableStateOf(false)
-        val flat = mutableStateOf(false)
-        val solid = mutableStateOf(false)
-        /** The app under the flat navbar hides the system bars. */
-        var immersive = false
-        val collapsed = mutableStateOf(false)
-        /** Uptime the grip's reveal lasts until. */
-        var revealedUntil = 0L
+        /** The top app hides the system bars. */
+        var immersive by mutableStateOf(false)
+        /** A touch on the grip, or a swipe in, shows the bar for a while. */
+        var revealed by mutableStateOf(false)
     }
 
     /**
@@ -283,19 +280,19 @@ object BarWindow {
         private val tapped = Channel<Unit>(Channel.CONFLATED)
         /** An app fills the apps' bounds over home. */
         val covered: androidx.compose.runtime.State<Boolean> get() = state.covered
-        /** The navbar flattens against an app: one covers home, or it's [full]. */
-        val flat: androidx.compose.runtime.State<Boolean> get() = state.flat
-        /** The app under the flat navbar sits clear of it: it's immersive, or the bar's at a side. */
-        val solid: androidx.compose.runtime.State<Boolean> get() = state.solid
-        /** Down to its grip, under an immersive app. */
-        val collapsed: androidx.compose.runtime.State<Boolean> = derivedStateOf {
-            state.collapsed.value && (preview || !HomeFocus.onNavbar(HomeBars.focus))
+        private val look = derivedStateOf {
+            NavbarLook.of(
+                state.covered.value, full, state.immersive, bar?.vertical == true, grips, state.revealed,
+                !preview && HomeFocus.onNavbar(HomeBars.focus),
+            )
         }
+        val flat: androidx.compose.runtime.State<Boolean> = derivedStateOf { look.value.flat }
+        val solid: androidx.compose.runtime.State<Boolean> = derivedStateOf { look.value.solid }
+        val collapsed: androidx.compose.runtime.State<Boolean> = derivedStateOf { look.value.collapsed }
         private var recollapse: kotlinx.coroutines.Job? = null
 
         init {
             state.modules = Navbar.modules(settings)
-            state.flat.value = full
             if (bar != null) scope.launch { refreshStatus() }
             if (!preview && (bar != null || dashboard)) scope.launch { refreshApps() }
         }
@@ -342,18 +339,12 @@ object BarWindow {
         }
 
         fun reveal() {
-            state.revealedUntil = android.os.SystemClock.uptimeMillis() + REVEAL_MS
-            updateCollapsed()
+            state.revealed = true
             recollapse?.cancel()
             recollapse = scope.launch {
                 delay(REVEAL_MS)
-                updateCollapsed()
+                state.revealed = false
             }
-        }
-
-        private fun updateCollapsed() {
-            state.collapsed.value = grips && state.flat.value && state.immersive &&
-                android.os.SystemClock.uptimeMillis() >= state.revealedUntil
         }
 
         @Composable
@@ -386,10 +377,7 @@ object BarWindow {
                 }
                 state.active = active
                 state.covered.value = covered
-                state.flat.value = covered || full
                 state.immersive = active in immersive
-                state.solid.value = state.flat.value && (state.immersive || bar?.vertical == true)
-                updateCollapsed()
                 if (taskbar) {
                     val (recent, pinned) = withContext(Dispatchers.IO) { Variant.recentApps() to Variant.pinnedApps(settings) }
                     state.apps = Taskbar.arrange(state.apps, pinned, recent, state.capacity)
@@ -402,7 +390,7 @@ object BarWindow {
             if (preview) return
             thread(name = "slipstream-bar") { action() }
             // Use of a revealed bar keeps it up.
-            if (state.revealedUntil > android.os.SystemClock.uptimeMillis()) reveal()
+            if (state.revealed) reveal()
             // Shows the switch without waiting for the next poll.
             scope.launch {
                 delay(TAPPED_MS)

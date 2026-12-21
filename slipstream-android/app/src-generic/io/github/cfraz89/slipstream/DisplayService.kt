@@ -371,8 +371,10 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     private var immersiveAt = 0L
     /** When each docked app was last opened. */
     private val reopened = ConcurrentHashMap<String, Long>()
-    /** Home's task and whether it was last made focusable. On [repeater]. */
-    private var homeFocus: Pair<Int, Boolean>? = null
+    /** Tasks last made focusable or not. On [repeater]. */
+    private val focusable = HashMap<Int, Boolean>()
+    /** As [keysTo] gives it. */
+    @Volatile private var keyApp: String? = null
 
     /** Freeform lets tasks take bounds short of the display. */
     @Synchronized
@@ -453,7 +455,11 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
                     inset(atm, task, android.view.WindowInsets.Type.navigationBars(), navFrame)
                 }
                 // Under an app, a tap on home's bars mustn't raise it or take the app's keys.
-                if (isHome) focusHome(atm, task, task.taskId == top?.taskId)
+                val keys = keyApp
+                when {
+                    isHome -> focus(atm, task, if (keys == null) task.taskId == top?.taskId else keys == Variant.APP_ID)
+                    dock != null || task.taskId in focusable -> focus(atm, task, dock == null || keys == null || keys == pkg)
+                }
             }
             reopenClosed(tasks.mapNotNull { it.baseActivity?.packageName }.toSet(), top)
         } catch (e: RuntimeException) {
@@ -510,12 +516,17 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
 
     override fun immersiveApps(): Array<String> = immersive.toTypedArray()
 
-    private fun focusHome(atm: IActivityTaskManager, task: RootTaskInfo, focusable: Boolean) {
-        if (homeFocus == task.taskId to focusable) return
+    private fun focus(atm: IActivityTaskManager, task: RootTaskInfo, focusable: Boolean) {
+        if (this.focusable[task.taskId] == focusable) return
         val wct = WindowContainerTransaction.new()
         wct.setFocusable(task.token, focusable)
         atm.getWindowOrganizerController().applyTransaction(wct)
-        homeFocus = task.taskId to focusable
+        this.focusable[task.taskId] = focusable
+    }
+
+    override fun keysTo(app: String?) {
+        keyApp = app
+        repeater.execute(::fitTasks)
     }
 
     override fun recentApps(): Array<String> {

@@ -17,9 +17,11 @@ import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material3.Icon
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import io.github.cfraz89.slipstream.ui.R
 import androidx.compose.foundation.layout.Column
@@ -38,6 +40,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.getValue
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
@@ -90,6 +95,7 @@ object BarWindow {
     private const val STACKED_STATUS_END = 0.2f
     /** Outlines the app on top: the app icon's blue. */
     private const val ACTIVE = 0xff005faf
+    private const val DIMMED = 0.4f
     private const val STATUS_REFRESH_MS = 10_000L
     /** Apps open and close without telling us. */
     private const val TASKBAR_REFRESH_MS = 1_000L
@@ -100,6 +106,9 @@ object BarWindow {
     private const val GRIP_LENGTH = 1.5f
     private const val GRIP_THICKNESS = 0.12f
     private const val GRIP_ALPHA = 0.6f
+    /** How far inward of the grip a swipe may start, and how far it must travel. */
+    private const val SWIPE_START_DP = 32
+    private const val SWIPE_DP = 40
     /** Over home, blurred behind. */
     const val TINT = 0.6f
     private val main = Handler(Looper.getMainLooper())
@@ -169,18 +178,67 @@ object BarWindow {
         )
         val bars = HomeBars.Bars(
             id, insets, panels, split, shown.covered, { Variant.goHome(context) },
-        ) { Session.current?.splitChanged() }
+            { Session.current?.splitChanged() }, view,
+        )
         main.post { HomeBars.current = bars }
+        HomeFocus.reset()
         val docked = split.filter { it.app != null }
         Shell.setBounds(
             apps, ComponentName(context, HomeActivity::class.java).flattenToString(),
             docked.map { it.rect }, docked.map { it.app!! }, strip, immersive,
         )
+        val swipe = grip?.let { edgeSwipe(context, Rect(it).apply { offset(view.left, view.top) }, Rect(view), shown) }
+        edge = swipe
         return Runnable {
+            if (edge === swipe) edge = null
             main.post {
                 if (HomeBars.current === bars) HomeBars.current = null
                 shown.close()
             }
+        }
+    }
+
+    /** Starting in [zone], [distance] px along ([dx], [dy]) reveals [shown]. */
+    private class EdgeSwipe(val zone: Rect, val dx: Int, val dy: Int, val distance: Int, val shown: Shown)
+
+    @Volatile private var edge: EdgeSwipe? = null
+    /** Where a swipe that may reveal the navbar began. On the touch thread. */
+    private var swipeFrom: android.graphics.PointF? = null
+
+    /** The collapsed navbar's [grip], with room inward for a gloved finger, in display pixels. */
+    private fun edgeSwipe(context: Context, grip: Rect, view: Rect, shown: Shown): EdgeSwipe {
+        val px = ScreenStream.density(context, UnitSettings.current(context), null) / 160f
+        val reach = (SWIPE_START_DP * px).toInt()
+        val (dx, dy) = when {
+            grip.height() == view.height() && grip.left == view.left -> 1 to 0
+            grip.height() == view.height() -> -1 to 0
+            grip.top == view.top -> 0 to 1
+            else -> 0 to -1
+        }
+        val zone = Rect(grip).apply {
+            if (dx > 0) right += reach
+            if (dx < 0) left -= reach
+            if (dy > 0) bottom += reach
+            if (dy < 0) top -= reach
+        }
+        return EdgeSwipe(zone, dx, dy, (SWIPE_DP * px).toInt(), shown)
+    }
+
+    /** A swipe in from the collapsed navbar's edge reveals it. */
+    fun touched(action: Int, pointer: Int, x: Float, y: Float) {
+        val swipe = edge ?: return
+        if (pointer != 0) return
+        when (action) {
+            Touch.DOWN -> swipeFrom = android.graphics.PointF(x, y).takeIf {
+                swipe.shown.collapsed.value && swipe.zone.contains(x.toInt(), y.toInt())
+            }
+            Touch.MOVE -> swipeFrom?.let { from ->
+                if ((x - from.x) * swipe.dx + (y - from.y) * swipe.dy >= swipe.distance) {
+                    swipeFrom = null
+                    main.post { swipe.shown.reveal() }
+                }
+            }
+            else -> swipeFrom = null
         }
     }
 
@@ -230,7 +288,9 @@ object BarWindow {
         /** The app under the flat navbar sits clear of it: it's immersive, or the bar's at a side. */
         val solid: androidx.compose.runtime.State<Boolean> get() = state.solid
         /** Down to its grip, under an immersive app. */
-        val collapsed: androidx.compose.runtime.State<Boolean> get() = state.collapsed
+        val collapsed: androidx.compose.runtime.State<Boolean> = derivedStateOf {
+            state.collapsed.value && (preview || !HomeFocus.onNavbar(HomeBars.focus))
+        }
         private var recollapse: kotlinx.coroutines.Job? = null
 
         init {
@@ -255,7 +315,16 @@ object BarWindow {
         fun NavbarPanel() {
             val ripple = RippleConfiguration(Color(Navbar.FOREGROUND), RippleAlpha(0.3f, 0.2f, 0.15f, 0.3f))
             CompositionLocalProvider(LocalRippleConfiguration provides ripple) {
-                bar?.let { if (state.collapsed.value) Grip(it) else NavbarContent(it) }
+                bar?.let {
+                    if (collapsed.value) {
+                        Grip(it)
+                    } else {
+                        // Faded while a pane has the keys.
+                        val entered = !preview && (HomeBars.focus as? HomeBars.Focus.Pane)?.entered == true
+                        val alpha by animateFloatAsState(if (entered) DIMMED else 1f, label = "dimmed")
+                        Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }) { NavbarContent(it) }
+                    }
+                }
             }
         }
 
@@ -272,7 +341,7 @@ object BarWindow {
             }
         }
 
-        private fun reveal() {
+        fun reveal() {
             state.revealedUntil = android.os.SystemClock.uptimeMillis() + REVEAL_MS
             updateCollapsed()
             recollapse?.cancel()
@@ -392,11 +461,14 @@ object BarWindow {
             when (part) {
                 Navbar.Part.BUTTONS -> {
                     val buttons: @Composable () -> Unit = {
-                        Button(bar, h, R.drawable.ic_sl_nav_back, "Back") { Variant.key(settings, Navbar.KEYCODE_BACK) }
+                        Button(bar, h, R.drawable.ic_sl_nav_back, "Back", focus = HomeBars.Focus.Back) { Variant.key(settings, Navbar.KEYCODE_BACK) }
                         // On home, its docked apps included, it opens the app drawer.
                         val home = !state.covered.value
                         val drawer = home && HomeBars.drawerOpen
-                        Button(bar, h, if (home) R.drawable.ic_sl_apps else R.drawable.ic_sl_nav_home, if (home) "Apps" else "Home", drawer) {
+                        Button(
+                            bar, h, if (home) R.drawable.ic_sl_apps else R.drawable.ic_sl_nav_home, if (home) "Apps" else "Home", drawer,
+                            if (home) HomeBars.Focus.Apps else HomeBars.Focus.Home,
+                        ) {
                             if (home) Variant.allApps() else Variant.goHome(settings)
                         }
                     }
@@ -445,16 +517,26 @@ object BarWindow {
 
         /** Touched across the whole bar; ripples on a circle round its icon, which is filled while [on]. */
         @Composable
-        private fun Button(bar: Navbar.Bar, h: Float, icon: Int, label: String, on: Boolean = false, action: () -> Unit) {
+        private fun Button(
+            bar: Navbar.Bar,
+            h: Float,
+            icon: Int,
+            label: String,
+            on: Boolean = false,
+            focus: HomeBars.Focus? = null,
+            action: () -> Unit,
+        ) {
             val source = remember { MutableInteractionSource() }
             val length = (h * BUTTON).dp()
             Box(
                 (if (bar.vertical) Modifier.fillMaxWidth().height(length) else Modifier.fillMaxHeight().width(length))
+                    .target(bar, focus)
                     .clickable(source, null) { tap(action) },
                 contentAlignment = Alignment.Center,
             ) {
                 val fill by animateColorAsState(if (on) Color(ON) else Color.Transparent, label = "on")
-                Box(Modifier.size(h.dp()).clip(CircleShape).background(fill).indication(source, ripple()), contentAlignment = Alignment.Center) {
+                val ring = Modifier.focusIndicator(focus != null && focused(focus), focusColour(), CircleShape)
+                Box(Modifier.size(h.dp()).then(ring).clip(CircleShape).background(fill).indication(source, ripple()), contentAlignment = Alignment.Center) {
                     Icon(painterResource(icon), label, Modifier.size((h * GLYPH).dp()), tint = Color(Navbar.FOREGROUND))
                 }
             }
@@ -499,12 +581,30 @@ object BarWindow {
                     .background(Color(Taskbar.PILL), RoundedCornerShape(50))
                 val cells: @Composable () -> Unit = {
                     for (entry in apps) {
-                        Cell(bar, pitch, across, Taskbar.appOf(entry) == state.active, { Variant.switchTo(settings, entry) }) { size ->
+                        val focus = HomeBars.Focus.Entry(entry)
+                        Cell(bar, pitch, across, Taskbar.appOf(entry) == state.active, focus, { Variant.switchTo(settings, entry) }) { size ->
                             DrawableImage(Taskbar.icon(settings, entry), Modifier.size(size))
                         }
                     }
                 }
                 if (bar.vertical) Column(pill) { cells() } else Row(pill) { cells() }
+            }
+        }
+
+        private fun focused(focus: HomeBars.Focus) = !preview && HomeBars.focus == focus
+
+        @Composable
+        private fun focusColour() = colorResource(android.R.color.system_accent1_200)
+
+        /** Tells [HomeFocus] where home's [focus] is drawn, relative to home. */
+        @Composable
+        private fun Modifier.target(bar: Navbar.Bar, focus: HomeBars.Focus?): Modifier {
+            if (focus == null || preview) return this
+            DisposableEffect(focus) { onDispose { HomeFocus.navbar.remove(focus) } }
+            return onGloballyPositioned {
+                val b = it.boundsInRoot()
+                HomeFocus.navbar[focus] = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                    .apply { offset(bar.rect.left - view.left, bar.rect.top - view.top) }
             }
         }
 
@@ -515,6 +615,7 @@ object BarWindow {
             pitch: Float,
             across: Float,
             active: Boolean,
+            focus: HomeBars.Focus,
             action: () -> Unit,
             content: @Composable (Dp) -> Unit,
         ) {
@@ -524,10 +625,12 @@ object BarWindow {
             val ring = Modifier.size((minOf(across, icon + t * 0.16f)).dp())
             Box(
                 (if (bar.vertical) Modifier.size(across.dp(), pitch.dp()) else Modifier.size(pitch.dp(), across.dp()))
+                    .target(bar, focus)
                     .clickable(source, null) { tap(action) },
                 contentAlignment = Alignment.Center,
             ) {
                 if (active) Box(ring.border((t * 0.04f).dp(), Color(ACTIVE), CircleShape))
+                Box(ring.focusIndicator(focused(focus), focusColour(), CircleShape))
                 val pressed by source.collectIsPressedAsState()
                 val scale by animateFloatAsState(if (pressed) PRESSED_SCALE else 1f, label = "press")
                 Box(Modifier.graphicsLayer { scaleX = scale; scaleY = scale }) { content(icon.dp()) }

@@ -56,8 +56,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.colorResource
@@ -435,4 +441,19 @@ fun ChoiceDialog(
         confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** Material's focus indicator thickness. */
+val FOCUS_INDICATOR = 3.dp
+
+/** The indicator's gap outside the element. */
+val FOCUS_OFFSET = 2.dp
+
+/** Material's focus indicator while [on]: an outline in [color] following [shape], just outside it. */
+fun Modifier.focusIndicator(on: Boolean, color: Color, shape: Shape): Modifier = if (!on) this else drawWithContent {
+    drawContent()
+    val width = FOCUS_INDICATOR.toPx()
+    val out = FOCUS_OFFSET.toPx() + width / 2
+    val outline = shape.createOutline(Size(size.width + 2 * out, size.height + 2 * out), layoutDirection, this)
+    translate(-out, -out) { drawOutline(outline, color, style = Stroke(width)) }
 }

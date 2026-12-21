@@ -87,6 +87,4 @@
     <dimen name="playing_padding_top">28dp</dimen>
     <dimen name="playing_padding_bottom">8dp</dimen>
     <dimen name="playing_padding_end">12dp</dimen>
-    <!-- An empty slot's plus, which keeps to the middle of its cell. -->
-    <dimen name="focus_ring_width">3dp</dimen>
 </resources>

@@ -227,6 +227,9 @@ object Variant {
         Switchgear.key(context, code, down)
     }
 
+    @Suppress("UNUSED_PARAMETER", "FunctionOnlyReturningConstant")
+    fun homeKey(context: Context, action: Action, down: Boolean) = false
+
     fun showsAndroid(context: Context) = true
 
     fun temperature(context: Context): String? = null

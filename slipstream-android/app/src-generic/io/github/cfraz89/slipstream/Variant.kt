@@ -325,6 +325,8 @@ object Variant {
                 return@Touch
             }
             val display = Shell.active ?: return@Touch
+            if (action == Touch.DOWN && pointer == 0) HomeFocus.touched(panelX - viewX, panelY - viewY)
+            BarWindow.touched(action, pointer, panelX - viewX, panelY - viewY)
             try {
                 display.touch(action, pointer, panelX - viewX, panelY - viewY)
             } catch (e: RemoteException) {
@@ -339,6 +341,9 @@ object Variant {
     fun switchgear(context: Context, code: Int, down: Boolean) {
         if (AndroidAuto.active) AndroidAuto.key(context, code, down) else Switchgear.key(context, code, down)
     }
+
+    /** Whether home's d-pad focus took [action]. */
+    fun homeKey(context: Context, action: Action, down: Boolean) = HomeFocus.claims(context, action, down)
 
     /** Whether the system bar is drawn: Slipstream mode. */
     fun showsAndroid(context: Context) = SlipstreamMode.isOn(context)

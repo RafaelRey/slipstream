@@ -33,6 +33,8 @@ enum class Action(val title: String) {
     BACK("Back"),
     HOME("Home"),
     VOICE("Voice assistant"),
+    /** Moves the d-pad onto the navbar, or back to the app. */
+    NAVBAR("Navbar"),
     NONE("Nothing"),
 }
 
@@ -120,8 +122,8 @@ object Mappings {
                     Input.BACK to Action.LEFT, Input.SELECT to Action.RIGHT,
                     Input.VOICE to Action.SELECT,
                 ),
-                true, "Arrows move; the middle button selects, hold for the assistant",
-                longPress = mapOf(Input.VOICE to Action.VOICE),
+                true, "Arrows move; the middle button selects, hold for the navbar",
+                longPress = mapOf(Input.VOICE to Action.NAVBAR),
                 pad = cfmotoPad,
             ),
             ::cfmoto,

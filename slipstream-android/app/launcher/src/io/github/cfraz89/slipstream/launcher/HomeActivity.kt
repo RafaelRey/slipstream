@@ -29,6 +29,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.ComponentDialog
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.ui.draw.drawWithContent
@@ -73,6 +74,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
@@ -95,6 +97,11 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -107,6 +114,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import io.github.cfraz89.slipstream.DrawableImage
+import io.github.cfraz89.slipstream.FOCUS_INDICATOR
+import io.github.cfraz89.slipstream.FOCUS_OFFSET
+import io.github.cfraz89.slipstream.focusIndicator
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -144,6 +154,9 @@ class HomeActivity : ComponentActivity() {
         val NOTIFICATIONS_FULL_WIDTH = 320.dp
         const val DRAWER_MS = 280
         const val FLATTEN_MS = 250
+        /** Material's focus state layer opacity. */
+        const val FOCUS_WASH = 0.12f
+        const val FOCUS_SCRIM = 0.5f
         /** The navbar's tint over the wallpaper's darkest gradient stop. */
         const val COVERED_ALPHA = 0xe8
         const val DRAWER_START_SCALE = 1.12f
@@ -403,6 +416,7 @@ class HomeActivity : ComponentActivity() {
         setContentView(frame)
         val background = GradientDrawable()
         setUpPanel(overlay, blur, background)
+        if (!panel.touchable) window?.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
         animation?.let { window?.setWindowAnimations(it) }
         val flat = panel.flat
         val tintAlpha = android.graphics.Color.alpha(panel.tint)
@@ -533,6 +547,61 @@ class HomeActivity : ComponentActivity() {
         }
     }
 
+    /** Holds the keys' focus within side [index] while it's entered. */
+    @Composable
+    private fun Modifier.paneFocus(index: Int): Modifier {
+        val requester = remember { FocusRequester() }
+        val entered = (HomeBars.focus as? HomeBars.Focus.Pane)?.let { it.index == index && it.entered } == true
+        // Nothing takes focus in touch mode; the first key leaves it.
+        val mode = LocalInputModeManager.current.inputMode
+        LaunchedEffect(entered, mode) { if (entered) runCatching { requester.requestFocus() } }
+        return focusProperties { onExit = { if (entered) cancelFocusChange() } }.focusRequester(requester).focusGroup()
+    }
+
+    /** How the d-pad's focus shows on a pane. */
+    private enum class PaneLook { NONE, HIGHLIGHTED, ENTERED, DIMMED }
+
+    /**
+     * Over [side]'s app: the focus indicator while the d-pad has it, washed until entered, and a
+     * scrim while another pane is entered.
+     */
+    @Composable
+    private fun FocusRing(side: HomeBars.Side, covered: androidx.compose.runtime.State<Boolean>) {
+        val density = LocalDensity.current
+        val out = with(density) { (FOCUS_INDICATOR + FOCUS_OFFSET).roundToPx() }
+        val radius = dimensionResource(R.dimen.corner_radius) / 2
+        val look = remember(side.index) {
+            derivedStateOf {
+                val focus = HomeBars.focus as? HomeBars.Focus.Pane
+                when {
+                    covered.value || focus == null -> PaneLook.NONE
+                    focus.index == side.index -> if (focus.entered) PaneLook.ENTERED else PaneLook.HIGHLIGHTED
+                    focus.entered -> PaneLook.DIMMED
+                    else -> PaneLook.NONE
+                }
+            }
+        }
+        val hidden = remember(look) { derivedStateOf { look.value == PaneLook.NONE } }
+        DisposableEffect(side.rect, out) {
+            val outer = Rect(side.rect).apply { inset(-out, -out) }
+            val window = floating(HomeBars.Panel(outer, 0f, 0, hidden = hidden, touchable = false) {
+                val shape = RoundedCornerShape(radius)
+                val accent = Palette.accent
+                val wash = Palette.text.copy(alpha = FOCUS_WASH)
+                val pane = Modifier.fillMaxSize().padding(with(LocalDensity.current) { out.toDp() })
+                Box(
+                    when (look.value) {
+                        PaneLook.HIGHLIGHTED -> pane.focusIndicator(true, accent, shape).background(wash, shape)
+                        PaneLook.ENTERED -> pane.focusIndicator(true, accent, shape)
+                        PaneLook.DIMMED -> pane.background(Color.Black.copy(alpha = FOCUS_SCRIM), shape)
+                        PaneLook.NONE -> pane
+                    },
+                )
+            }, 0, overlay = true)
+            onDispose { window.dismiss() }
+        }
+    }
+
     /** Rounds [rect]'s corners with home's [Backdrop] in windows of their own, as its app can't be clipped. */
     @Composable
     private fun RoundedCorners(rect: Rect, hidden: androidx.compose.runtime.State<Boolean>) {
@@ -637,11 +706,13 @@ class HomeActivity : ComponentActivity() {
             val body = bars.body(side)
             val app = side.app
             if (app != null && !side.full) RoundedCorners(side.rect, bars.covered)
+            if (side.value != null && !side.full) FocusRing(side, bars.covered)
+            val pane = Modifier.at(body).paneFocus(side.index)
             when (side.value) {
-                Prefs.SHORTCUTS -> Shortcuts(Modifier.at(body))
-                Prefs.OVERVIEW -> Overview(Modifier.at(body))
-                Prefs.NOTIFICATIONS -> NotificationList(Modifier.at(body), bars.displayId)
-                Prefs.APPS -> Box(Modifier.at(body)) {
+                Prefs.SHORTCUTS -> Shortcuts(pane)
+                Prefs.OVERVIEW -> Overview(pane)
+                Prefs.NOTIFICATIONS -> NotificationList(pane, bars.displayId)
+                Prefs.APPS -> Box(pane) {
                     LaunchedEffect(Unit) { loadApps() }
                     AppDrawer(apps, sheet = false, onChoose = ::choose)
                 }

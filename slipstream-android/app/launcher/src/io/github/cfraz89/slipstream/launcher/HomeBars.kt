@@ -13,7 +13,7 @@ object HomeBars {
     /**
      * A bar in a window of its own over home and its apps, blurring what's under it; [rect] and
      * [corner] in px. While [flattened], it fills [flat] instead, square; [opaque] while that is.
-     * While [collapsed], it shrinks to [grip], opaque.
+     * While [collapsed], it shrinks to [grip], opaque. Touches pass through one not [touchable].
      */
     class Panel(
         val rect: Rect,
@@ -25,8 +25,29 @@ object HomeBars {
         val hidden: State<Boolean> = mutableStateOf(false),
         val grip: Rect? = null,
         val collapsed: State<Boolean> = mutableStateOf(false),
+        val touchable: Boolean = true,
         val content: @Composable () -> Unit,
     )
+
+    /** What the d-pad has on home. */
+    sealed interface Focus {
+        /** Side [index]; its app takes the keys once [entered]. */
+        data class Pane(val index: Int, val entered: Boolean = false) : Focus
+
+        /** A taskbar entry, as [Taskbar] names it. */
+        data class Entry(val entry: String) : Focus
+
+        /** The navbar's back button. */
+        data object Back : Focus
+
+        /** The navbar's app drawer button, on home. */
+        data object Apps : Focus
+
+        /** The navbar's home button, over an app. */
+        data object Home : Focus
+    }
+
+    var focus by mutableStateOf<Focus?>(null)
 
     /**
      * Dashboard side [index] in px, its panel or app below a [header] strip; [value] as [Prefs.side]
@@ -50,6 +71,8 @@ object HomeBars {
         val openSplit: () -> Unit,
         /** Applies changed sides. */
         val relayout: () -> Unit,
+        /** Home's place on the display, which the rects are relative to. */
+        val view: Rect = Rect(),
     )
 
     var current by mutableStateOf<Bars?>(null)

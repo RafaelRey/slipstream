@@ -3,7 +3,7 @@ package io.github.cfraz89.slipstream.launcher
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.border
+import io.github.cfraz89.slipstream.focusIndicator
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -112,16 +112,11 @@ fun Modifier.tappable(
         tween(if (pressed) 80 else 140),
         label = "press",
     )
-    val ring = if (focused) {
-        Modifier.border(dimensionResource(R.dimen.focus_ring_width), Palette.accent, shape)
-    } else {
-        Modifier
-    }
     graphicsLayer {
         scaleX = scale
         scaleY = scale
     }
-        .then(ring)
+        .focusIndicator(focused, Palette.accent, shape)
         .clip(shape)
         .combinedClickable(
             interactionSource = interaction,

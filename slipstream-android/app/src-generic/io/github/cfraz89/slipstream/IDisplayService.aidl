@@ -132,6 +132,9 @@ interface IDisplayService {
     /** Whether the top app fills the apps' bounds over home, rather than sitting docked beside it. */
     boolean coversHome() = 43;
 
+    /** Keys go to docked {@code app}, or home if it's Slipstream; null for the top app. */
+    void keysTo(String app) = 51;
+
     /** Shizuku's teardown call. */
     void destroy() = 16777114;
 }

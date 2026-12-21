@@ -380,7 +380,7 @@ object AndroidAuto {
             Action.BACK -> KeyEvent.KEYCODE_BACK
             Action.HOME -> KeyEvent.KEYCODE_HOME
             Action.VOICE -> KeyEvent.KEYCODE_SEARCH
-            Action.NONE -> return
+            Action.NAVBAR, Action.NONE -> return
         }
         s.key(mapped, down)
     }

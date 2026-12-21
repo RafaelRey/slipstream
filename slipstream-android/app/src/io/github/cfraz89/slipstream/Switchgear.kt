@@ -9,6 +9,11 @@ import android.view.KeyEvent
 object Switchgear {
     /** The unit releases select within a few ms, too fast for the press to show. */
     private const val SELECT_HOLD_MS = 150L
+    /** As long a hold as the switchgear's. */
+    private const val CENTRE_HOLD_MS = 600L
+    private var centreHold: Runnable? = null
+    /** The remote's centre fired as held, so its release is ignored. */
+    private var centreHeld = false
 
     /** Serialises keys from the core's threads. */
     private val handler = Handler(HandlerThread("slipstream-switchgear").apply { start() }.looper)
@@ -32,12 +37,49 @@ object Switchgear {
     fun remote(context: Context, code: Int, down: Boolean) {
         handler.post {
             if (code == KeyEvent.KEYCODE_BACK && down) ScreenStream.current?.cue(true)
-            if (code == KeyEvent.KEYCODE_DPAD_CENTER && !down) ScreenStream.current?.cue(false)
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER) {
+                centre(context, down)
+                return@post
+            }
+            val action = when (code) {
+                KeyEvent.KEYCODE_DPAD_UP -> Action.UP
+                KeyEvent.KEYCODE_DPAD_DOWN -> Action.DOWN
+                KeyEvent.KEYCODE_DPAD_LEFT -> Action.LEFT
+                KeyEvent.KEYCODE_DPAD_RIGHT -> Action.RIGHT
+                KeyEvent.KEYCODE_DPAD_CENTER -> Action.SELECT
+                KeyEvent.KEYCODE_BACK -> Action.BACK
+                KeyEvent.KEYCODE_HOME -> Action.HOME
+                else -> null
+            }
+            if (action != null && Variant.homeKey(context, action, down)) return@post
             Variant.key(context, code, down)
         }
     }
 
+    /** The remote's centre: held, it brings the d-pad to the navbar; else it selects on release. */
+    private fun centre(context: Context, down: Boolean) {
+        centreHold?.let(handler::removeCallbacks)
+        centreHold = null
+        if (down) {
+            centreHeld = false
+            centreHold = Runnable {
+                centreHold = null
+                centreHeld = true
+                Variant.homeKey(context, Action.NAVBAR, true)
+                Variant.homeKey(context, Action.NAVBAR, false)
+            }.also { handler.postDelayed(it, CENTRE_HOLD_MS) }
+            return
+        }
+        if (centreHeld) return
+        if (Variant.homeKey(context, Action.SELECT, true)) {
+            Variant.homeKey(context, Action.SELECT, false)
+            return
+        }
+        select(context, false)
+    }
+
     private fun perform(context: Context, action: Action, down: Boolean) {
+        if (Variant.homeKey(context, action, down)) return
         when (action) {
             // Tab reaches everything in order, wrapping; arrows only reach neighbours.
             Action.NEXT -> Variant.inject(KeyEvent.KEYCODE_TAB, down, 0)
@@ -55,7 +97,7 @@ object Switchgear {
             }
             Action.HOME -> Variant.key(context, KeyEvent.KEYCODE_HOME, down)
             Action.VOICE -> Variant.key(context, KeyEvent.KEYCODE_VOICE_ASSIST, down)
-            Action.NONE -> {}
+            Action.NAVBAR, Action.NONE -> {}
         }
     }
 

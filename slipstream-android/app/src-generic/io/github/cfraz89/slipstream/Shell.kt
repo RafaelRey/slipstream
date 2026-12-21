@@ -138,6 +138,13 @@ object Shell {
         false
     }
 
+    fun keysTo(app: String?) {
+        try {
+            active?.keysTo(app)
+        } catch (ignored: RemoteException) {
+        }
+    }
+
 
     fun launch(component: String) {
         try {

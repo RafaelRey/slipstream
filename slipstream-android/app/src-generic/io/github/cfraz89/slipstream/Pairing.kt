@@ -35,8 +35,28 @@ object Pairing {
         STARTING,
     }
 
+    enum class Event { AWAIT_READER, BEGIN, CODE, FAILED, PAIRED, STARTED }
+
+    /** A code while one is being tried is ignored. */
+    fun next(step: Step, event: Event): Step = when (event) {
+        Event.AWAIT_READER -> Step.AWAITING_READER
+        Event.BEGIN -> Step.AWAITING_CODE
+        Event.CODE -> if (step == Step.PAIRING || step == Step.STARTING) step else Step.PAIRING
+        Event.FAILED -> Step.AWAITING_CODE
+        Event.PAIRED -> Step.STARTING
+        Event.STARTED -> Step.IDLE
+    }
+
     @Volatile var step = Step.IDLE
         private set
+
+    /** Whether [event] took; only an ignored code doesn't. */
+    @Synchronized
+    private fun on(event: Event): Boolean {
+        val was = step
+        step = next(was, event)
+        return step != was || event != Event.CODE
+    }
 
     val busy get() = step == Step.PAIRING || step == Step.STARTING
 
@@ -46,7 +66,7 @@ object Pairing {
     val beginWhenReading get() = step == Step.AWAITING_READER
 
     fun awaitReader() {
-        step = Step.AWAITING_READER
+        on(Event.AWAIT_READER)
     }
 
     /** Counts [begin]s, so [PairingReader] drives Settings once for each. */
@@ -57,7 +77,7 @@ object Pairing {
     @Volatile private var tried: String? = null
 
     fun begin(context: Context) {
-        step = Step.AWAITING_CODE
+        on(Event.BEGIN)
         tried = null
         attempt++
         if (ServerStarter.canWriteSettings(context)) ServerStarter.enableDebugging(context)
@@ -79,7 +99,7 @@ object Pairing {
     }
 
     fun received(context: Context, code: String) {
-        if (busy || code == tried) return
+        if (code == tried || !on(Event.CODE)) return
         tried = code
         Thread({ pair(context, code) }, "slipstream-pair").start()
     }
@@ -110,7 +130,6 @@ object Pairing {
     }
 
     private fun pair(context: Context, code: String) {
-        step = Step.PAIRING
         show(context, "Pairing…", "Looking for wireless debugging", false)
         val port = Adb.discover(context, Adb.PAIRING, FIND_MS)
         val error = when {
@@ -120,11 +139,11 @@ object Pairing {
                 "while entering the code, stay on Wi-Fi, and turn off any VPN."
         }
         if (error != null) {
-            step = Step.AWAITING_CODE
+            on(Event.FAILED)
             show(context, "Pairing failed", error, true)
             return
         }
-        step = Step.STARTING
+        on(Event.PAIRED)
         ServerStarter.setPaired(context, true)
         show(context, "Paired", "Starting Slipstream's service", false)
         // While the reader is bound, which lets the app start activities from the background.
@@ -133,7 +152,7 @@ object Pairing {
         }
         PairingReader.disable()
         val started = ServerStarter.start(context)
-        step = Step.IDLE
+        on(Event.STARTED)
         show(
             context,
             if (started) "Slipstream is ready" else "Paired",

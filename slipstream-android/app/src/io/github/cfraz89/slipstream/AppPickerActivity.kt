@@ -6,7 +6,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -77,10 +79,11 @@ class AppPickerActivity : ComponentActivity(), ProfileEditor {
                         }
                     }
                     if (widgets.isNotEmpty() || favoured.isNotEmpty()) Heading("Apps") else Spacer(Modifier.height(12.dp))
-                    if (list == null) return@Page
-                    SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
-                        list.forEach { app ->
-                            Choice(app.pkg, app.label, app.pkg == current) { PictureBadge(app.icon) }
+                    Loaded(apps, Modifier.fillMaxWidth().padding(vertical = 32.dp)) { all ->
+                        SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
+                            all.forEach { app ->
+                                Choice(app.pkg, app.label, app.pkg == current) { PictureBadge(app.icon) }
+                            }
                         }
                     }
                 }

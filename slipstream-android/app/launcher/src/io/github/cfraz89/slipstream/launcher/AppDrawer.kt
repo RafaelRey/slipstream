@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import io.github.cfraz89.slipstream.DrawableImage
 import io.github.cfraz89.slipstream.Loadable
+import io.github.cfraz89.slipstream.Loaded
 
 /** Every launchable app. Without [sheet] it fills a window already drawn as one. */
 @Composable
@@ -47,14 +48,16 @@ fun AppDrawer(
     ) {
         val pad = dimensionResource(R.dimen.shortcut_padding)
         val iconSize = dimensionResource(R.dimen.app_icon_size)
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(dimensionResource(R.dimen.app_cell_width)),
-            contentPadding = PaddingValues(pad),
-            modifier = Modifier.weight(1f),
-        ) {
-            items(apps.getOrNull().orEmpty(), key = { it.component.flattenToString() }) { entry ->
-                DrawerCell(entry.label, { onChoose(entry) }) {
-                    DrawableImage(entry.icon, Modifier.size(iconSize))
+        Loaded(apps, Modifier.weight(1f).fillMaxWidth(), color = Palette.accent) { list ->
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(dimensionResource(R.dimen.app_cell_width)),
+                contentPadding = PaddingValues(pad),
+                modifier = Modifier.weight(1f),
+            ) {
+                items(list, key = { it.component.flattenToString() }) { entry ->
+                    DrawerCell(entry.label, { onChoose(entry) }) {
+                        DrawableImage(entry.icon, Modifier.size(iconSize))
+                    }
                 }
             }
         }

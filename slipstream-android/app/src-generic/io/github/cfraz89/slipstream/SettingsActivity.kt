@@ -786,9 +786,8 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
             Spacer(Modifier.height(16.dp))
             SectionCard(card) {
                 val checked = release
-                val newer = checked.getOrNull()
                 val (headline, supporting) = when (checked) {
-                    Loadable.Loading -> "Checking…" to "On ${channel.label}"
+                    Loadable.Loading -> "Checking" to "On ${channel.label}"
                     is Loadable.Failed -> "Couldn't check" to "On ${channel.label}"
                     is Loadable.Loaded -> checked.value?.let { "v${it.version} · build ${it.build}" to "Available on ${channel.label}" }
                         ?: ("Up to date" to "Newest on ${channel.label}")
@@ -797,9 +796,11 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                     leadingContent = { GlyphBadge(R.drawable.ic_sl_update) },
                     supportingContent = { Text(supporting) },
                     trailingContent = {
-                        if (newer != null) {
-                            Button({ Updates.install(context, newer) }, enabled = !installing) {
-                                Text(if (installing) "Updating…" else "Update")
+                        Loaded(checked, size = 32.dp) { found ->
+                            if (found != null) {
+                                Button({ Updates.install(context, found) }, enabled = !installing) {
+                                    Text(if (installing) "Updating…" else "Update")
+                                }
                             }
                         }
                     },
@@ -862,13 +863,9 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                         onClick = { confirming = true },
                         leadingContent = { GlyphBadge(R.drawable.ic_sl_delete) },
                         supportingContent = {
-                            Text(
-                                when (val size = used) {
-                                    Loadable.Loading -> "Measuring…"
-                                    is Loadable.Failed -> "Size unknown"
-                                    is Loadable.Loaded -> "${Formatter.formatShortFileSize(context, size.value)} used"
-                                },
-                            )
+                            Loaded(used, size = 20.dp, failed = { Text("Size unknown") }) {
+                                Text("${Formatter.formatShortFileSize(context, it)} used")
+                            }
                         },
                         colors = ListItemDefaults.onCard(),
                     ) { Text("Clear logs") }

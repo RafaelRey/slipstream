@@ -380,6 +380,14 @@ object AndroidAuto {
             Action.BACK -> KeyEvent.KEYCODE_BACK
             Action.HOME -> KeyEvent.KEYCODE_HOME
             Action.VOICE -> KeyEvent.KEYCODE_SEARCH
+            Action.GAMEPAD_1 -> KeyEvent.KEYCODE_BUTTON_1
+            Action.GAMEPAD_2 -> KeyEvent.KEYCODE_BUTTON_2
+            Action.GAMEPAD_3 -> KeyEvent.KEYCODE_BUTTON_3
+            Action.GAMEPAD_4 -> KeyEvent.KEYCODE_BUTTON_4
+            Action.GAMEPAD_5 -> KeyEvent.KEYCODE_BUTTON_5
+            Action.GAMEPAD_6 -> KeyEvent.KEYCODE_BUTTON_6
+            Action.GAMEPAD_7 -> KeyEvent.KEYCODE_BUTTON_7
+            Action.GAMEPAD_8 -> KeyEvent.KEYCODE_BUTTON_8
             Action.NAVBAR, Action.NONE -> return
         }
         s.key(mapped, down)

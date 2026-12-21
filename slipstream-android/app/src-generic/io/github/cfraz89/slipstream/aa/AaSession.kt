@@ -4,6 +4,7 @@ package io.github.cfraz89.slipstream.aa
 
 import android.os.SystemClock
 import android.util.SparseIntArray
+import android.view.KeyEvent
 import io.github.cfraz89.slipstream.aa.proto.Common
 import io.github.cfraz89.slipstream.aa.proto.Control
 import io.github.cfraz89.slipstream.aa.proto.Input
@@ -36,7 +37,11 @@ class AaSession(
 ) {
     companion object {
         /** Android Auto takes Android keycodes. */
-        val KEYCODES = intArrayOf(3, 4, 19, 20, 21, 22, 23, 84, 85, 87, 88, 126, 127)
+        val KEYCODES = intArrayOf(
+            3, 4, 19, 20, 21, 22, 23, 84, 85, 87, 88, 126, 127,
+            KeyEvent.KEYCODE_BUTTON_1, KeyEvent.KEYCODE_BUTTON_2, KeyEvent.KEYCODE_BUTTON_3, KeyEvent.KEYCODE_BUTTON_4,
+            KeyEvent.KEYCODE_BUTTON_5, KeyEvent.KEYCODE_BUTTON_6, KeyEvent.KEYCODE_BUTTON_7, KeyEvent.KEYCODE_BUTTON_8,
+        )
         private const val SENSOR_NIGHT = 10
     }
 

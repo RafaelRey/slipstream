@@ -97,6 +97,14 @@ object Switchgear {
             }
             Action.HOME -> Variant.key(context, KeyEvent.KEYCODE_HOME, down)
             Action.VOICE -> Variant.key(context, KeyEvent.KEYCODE_VOICE_ASSIST, down)
+            Action.GAMEPAD_1 -> Variant.key(context, KeyEvent.KEYCODE_BUTTON_1, down)
+            Action.GAMEPAD_2 -> Variant.key(context, KeyEvent.KEYCODE_BUTTON_2, down)
+            Action.GAMEPAD_3 -> Variant.key(context, KeyEvent.KEYCODE_BUTTON_3, down)
+            Action.GAMEPAD_4 -> Variant.key(context, KeyEvent.KEYCODE_BUTTON_4, down)
+            Action.GAMEPAD_5 -> Variant.key(context, KeyEvent.KEYCODE_BUTTON_5, down)
+            Action.GAMEPAD_6 -> Variant.key(context, KeyEvent.KEYCODE_BUTTON_6, down)
+            Action.GAMEPAD_7 -> Variant.key(context, KeyEvent.KEYCODE_BUTTON_7, down)
+            Action.GAMEPAD_8 -> Variant.key(context, KeyEvent.KEYCODE_BUTTON_8, down)
             Action.NAVBAR, Action.NONE -> {}
         }
     }

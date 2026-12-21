@@ -66,7 +66,7 @@ class SlipstreamService : Service() {
             )
         }
 
-        private fun name(device: BluetoothDevice): String = try {
+        fun name(device: BluetoothDevice): String = try {
             device.name ?: device.address
         } catch (e: SecurityException) {
             device.address
@@ -162,7 +162,11 @@ class SlipstreamService : Service() {
         }
         bluetooth.setOnDisabledFound { unit -> handler.post { offer(unit) } }
         bluetooth.setOnUnitUnlinked { unit ->
-            if (offered.remove(unit.address.uppercase())) Variant.deviceWaiting(this, null, null)
+            val address = unit.address.uppercase()
+            if (offered.remove(address)) {
+                Variant.deviceWaiting(this, address, null)
+                getSystemService(NotificationManager::class.java).cancel(address, OFFER_ID)
+            }
             if (session == null && gaveUpOn == null && !bluetooth.renewing && !held()) status(WAITING)
         }
         handler.post {
@@ -196,11 +200,12 @@ class SlipstreamService : Service() {
             NotificationChannel(OFFER_CHANNEL, "New head units", NotificationManager.IMPORTANCE_HIGH),
         )
         val enable = PendingIntent.getService(
-            this, 3,
+            this, address.hashCode(),
             Intent(this, SlipstreamService::class.java).setAction(ACTION_ENABLE).putExtra(EXTRA_ADDRESS, address),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         manager.notify(
+            address,
             OFFER_ID,
             Notification.Builder(this, OFFER_CHANNEL)
                 .setSmallIcon(Variant.NOTIFICATION_ICON)
@@ -218,8 +223,8 @@ class SlipstreamService : Service() {
         val unit = adapter.getRemoteDevice(address)
         Devices.setEnabled(this, address, name(unit), true)
         offered.remove(address.uppercase())
-        getSystemService(NotificationManager::class.java).cancel(OFFER_ID)
-        Variant.deviceWaiting(this, null, null)
+        getSystemService(NotificationManager::class.java).cancel(address.uppercase(), OFFER_ID)
+        Variant.deviceWaiting(this, address.uppercase(), null)
         if (session != null) return
         gaveUpOn = null
         cyclesLeft = MAX_CYCLES
@@ -388,7 +393,7 @@ class SlipstreamService : Service() {
             // Picks up units enabled or disabled since.
             bluetooth.refreshRecord()
             // The phone remote hides the offer while paused.
-            if (bluetooth.paused) getSystemService(NotificationManager::class.java).cancel(OFFER_ID)
+            if (bluetooth.paused) offered.forEach { getSystemService(NotificationManager::class.java).cancel(it, OFFER_ID) }
             show()
             val unit = bluetooth.headUnit()
             Variant.carPlayBusy(

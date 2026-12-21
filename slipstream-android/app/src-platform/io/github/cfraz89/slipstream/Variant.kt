@@ -101,7 +101,7 @@ object Variant {
 
     fun onDisconnectRequested(context: Context) {}
 
-    fun deviceWaiting(context: Context, address: String?, name: String?) {}
+    fun deviceWaiting(context: Context, address: String, name: String?) {}
 
     fun openApp(context: Context): PendingIntent? = PendingIntent.getActivity(
         context, 0, Intent(context, SettingsActivity::class.java), PendingIntent.FLAG_IMMUTABLE,

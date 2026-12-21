@@ -146,12 +146,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         var connected by mutableStateOf(false)
         /** The last thing that went wrong, as [Variant.onFailure] gives it. */
         var failure by mutableStateOf<Failure?>(null)
-        /** An unpaired head unit found nearby. */
-        var discovered by mutableStateOf<BluetoothDevice?>(null)
-        /** Set until pairing ends; the head unit may start it itself after an SDP lookup. */
-        var pairing by mutableStateOf<BluetoothDevice?>(null)
-        /** A disabled head unit wanting to connect, as address and name. */
-        var waitingDevice by mutableStateOf<Pair<String, String>?>(null)
 
         class Failure(val message: String, val atUptimeMs: Long)
 
@@ -352,7 +346,8 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         main.removeCallbacks(pollHeadUnit)
         if (!preview) {
             Bluetooth.remoteShown(false)
-            discovered = null
+            // Units are only searched for while this shows.
+            NearbyUnits.removeAll(NearbyUnit.State.UNPAIRED)
         }
         super.onStop()
     }
@@ -385,13 +380,31 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
 
     private fun listenedFor(): List<String> = Home.enabledUnits(this)
 
+    private fun pair(unit: NearbyUnit) {
+        // Android Auto takes a unit the moment it pairs.
+        Variant.carPlayBusy(this, unit.address)
+        val device = getSystemService(android.bluetooth.BluetoothManager::class.java).adapter.getRemoteDevice(unit.address)
+        try {
+            if (device.createBond()) {
+                NearbyUnits.put(unit.copy(state = NearbyUnit.State.PAIRING))
+                // Pairing from here is consent to connect.
+                Devices.setEnabled(this, unit.address, unit.name, true)
+            } else {
+                NearbyUnits.remove(unit.address)
+            }
+        } catch (e: SecurityException) {
+            Log.w("slipstream", "Can't pair with ${unit.address}: ${e.message}")
+            NearbyUnits.remove(unit.address)
+        }
+    }
+
     private fun enableDevice(address: String) {
         startService(
             Intent(this, SlipstreamService::class.java)
                 .setAction(SlipstreamService.ACTION_ENABLE)
                 .putExtra(SlipstreamService.EXTRA_ADDRESS, address),
         )
-        waitingDevice = null
+        NearbyUnits.remove(address, NearbyUnit.State.DISABLED)
         repoll()
     }
 
@@ -429,7 +442,9 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                     issues = found
                     update = newer
                     listenedFor = units
-                    if (pairing?.bondState != BluetoothDevice.BOND_BONDING) pairing = null
+                    val adapter = getSystemService(android.bluetooth.BluetoothManager::class.java).adapter
+                    fun bond(address: String) = adapter.getRemoteDevice(address).bondState
+                    NearbyUnits.settle({ bond(it) == BluetoothDevice.BOND_BONDED }, { bond(it) == BluetoothDevice.BOND_BONDING })
                     if (settled) {
                         loaded = true
                     } else {
@@ -653,7 +668,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     private fun Connect(shared: Shared) {
         val home = Home.state(
             this, SessionStatus.current.text, SessionStatus.current.retryable, Bluetooth.pausedFor, issues.map { it.issue.text }, listenedFor, loaded, listening,
-            pairing?.let { Devices.title(this, it.address, deviceName(it)) },
+            NearbyUnits.pairing(NearbyUnits.all)?.let { Devices.title(this, it.address, it.name) },
         )
         Column(Modifier.fillMaxSize().background(surface).safeDrawingPadding()) {
             HudAppBar(
@@ -782,30 +797,14 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     /** The notices, button and cards below the hint. */
     @Composable
     private fun Actions(home: HomeState) {
-        val unpaired = discovered?.takeIf { it.bondState == BluetoothDevice.BOND_NONE }
-        when (val offer = UnitOffer.of(home.mode == HomeMode.WAITING, waitingDevice, unpaired)) {
-            UnitOffer.None -> {}
-            is UnitOffer.Enable ->
-                Notice("${offer.name} (Disabled)", "Connect", icon = unitIcon(offer.address, offer.name)) {
-                    enableDevice(offer.address)
-                }
-            is UnitOffer.Pair -> {
-                val found = offer.device
-                val name = Devices.title(this@PhoneRemoteActivity, found.address, deviceName(found))
-                Notice(name, "Pair and connect", icon = unitIcon(found.address, name)) {
-                    // Android Auto takes a unit the moment it pairs.
-                    Variant.carPlayBusy(this@PhoneRemoteActivity, found.address)
-                    try {
-                        if (found.createBond()) {
-                            pairing = found
-                            // Pairing from here is consent to connect.
-                            Devices.setEnabled(this@PhoneRemoteActivity, found.address, deviceName(found), true)
-                        }
-                    } catch (e: SecurityException) {
-                        Log.w("slipstream", "Can't pair with ${found.address}: ${e.message}")
-                    }
-                    discovered = null
-                }
+        for (unit in NearbyUnits.offered(NearbyUnits.all, home.mode == HomeMode.WAITING)) {
+            val name = Devices.title(this@PhoneRemoteActivity, unit.address, unit.name)
+            when (unit.state) {
+                NearbyUnit.State.DISABLED ->
+                    Notice("$name (Disabled)", "Connect", icon = unitIcon(unit.address, name)) { enableDevice(unit.address) }
+                NearbyUnit.State.UNPAIRED ->
+                    Notice(name, "Pair and connect", icon = unitIcon(unit.address, name)) { pair(unit) }
+                NearbyUnit.State.PAIRING -> {}
             }
         }
         home.action?.let { action ->
@@ -876,12 +875,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
 
     private fun unitIcon(address: String, name: String): Int =
         (Devices.all(this).firstOrNull { it.address.equals(address, ignoreCase = true) }?.shownIcon ?: DeviceIcon.guess(name)).res
-
-    private fun deviceName(device: BluetoothDevice): String = try {
-        device.name ?: device.address
-    } catch (e: SecurityException) {
-        device.address
-    }
 
     /** With [action], [onTap] is its button's; else the whole notice's. */
     @Composable

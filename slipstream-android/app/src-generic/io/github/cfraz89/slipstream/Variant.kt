@@ -83,9 +83,13 @@ object Variant {
         PhoneRemoteActivity.home()
     }
 
-    /** A disabled head unit wants to connect; nulls when it's gone or enabled. */
-    fun deviceWaiting(context: Context, address: String?, name: String?) {
-        PhoneRemoteActivity.waitingDevice = address?.let { it to (name ?: it) }
+    /** A disabled head unit wants to connect; [name] null when it's gone or enabled. */
+    fun deviceWaiting(context: Context, address: String, name: String?) {
+        if (name != null) {
+            NearbyUnits.put(NearbyUnit(address, name, NearbyUnit.State.DISABLED))
+        } else {
+            NearbyUnits.remove(address, NearbyUnit.State.DISABLED)
+        }
     }
 
     fun openApp(context: Context): PendingIntent? = PendingIntent.getActivity(
@@ -126,7 +130,7 @@ object Variant {
     /** The user confirms in the system dialog. */
     fun confirmPairing(device: BluetoothDevice, intent: Intent): Boolean {
         Log.i(TAG, "Pairing request from ${device.address}; the user confirms it")
-        PhoneRemoteActivity.pairing = device
+        NearbyUnits.put(NearbyUnit(device.address, SlipstreamService.name(device), NearbyUnit.State.PAIRING))
         return false
     }
 
@@ -134,7 +138,7 @@ object Variant {
     fun canPage() = false
 
     fun carPlayFound(device: BluetoothDevice) {
-        PhoneRemoteActivity.discovered = device
+        NearbyUnits.put(NearbyUnit(device.address, SlipstreamService.name(device), NearbyUnit.State.UNPAIRED))
     }
 
     /** Apps can't see the ACL link; the phone's profiles reconnect a bonded unit. */

@@ -47,7 +47,13 @@ object HomeBars {
         data object Home : Focus
     }
 
-    var focus by mutableStateOf<Focus?>(null)
+    /** What the d-pad has, and what it had before the navbar took it. */
+    data class FocusState(val focus: Focus? = null, val beforeNavbar: Focus? = null)
+
+    /** Written by the d-pad's thread. */
+    var focusState by mutableStateOf(FocusState())
+
+    val focus get() = focusState.focus
 
     /**
      * Dashboard side [index] in px, its panel or app below a [header] strip; [value] as [Prefs.side]

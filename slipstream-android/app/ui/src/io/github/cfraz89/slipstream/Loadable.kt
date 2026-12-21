@@ -34,26 +34,28 @@ fun <T> Loadable<T>.updatedBy(next: Loadable<T>): Loadable<T> = if (next is Load
 
 /**
  * The last asked-for [K]'s value, loaded on its own thread, one load at a time, and again once
- * older than [staleMs]. Reads never block. A load for a key no longer asked for is dropped.
+ * older than [staleMs]. Reads never block. Only the latest load's result is kept.
  */
 class Refreshed<K, T>(private val name: String, private val staleMs: Long, private val load: (K) -> T) {
-    private data class Entry<K, T>(val key: K, val value: Loadable<T>, val at: Long, val loading: Boolean)
+    /** [running]: the id of the load whose result this entry takes, if one is under way. */
+    private data class Entry<K, T>(val key: K, val value: Loadable<T>, val at: Long, val running: Long?)
 
     private var entry: Entry<K, T>? = null
+    private var loads = 0L
 
     fun get(key: K): Loadable<T> {
-        val (last, start) = synchronized(this) {
-            val last = entry?.takeIf { it.key == key } ?: Entry<K, T>(key, Loadable.Loading, 0L, false)
+        val (last, started) = synchronized(this) {
+            val last = entry?.takeIf { it.key == key } ?: Entry<K, T>(key, Loadable.Loading, 0L, null)
             val stale = last.value is Loadable.Loading || System.currentTimeMillis() - last.at > staleMs
-            val start = stale && !last.loading
-            entry = if (start) last.copy(loading = true) else last
-            last to start
+            val started = if (stale && last.running == null) ++loads else null
+            entry = if (started != null) last.copy(running = started) else last
+            last to started
         }
-        if (start) {
+        if (started != null) {
             Thread({
                 val value = Loadable.of { load(key) }
                 synchronized(this) {
-                    if (entry?.key == key) entry = Entry(key, value, System.currentTimeMillis(), false)
+                    if (entry?.running == started) entry = Entry(key, value, System.currentTimeMillis(), null)
                 }
             }, name).start()
         }

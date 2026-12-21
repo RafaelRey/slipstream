@@ -26,7 +26,8 @@ object Shell {
     /**
      * Blocks. Relative to the display: [apps], null for all of it; [home] ("pkg/class") fills it;
      * each of [docked] (packages) sits in its [docks] rect while home is up.
-     * Apps showing the system bars on the whole display take the [navbar] as an inset.
+     * Apps showing the system bars on the whole display take the [navbar] as an inset; ones hiding
+     * them fill [immersive], or [apps] without it.
      */
     fun setBounds(
         apps: Rect?,
@@ -34,12 +35,13 @@ object Shell {
         docks: List<Rect> = emptyList(),
         docked: List<String> = emptyList(),
         navbar: Rect? = null,
+        immersive: Rect? = null,
     ) {
         fun Rect.ints() = intArrayOf(left, top, right, bottom)
         try {
             active?.setBounds(
                 apps?.ints() ?: IntArray(0), home, docks.flatMap { it.ints().asList() }.toIntArray(), docked.toTypedArray(),
-                navbar?.ints() ?: IntArray(0),
+                navbar?.ints() ?: IntArray(0), immersive?.ints() ?: IntArray(0),
             )
         } catch (ignored: RemoteException) {
         }

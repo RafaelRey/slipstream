@@ -11,21 +11,39 @@ import android.util.Log
 import java.io.File
 import kotlin.math.max
 
-/** The phone's wallpaper or a photo. */
+/** The phone's wallpaper or one of the images imported into the app. */
 object Wallpapers {
     private const val TAG = "SlipstreamWallpaper"
     private const val KEY = "wallpaper"
-    private const val PHOTO_FILE = "launcher_wallpaper"
+    private const val DIR = "wallpapers"
+    /** 0.9's single photo, which becomes the [LEGACY] image. */
+    private const val LEGACY_FILE = "launcher_wallpaper"
+    private const val LEGACY = "photo"
 
     const val PHONE = "phone"
-    const val PHOTO = "photo"
 
     /** Set by the app. Called off the main thread. */
     @JvmStatic
     var phoneFramed: ((Int, Int) -> Bitmap?)? = null
 
-    /** Per profile; the photo is shared. */
-    fun choice(context: Context): String = if (Prefs.string(context, KEY, PHONE) == PHOTO) PHOTO else PHONE
+    private fun dir(context: Context): File {
+        val dir = File(context.filesDir, DIR)
+        if (!dir.exists()) {
+            dir.mkdirs()
+            File(context.filesDir, LEGACY_FILE).takeIf { it.exists() }?.renameTo(File(dir, LEGACY))
+        }
+        return dir
+    }
+
+    private fun file(context: Context, id: String) = File(dir(context), id)
+
+    /** Imported images, newest first; shared by every profile. */
+    fun imported(context: Context): List<String> =
+        dir(context).listFiles().orEmpty().sortedByDescending { it.lastModified() }.map { it.name }
+
+    /** Per profile: [PHONE] or an imported image. */
+    fun choice(context: Context): String =
+        Prefs.string(context, KEY, PHONE).takeIf { it == PHONE || file(context, it).exists() } ?: PHONE
 
     /** Keyed by [stamp] and size. */
     private var cache: Pair<String, Drawable>? = null
@@ -48,34 +66,46 @@ object Wallpapers {
     }
 
     /** Changes whenever [load]'s result would. */
-    fun stamp(context: Context): String =
-        "${choice(context)} ${File(context.filesDir, PHOTO_FILE).lastModified()}"
+    fun stamp(context: Context): String = choice(context).let { "$it ${file(context, it).lastModified()}" }
+
+    /** Told on a change of choice or a deletion, on the caller's thread. */
+    val listeners: MutableSet<() -> Unit> = java.util.concurrent.CopyOnWriteArraySet()
 
     fun choose(context: Context, value: String) {
         Prefs.profile(context).edit().putString(KEY, value).apply()
+        listeners.forEach { it() }
     }
 
-    /** Copied: the picker's grant dies with the activity. Blocks. */
-    fun savePhoto(context: Context, uri: Uri): Boolean = try {
+    /** Copied, as the picker's grant dies with the activity; null on failure. Blocks. */
+    fun import(context: Context, uri: Uri): String? = try {
+        val id = System.currentTimeMillis().toString()
         context.contentResolver.openInputStream(uri).use { input ->
-            File(context.filesDir, PHOTO_FILE).outputStream().use { input!!.copyTo(it) }
+            file(context, id).outputStream().use { input!!.copyTo(it) }
         }
-        choose(context, PHOTO)
-        true
+        id
     } catch (e: Exception) {
-        Log.w(TAG, "Couldn't keep the chosen photo", e)
-        false
+        Log.w(TAG, "Couldn't import $uri", e)
+        null
     }
+
+    /** Profiles using it fall back to [PHONE]. */
+    fun delete(context: Context, id: String) {
+        file(context, id).delete()
+        listeners.forEach { it() }
+    }
+
+    /** [id] as [choice] gives it, at least [width] by [height] where it's big enough. Blocks. */
+    fun bitmap(context: Context, id: String, width: Int, height: Int): Bitmap? =
+        if (id == PHONE) {
+            phoneFramed?.invoke(width, height) ?: phoneCropped(WallpaperManager.getInstance(context))
+        } else {
+            decodeFor(file(context, id), width, height)
+        }
 
     /** Blocks. */
-    fun load(context: Context, width: Int, height: Int): Drawable {
-        val manager = WallpaperManager.getInstance(context)
-        val bitmap = when (choice(context)) {
-            PHOTO -> decodeFor(File(context.filesDir, PHOTO_FILE), width, height)
-            else -> phoneFramed?.invoke(width, height) ?: phoneCropped(manager)
-        }
-        return bitmap?.let { BitmapDrawable(context.resources, it) } ?: manager.builtInDrawable
-    }
+    fun load(context: Context, width: Int, height: Int): Drawable =
+        bitmap(context, choice(context), width, height)?.let { BitmapDrawable(context.resources, it) }
+            ?: WallpaperManager.getInstance(context).builtInDrawable
 
     /** Needs READ_MEDIA_IMAGES. */
     private fun phoneCropped(manager: WallpaperManager): Bitmap? = try {

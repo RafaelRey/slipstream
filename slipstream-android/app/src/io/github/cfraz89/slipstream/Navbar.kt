@@ -69,7 +69,7 @@ object Navbar {
         val margin = dockMargin(context, address, scale)
         val strip = thickness + 2 * margin
         val bar = if (thickness == 0) null else {
-            val edge = edge(context).takeUnless { it == Edge.AUTO } ?: if (view.height() > view.width()) Edge.BOTTOM else Edge.LEFT
+            val edge = placed(edge(context), view.width(), view.height())
             val dock = Rect(view)
             when (edge) {
                 Edge.TOP -> { apps.top += strip; dock.bottom = apps.top }
@@ -83,6 +83,7 @@ object Navbar {
         return Layout(if (Variant.barsInDisplay(context)) Rect(view) else Rect(apps), bar, apps)
     }
 
+    /** A module on the bar; [TASKBAR] and [SPACER] take the room the others leave. */
     enum class Part(val pref: String, val title: String) {
         BUTTONS("system_bar_buttons", "Navigation buttons"),
         TASKBAR("taskbar", "Taskbar"),
@@ -90,19 +91,42 @@ object Navbar {
         BATTERY("system_bar_battery", "Phone battery"),
         TEMPERATURE("system_bar_temperature", "Ambient temperature"),
         CLOCK("navbar_clock", "Clock"),
+        SPACER("navbar_spacer", "Spacer"),
         ;
 
-        fun shown(context: Context) = Variant.setting(context, pref, "true").toBoolean()
+        val flexible get() = this == TASKBAR || this == SPACER
 
-        fun setShown(context: Context, on: Boolean) {
-            Variant.prefs(context).edit().putString(pref, on.toString()).commit()
-        }
+        /** Spaced from its status neighbours and the bar's ends. */
+        val status get() = !flexible && this != BUTTONS
+
+        /** Seeds the default order while none is saved. */
+        fun shown(context: Context) = Variant.setting(context, pref, "true").toBoolean()
 
         /** The taskbar is drawn by the launcher, so only with the bars in the display. */
         fun offered(context: Context) = this != TASKBAR || Variant.barsInDisplay(context)
     }
 
+    private const val KEY_MODULES = "navbar_modules"
+    val DEFAULT_MODULES = listOf(Part.BUTTONS, Part.TASKBAR, Part.SIGNAL, Part.BATTERY, Part.TEMPERATURE, Part.CLOCK)
+
+    /** From the bar's start; any number of spacers, each other module at most once. */
+    fun modules(context: Context): List<Part> {
+        val saved = Variant.setting(context, KEY_MODULES, "")
+        val modules = if (saved.isEmpty()) {
+            DEFAULT_MODULES.filter { it.shown(context) }
+        } else {
+            saved.split(',').mapNotNull { name -> Part.entries.firstOrNull { it.name == name } }
+        }
+        // Without a taskbar, its room stays.
+        return modules.map { if (it.offered(context)) it else Part.SPACER }
+    }
+
+    fun setModules(context: Context, modules: List<Part>) {
+        Variant.prefs(context).edit().putString(KEY_MODULES, modules.joinToString(",") { it.name }).commit()
+    }
+
     private const val PREF = "system_bar"
+    private const val KEY_IGNORE_IMMERSIVE = "navbar_ignore_immersive"
 
     fun isOn(context: Context) = Variant.setting(context, PREF, "true").toBoolean()
 
@@ -110,24 +134,61 @@ object Navbar {
         Variant.prefs(context).edit().putString(PREF, on.toString()).commit()
     }
 
+    /** Immersive apps leave the bar up. */
+    fun ignoresImmersive(context: Context) = Variant.setting(context, KEY_IGNORE_IMMERSIVE, "false").toBoolean()
+
+    fun setIgnoresImmersive(context: Context, on: Boolean) {
+        Variant.prefs(context).edit().putString(KEY_IGNORE_IMMERSIVE, on.toString()).commit()
+    }
+
+    /** Across the grip an immersive app leaves of the bar. */
+    private const val GRIP_DP = 20
+
+    /** Along [bar]'s edge of [view], [GRIP_DP] deep; in [view]'s coordinates. */
+    fun grip(context: Context, bar: Bar, view: Rect): Rect {
+        val depth = (GRIP_DP * ScreenStream.density(context, UnitSettings.current(context), null) / 160f).roundToInt()
+        val r = bar.rect
+        return Rect(view).apply {
+            when {
+                bar.vertical && r.centerX() < view.centerX() -> right = left + depth
+                bar.vertical -> left = right - depth
+                r.centerY() < view.centerY() -> bottom = top + depth
+                else -> top = bottom - depth
+            }
+        }
+    }
+
     /** Percent. */
     val SIZES = 50..300
-    const val SIZE_STEP = 10
+    const val SIZE_STEP = 25
 
     fun size(context: Context): Int =
         (Variant.setting(context, KEY_SIZE, "100").toIntOrNull() ?: 100).coerceIn(SIZES.first, SIZES.last)
 
-    fun parts(context: Context) = Part.entries.filter { it.offered(context) && it.shown(context) }.toSet()
+    fun setSize(context: Context, size: Int) {
+        Variant.prefs(context).edit().putString(KEY_SIZE, size.coerceIn(SIZES.first, SIZES.last).toString()).apply()
+    }
+
+    fun parts(context: Context) = modules(context).toSet()
 
     /** Panel pixels, [padding] included; 0 when hidden. */
     private fun thickness(context: Context, address: String?, scale: Int?): Int {
         if (!Variant.showsAndroid(context) || !isOn(context) || parts(context).isEmpty()) return 0
-        val content = HEIGHT_DP * ScreenStream.density(context, address, scale) / 160f * size(context) / 100
+        return thicknessAt(context, size(context), address, scale)
+    }
+
+    /** At [size] percent, in panel pixels. */
+    fun thicknessAt(context: Context, size: Int, address: String? = UnitSettings.current(context), scale: Int? = null): Int {
+        val content = HEIGHT_DP * ScreenStream.density(context, address, scale) / 160f * size / 100
         return maxOf(MIN_HEIGHT, content.roundToInt() + 2 * padding(context, address, scale))
     }
 
+    /** [edge] on a [width] by [height] screen, [Edge.AUTO] resolved. */
+    fun placed(edge: Edge, width: Int, height: Int): Edge =
+        edge.takeUnless { it == Edge.AUTO } ?: if (height > width) Edge.BOTTOM else Edge.LEFT
+
     /** Above and below the contents, in panel pixels. */
-    private fun padding(context: Context, address: String?, scale: Int?): Int =
+    fun padding(context: Context, address: String? = UnitSettings.current(context), scale: Int? = null): Int =
         (PADDING_DP * ScreenStream.density(context, address, scale) / 160f).roundToInt()
 
     private const val PADDING_DP = 2

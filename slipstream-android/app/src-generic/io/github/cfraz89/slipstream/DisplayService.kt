@@ -361,6 +361,8 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     private var fitting: ScheduledFuture<*>? = null
     /** The navbar, which apps on the whole display lay out clear of. */
     @Volatile private var navbar: Rect? = null
+    /** Where apps hiding the system bars go, short of the navbar's grip; null keeps them in [appBounds]. */
+    @Volatile private var immersiveBounds: Rect? = null
     /** Each task's inset frames by type, as last given. On [repeater]. */
     private val insetFrames = HashMap<Pair<Int, Int>, Rect>()
     private val insetOwner = android.os.Binder()
@@ -374,10 +376,11 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
 
     /** Freeform lets tasks take bounds short of the display. */
     @Synchronized
-    override fun setBounds(apps: IntArray, home: String, docks: IntArray, docked: Array<String>, navbar: IntArray) {
+    override fun setBounds(apps: IntArray, home: String, docks: IntArray, docked: Array<String>, navbar: IntArray, immersive: IntArray) {
         val id = displayId ?: return
         fun IntArray.rect(at: Int = 0) = if (size >= at + 4) Rect(this[at], this[at + 1], this[at + 2], this[at + 3]) else null
         this.navbar = navbar.rect()
+        immersiveBounds = immersive.rect()
         val bounds = apps.rect()
         appBounds = bounds
         this.home = home
@@ -441,6 +444,7 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
                 val target = when {
                     isHome -> whole
                     dock != null -> dock
+                    pkg in immersive -> immersiveBounds ?: bounds
                     else -> if (under && bar != null) whole else bounds
                 }
                 if (task.bounds != target) atm.resizeTask(task.taskId, target, 0 /* RESIZE_MODE_SYSTEM */)

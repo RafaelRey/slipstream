@@ -204,6 +204,7 @@ class HomeActivity : ComponentActivity() {
         WallpaperManager.getInstance(this)
             .addOnColorsChangedListener(wallpaperChanged, Handler(mainLooper))
         Wallpapers.watch(this)
+        Wallpapers.listeners += wallpaperChosen
 
         // Its states must predate the composition's first snapshot.
         HomeBars.current
@@ -218,6 +219,7 @@ class HomeActivity : ComponentActivity() {
     override fun onDestroy() {
         ShortcutStore.listeners -= shortcutsChanged
         WallpaperManager.getInstance(this).removeOnColorsChangedListener(wallpaperChanged)
+        Wallpapers.listeners -= wallpaperChosen
         onBackInvokedDispatcher.unregisterOnBackInvokedCallback(swallowBack)
         onBackInvokedDispatcher.unregisterOnBackInvokedCallback(leavePreview)
         onBackInvokedDispatcher.unregisterOnBackInvokedCallback(closeDrawer)
@@ -312,6 +314,10 @@ class HomeActivity : ComponentActivity() {
         }
     }
 
+    private val wallpaperChosen = {
+        runOnUiThread { if (!isDestroyed) loadWallpaper() }
+    }
+
     private fun openDrawer() {
         if (drawerOpen) return
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, closeDrawer)
@@ -404,6 +410,19 @@ class HomeActivity : ComponentActivity() {
         var shape = if (panel.flattened.value) 1f else 0f
         var fill = if (panel.opaque.value) 1f else 0f
         fun place() {
+            val grip = panel.grip?.takeIf { panel.collapsed.value }
+            if (grip != null) {
+                background.cornerRadius = 0f
+                background.setColor(panel.tint or (0xff shl 24))
+                frame.setPadding(0, 0, 0, 0)
+                window?.attributes = window?.attributes?.apply {
+                    x = grip.left
+                    y = grip.top
+                    width = grip.width()
+                    height = grip.height()
+                }
+                return
+            }
             val r = if (flat == null) panel.rect else Rect(
                 lerp(panel.rect.left, flat.left, shape), lerp(panel.rect.top, flat.top, shape),
                 lerp(panel.rect.right, flat.right, shape), lerp(panel.rect.bottom, flat.bottom, shape),
@@ -426,6 +445,9 @@ class HomeActivity : ComponentActivity() {
         val job = lifecycleScope.launch {
             launch {
                 snapshotFlow { panel.hidden.value }.collect { if (it) hide() else show() }
+            }
+            if (panel.grip != null) launch {
+                snapshotFlow { panel.collapsed.value }.collect { place() }
             }
             if (flat != null) snapshotFlow { panel.flattened.value to panel.opaque.value }.collect { (flattened, opaque) ->
                 animator?.cancel()

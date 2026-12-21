@@ -167,6 +167,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         private const val LOADING_MS = 300L
         /** Longest the launch screen is held; the loading arc takes over after. */
         private const val SPLASH_MS = 1_000L
+        private const val AWAKE_MS = 120_000L
         private const val UPDATE_POLL_MS = 100L
         private const val KEYCODE_HOME = 3
         private const val HOME_POLL_MS = 1_000L
@@ -242,13 +243,15 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         preview = intent.getBooleanExtra(EXTRA_PREVIEW, false) && !connected
         if (this !is PhoneRemotePreviewActivity) current = WeakReference(this)
         window.setDecorFitsSystemWindows(false)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // Cheap enough to read up front; setup issues wait for the poll.
         listening = SlipstreamMode.isListening(this)
         listenedFor = listenedFor()
         ShortcutStore.listeners += shortcutsChanged
         setContent {
-            LaunchedEffect(connected) { dim.refresh() }
+            LaunchedEffect(connected) {
+                keepAwake()
+                dim.refresh()
+            }
             PhoneRemote()
         }
         if (!preview && !connected) holdSplash()
@@ -280,6 +283,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         super.onResume()
         SlipstreamMode.listen(this)
         dim.start()
+        keepAwake()
         if (!preview) SetupActions.autoSetUp(this, ::repoll)
         // Back from Accessibility with the reader on, where it didn't carry pairing on itself.
         if (Pairing.beginWhenReading && PairingReader.on(this)) Pairing.begin(this)
@@ -334,8 +338,18 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         super.onPause()
     }
 
+    private val allowSleep = Runnable { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+
+    /** Through a session; otherwise for [AWAKE_MS] after this. */
+    private fun keepAwake() {
+        main.removeCallbacks(allowSleep)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (!connected || preview) main.postDelayed(allowSleep, AWAKE_MS)
+    }
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         dim.touched()
+        keepAwake()
         return super.dispatchTouchEvent(event)
     }
 
@@ -1008,7 +1022,9 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
             label = "strength",
         )
         var phase by remember { mutableFloatStateOf(0f) }
-        LaunchedEffect(Unit) {
+        val moving = speed > 0f && strength > 0f
+        LaunchedEffect(moving) {
+            if (!moving) return@LaunchedEffect
             var last = 0L
             while (true) {
                 withFrameNanos { now ->

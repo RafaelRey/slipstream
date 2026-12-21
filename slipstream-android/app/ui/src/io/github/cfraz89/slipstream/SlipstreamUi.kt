@@ -234,14 +234,32 @@ fun TopBar(title: String, onBack: () -> Unit, subtitle: String? = null, actions:
 }
 
 @Composable
-fun Heading(text: String) {
-    Text(
-        text,
-        color = MaterialTheme.colorScheme.tertiary,
-        fontWeight = FontWeight.Medium,
-        fontSize = 14.sp,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
-    )
+fun Heading(text: String, action: (@Composable () -> Unit)? = null) {
+    val label = @Composable { modifier: Modifier ->
+        Text(
+            text,
+            modifier,
+            color = MaterialTheme.colorScheme.tertiary,
+            fontWeight = FontWeight.Medium,
+            fontSize = 14.sp,
+        )
+    }
+    if (action == null) {
+        label(Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp))
+    } else {
+        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            label(Modifier.weight(1f))
+            action()
+        }
+    }
+}
+
+/** Puts something back to its defaults. */
+@Composable
+fun ResetButton(onReset: () -> Unit) {
+    Tooltipped("Reset to default") {
+        IconButton(onReset) { Icon(painterResource(R.drawable.ic_sl_reset), "Reset to default") }
+    }
 }
 
 /** Goes under a [Heading]. */

@@ -10,10 +10,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -71,24 +74,25 @@ class ShortcutsActivity : ComponentActivity(), ProfileEditor {
                     }
                 }
                 Box(Modifier.fillMaxSize()) {
-                    Page({ TopBar("Favourites",onBack = { finish() }) }) {
+                    Page({ TopBar("Favourites", onBack = { finish() }) }) {
                         HeadingNote("Shown on home in this order. Drag to reorder, swipe away to remove.")
-                        SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
-                            List()
-                            ListItem(
-                                onClick = {
-                                    add.launch(
-                                        Profiles.editing(this@ShortcutsActivity, Intent(this@ShortcutsActivity, AppPickerActivity::class.java))
-                                            .putExtra(AppPickerActivity.EXTRA_CURRENT, null as String?),
-                                    )
-                                },
-                                leadingContent = {
-                                    Icon(painterResource(R.drawable.ic_sl_add), null, Modifier.padding(horizontal = 8.dp), tint = MaterialTheme.colorScheme.primary)
-                                },
-                                colors = ListItemDefaults.onCard(),
-                            ) { Text("Add app", color = MaterialTheme.colorScheme.primary) }
-                        }
+                        if (shortcuts.isNotEmpty()) SectionCard(MaterialTheme.colorScheme.surfaceContainer) { List() }
+                        // Clear of the button.
+                        Spacer(Modifier.height(80.dp))
                     }
+                    ExtendedFloatingActionButton(
+                        { Text("Add favourite") },
+                        { Icon(painterResource(R.drawable.ic_sl_add), null) },
+                        {
+                            add.launch(
+                                Profiles.editing(this@ShortcutsActivity, Intent(this@ShortcutsActivity, AppPickerActivity::class.java))
+                                    .putExtra(AppPickerActivity.EXTRA_CURRENT, null as String?),
+                            )
+                        },
+                        Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp),
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
                     SnackbarHost(snackbars, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
                 }
             }

@@ -75,7 +75,10 @@
             android:name=".ShortcutsActivity"
             android:exported="false" />
         <activity
-            android:name=".NavbarEdgeActivity"
+            android:name=".WallpapersActivity"
+            android:exported="false" />
+        <activity
+            android:name=".NavbarModulesActivity"
             android:exported="false" />
         <!-- Exported to the shell only, for screenshots at a head unit's size. -->
         <activity

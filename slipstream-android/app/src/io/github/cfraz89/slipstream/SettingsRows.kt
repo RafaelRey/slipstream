@@ -17,13 +17,10 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
-import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -84,23 +81,6 @@ fun ScaleRow(onChange: () -> Unit) {
         Variant.prefs(context).edit().remove(ScreenStream.KEY_DENSITY).apply()
         onChange()
     }
-}
-
-@Composable
-fun BarSizeRow() {
-    val context = LocalContext.current
-    var size by remember { mutableIntStateOf(Navbar.size(context)) }
-    LaunchedEffect(size) {
-        if (size == Navbar.size(context)) return@LaunchedEffect
-        delay(SCALE_SETTLE_MS)
-        Variant.prefs(context).edit().putString(Navbar.KEY_SIZE, size.toString()).apply()
-        Session.current?.navbarChanged()
-    }
-    ListItem(
-        leadingContent = { GlyphBadge(R.drawable.ic_sl_screen) },
-        supportingContent = { ScaleField(size, Navbar.SIZES, Navbar.SIZE_STEP) { size = it } },
-        colors = ListItemDefaults.onCard(),
-    ) { Text("Size") }
 }
 
 /** Lets stepping or typing settle before it applies. */

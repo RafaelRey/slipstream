@@ -121,9 +121,10 @@ interface IDisplayService {
      * {@code apps} gives apps the whole display. Going home opens each of {@code docked}
      * (packages) over it in its rect, four ints each in {@code docks}, until it is switched to.
      * A dock filling {@code apps} is placed as if fullscreen. Apps that show the system bars on the
-     * whole display lay out clear of {@code navbar}.
+     * whole display lay out clear of {@code navbar}; ones hiding them fill {@code immersive}, when
+     * given, else {@code apps}.
      */
-    void setBounds(in int[] apps, String home, in int[] docks, in String[] docked, in int[] navbar) = 42;
+    void setBounds(in int[] apps, String home, in int[] docks, in String[] docked, in int[] navbar, in int[] immersive) = 42;
 
     /** Packages hiding the system bars, kept clear of home's. */
     String[] immersiveApps() = 44;

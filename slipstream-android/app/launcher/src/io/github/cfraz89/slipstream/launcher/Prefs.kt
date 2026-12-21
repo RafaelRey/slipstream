@@ -110,6 +110,15 @@ object Prefs {
         profile(context).edit().putString(KEY_SPLIT_ORIENTATION, orientation).putFloat(KEY_SPLIT_SHARE, layout.share).apply()
     }
 
+    /** The sides and their split back to their defaults. */
+    fun resetLayout(context: Context) {
+        profile(context).edit().apply {
+            repeat(SIDES) { remove(KEY_SIDE + it) }
+            remove(KEY_SPLIT_ORIENTATION)
+            remove(KEY_SPLIT_SHARE)
+        }.apply()
+    }
+
     fun string(context: Context, key: String, fallback: String): String =
         profile(context).getString(key, null) ?: get(context).getString(key, null) ?: fallback
 }

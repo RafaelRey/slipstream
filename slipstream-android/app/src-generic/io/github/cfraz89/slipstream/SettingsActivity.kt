@@ -33,6 +33,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.layout.fillMaxSize
@@ -127,6 +130,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         private const val MENU = "menu"
         private const val LOGGING = "logging"
         private const val UPDATES = "updates"
+        private const val FAVOURITES_SHOWN = 8
         /** A profile id to open straight into; back then closes settings. */
         const val EXTRA_PROFILE = "io.github.cfraz89.slipstream.settings.PROFILE"
         /** Likewise a head unit's address. */
@@ -471,18 +475,39 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         }
     }
 
+    /** The first [FAVOURITES_SHOWN] favourites' icons, opening their editor. */
     @Composable
-    private fun FavouritesRow() {
-        ListItem(
-            onClick = { startActivity(Profiles.editing(this@SettingsActivity, Intent(this@SettingsActivity, ShortcutsActivity::class.java))) },
-            leadingContent = { GlyphBadge(R.drawable.ic_sl_shortcuts) },
-            supportingContent = {
-                val count = ShortcutStore.all(this@SettingsActivity).size
-                Text(if (count == 1) "1 app" else "$count apps")
-            },
-            trailingContent = { Chevron() },
-            colors = ListItemDefaults.onCard(),
-        ) { Text("Favourites") }
+    private fun FavouritesCard() {
+        val context = this
+        val favourites = ShortcutStore.all(context)
+        val icons = remember(favourites) {
+            favourites.take(FAVOURITES_SHOWN).mapNotNull { runCatching { packageManager.getActivityIcon(it) }.getOrNull() }
+        }
+        SectionCard(
+            MaterialTheme.colorScheme.surfaceContainer,
+            Modifier.clickable { startActivity(Profiles.editing(context, Intent(context, ShortcutsActivity::class.java))) },
+            PaddingValues(16.dp),
+        ) {
+            if (icons.isEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_sl_add), null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Add favourites", color = MaterialTheme.colorScheme.primary)
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    for (icon in icons) {
+                        Image(
+                            remember(icon) { icon.toBitmap().asImageBitmap() }, null,
+                            Modifier.weight(1f, fill = false).sizeIn(maxWidth = 44.dp, maxHeight = 44.dp).aspectRatio(1f),
+                        )
+                    }
+                    if (favourites.size > FAVOURITES_SHOWN) {
+                        Text("+${favourites.size - FAVOURITES_SHOWN}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
     }
 
     private fun setNavbar(on: Boolean) {
@@ -503,9 +528,9 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 SectionCard(card) { RemoteDim.SettingsRows { revision++ } }
             }
             Section.UI -> {
-                LauncherCard(this) { revision++ }
+                LauncherCard(this)
                 Heading("Favourites")
-                SectionCard(card) { FavouritesRow() }
+                FavouritesCard()
                 Heading("Navbar")
                 NavbarCard()
             }
@@ -662,31 +687,25 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 colors = ListItemDefaults.onCard(),
             ) { Text("Show navbar") }
             if (on) {
-                NavbarEdgeRow()
-                BarSizeRow()
-            }
-            for (part in Navbar.Part.entries.filter { it.offered(context) }) {
-                val shown = part.shown(context)
-                val icon = when (part) {
-                    Navbar.Part.BUTTONS -> R.drawable.ic_sl_home
-                    Navbar.Part.TASKBAR -> R.drawable.ic_sl_apps
-                    Navbar.Part.SIGNAL -> R.drawable.ic_sl_signal
-                    Navbar.Part.BATTERY -> R.drawable.ic_sl_battery
-                    Navbar.Part.TEMPERATURE -> R.drawable.ic_sl_thermometer
-                    Navbar.Part.CLOCK -> R.drawable.ic_sl_clock
-                }
+                val ignores = Navbar.ignoresImmersive(context)
                 ListItem(
-                    checked = shown,
+                    checked = ignores,
                     onCheckedChange = {
-                        part.setShown(context, it)
+                        Navbar.setIgnoresImmersive(context, it)
                         changed()
                     },
-                    enabled = on,
-                    leadingContent = { GlyphBadge(icon, muted = !on) },
-                    trailingContent = { RowSwitch(shown, on) },
+                    leadingContent = { GlyphBadge(R.drawable.ic_sl_fullscreen) },
+                    supportingContent = { Text(if (ignores) "Navbar stays up" else "Navbar hides to a grip") },
+                    trailingContent = { RowSwitch(ignores) },
                     colors = ListItemDefaults.onCard(),
-                ) { Text(part.title) }
+                ) { Text("Ignore immersive") }
             }
+        }
+        if (on) {
+            Heading("Modules")
+            HeadingNote("Tap to arrange")
+            NavbarPreview()
+            NavbarFrame { revision++ }
         }
     }
 

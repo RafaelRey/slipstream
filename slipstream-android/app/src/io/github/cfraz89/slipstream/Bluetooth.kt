@@ -137,14 +137,12 @@ class Bluetooth(
     @Volatile private var recordUp = true
     /** The hold survives restarts. */
     private val holdPrefs = context.getSharedPreferences("pause", Context.MODE_PRIVATE)
-    /** The paused unit that last unlinked, held until [heldUntil], wall clock. */
-    @Volatile private var held: String? = holdPrefs.getString("held", null)
-    @Volatile private var heldUntil = holdPrefs.getLong("until", 0L)
+    /** The paused unit that last unlinked. */
+    @Volatile private var held: Hold? = holdPrefs.getString("held", null)?.let { Hold(it, holdPrefs.getLong("until", 0L)) }
 
-    private fun hold(address: String?, until: Long) {
-        held = address
-        heldUntil = until
-        holdPrefs.edit().putString("held", address).putLong("until", until).apply()
+    private fun hold(hold: Hold?) {
+        held = hold
+        holdPrefs.edit().putString("held", hold?.address).putLong("until", hold?.until ?: 0L).apply()
     }
 
     val paused get() = !recordUp
@@ -155,11 +153,8 @@ class Bluetooth(
         if (linked.any { !Devices.disabled(context, it.address) }) return null
         if (SystemClock.elapsedRealtime() - sightedAt < SIGHTING_MS) return null
         val now = System.currentTimeMillis()
-        held?.let {
-            // Projecting over WiFi, the unit drops its link; it relinks once Android Auto ends.
-            if (projecting) hold(it, now + HOLD_MS) else if (now >= heldUntil) hold(null, 0L)
-        }
-        val candidates = linked + listOfNotNull(held?.let(adapter::getRemoteDevice))
+        held?.let { val next = it.next(now, projecting, HOLD_MS); if (next != it) hold(next) }
+        val candidates = linked + listOfNotNull(held?.address?.let(adapter::getRemoteDevice))
         return candidates.firstOrNull {
             it.address != unpaused && (Devices.androidAuto(context, it.address) || advertisesAndroidAuto(it.uuids))
         }
@@ -576,7 +571,7 @@ class Bluetooth(
                     if (intent.action == BluetoothDevice.ACTION_ACL_DISCONNECTED) {
                         links.remove(it.address)
                         if (it.address == unpaused) unpaused = null
-                        if (it.address == pausedFor?.address) hold(it.address, System.currentTimeMillis() + HOLD_MS)
+                        if (it.address == pausedFor?.address) hold(Hold(it.address, System.currentTimeMillis() + HOLD_MS))
                     } else if (isTarget(it) || it.bluetoothClass?.deviceClass in CAR_CLASSES) {
                         links.add(it.address)
                         noteAndroidAuto(it)

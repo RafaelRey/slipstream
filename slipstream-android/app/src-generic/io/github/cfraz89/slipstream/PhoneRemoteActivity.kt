@@ -197,6 +197,11 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     private val main = Handler(Looper.getMainLooper())
     private val dim = RemoteDim(this) { connected && !preview }
     private val background = Executors.newSingleThreadExecutor()
+    /** Polls are slow; one waits behind the running one and the rest are dropped, so results stay fresh. */
+    private val polls = java.util.concurrent.ThreadPoolExecutor(
+        1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS, java.util.concurrent.ArrayBlockingQueue(1),
+        java.util.concurrent.ThreadPoolExecutor.DiscardPolicy(),
+    )
 
     private var rows by mutableStateOf(emptyList<List<RemoteControl>>())
     private var layout by mutableStateOf(RemoteLayout(emptyList()))
@@ -357,6 +362,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         ShortcutStore.listeners -= shortcutsChanged
         main.removeCallbacks(pollHeadUnit)
         background.shutdown()
+        polls.shutdown()
         super.onDestroy()
     }
 
@@ -429,8 +435,8 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     private val pollHeadUnit = object : Runnable {
         override fun run() {
             // A poll's reply can post the next after onDestroy.
-            if (background.isShutdown) return
-            background.execute {
+            if (polls.isShutdown) return
+            polls.execute {
                 val on = SlipstreamMode.isListening(this@PhoneRemoteActivity)
                 val found = SetupActions.steps(this@PhoneRemoteActivity)
                 // The list isn't settled until an automatic start has had its say.

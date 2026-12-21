@@ -437,12 +437,14 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
             // A poll's reply can post the next after onDestroy.
             if (polls.isShutdown) return
             polls.execute {
+                val startedAt = SystemClock.uptimeMillis()
                 val on = SlipstreamMode.isListening(this@PhoneRemoteActivity)
                 val found = SetupActions.steps(this@PhoneRemoteActivity)
                 // The list isn't settled until an automatic start has had its say.
                 val settled = !ServerStarter.starting
                 val units = listenedFor()
                 val newer = if (preview) null else Updates.available(this@PhoneRemoteActivity)
+                Log.d("slipstream", "Setup poll: ${found.map { it.issue }} in ${SystemClock.uptimeMillis() - startedAt}ms")
                 main.post {
                     listening = on
                     issues = found

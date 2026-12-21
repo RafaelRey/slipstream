@@ -35,10 +35,9 @@ enum class SetupIssue(val text: String) {
             val served = Shell.available()
             // The server starts through wireless debugging, in Developer options.
             if (!served) {
-                val debugging = ServerStarter.wirelessDebugging(context)
                 val paired = ServerStarter.paired(context)
                 // Debugging that's off isn't an issue where Slipstream can turn it on.
-                val ready = debugging || ServerStarter.canWriteSettings(context)
+                val ready = ServerStarter.canWriteSettings(context) || ServerStarter.wirelessDebugging(context, fresh = false)
                 issues += when {
                     paired && ready -> SERVER_STOPPED
                     paired -> WIRELESS_DEBUGGING

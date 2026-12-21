@@ -136,13 +136,13 @@ class Bluetooth(
     @Volatile private var sightedAt = 0L
     @Volatile private var recordUp = true
     /** The hold survives restarts. */
-    private val holdPrefs = context.getSharedPreferences("pause", Context.MODE_PRIVATE)
+    private val holds = HoldStore(context.getSharedPreferences("pause", Context.MODE_PRIVATE))
     /** The paused unit that last unlinked. */
-    @Volatile private var held: Hold? = holdPrefs.getString("held", null)?.let { Hold(it, holdPrefs.getLong("until", 0L)) }
+    @Volatile private var held: Hold? = holds.read()
 
     private fun hold(hold: Hold?) {
         held = hold
-        holdPrefs.edit().putString("held", hold?.address).putLong("until", hold?.until ?: 0L).apply()
+        holds.write(hold)
     }
 
     val paused get() = !recordUp

@@ -539,13 +539,15 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         val target = resolve(component) ?: return
         // An existing task on the phone would take the launch there.
         ComponentName.unflattenFromString(target)?.let { moveOver(it.packageName, id) }
-        // Home is raised like an app: a VirtualDevice display refuses relaunching it in freeform.
-        val homeTask = if (target == home && extras.isEmpty()) task(id) { it.baseActivity?.flattenToString() == home } else null
-        if (homeTask == null || !raise(homeTask)) {
+        if (target == home && extras.isEmpty() && raiseHome(id)) {
+            // Docked apps not yet running.
+            undocked = emptyMap()
+            docks.keys.reversed().filter { dockTask(id, it) == null }.forEach(::open)
+        } else {
             val out = run("am", "start", "--display", id.toString(), "-n", target, *extras)
             if ("Error" in out || "Warning" in out) Log.w(TAG, "Launching $target: ${out.trim()}")
+            if (target == home && extras.isEmpty()) openDocked()
         }
-        if (target == home && extras.isEmpty()) openDocked()
         // Home on top takes focus without waiting for the next fit.
         if (appBounds != null) repeater.execute(::fitTasks)
     }
@@ -662,14 +664,26 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         null
     }
 
-    /** Whether [task] came to the top. */
-    private fun raise(task: RootTaskInfo): Boolean = try {
+    /** Whether [tasks] came to the top, the last uppermost, in one transaction. */
+    private fun raise(vararg tasks: RootTaskInfo): Boolean = try {
         ActivityTaskManager.getService().getWindowOrganizerController()
-            .applyTransaction(WindowContainerTransaction.new().apply { reorder(task.token, true) })
+            .applyTransaction(WindowContainerTransaction.new().apply { tasks.forEach { reorder(it.token, true) } })
         true
     } catch (e: RuntimeException) {
-        Log.w(TAG, "Couldn't raise ${task.baseActivity}", e)
+        Log.w(TAG, "Couldn't raise ${tasks.map { it.baseActivity }}", e)
         false
+    }
+
+    /** Home with the running docked apps over it, raised in one transaction. */
+    private fun raiseHome(id: Int): Boolean {
+        val homeTask = task(id) { it.baseActivity?.flattenToString() == home } ?: return false
+        val docked = docks.keys.reversed().mapNotNull { dockTask(id, it) }
+        return raise(homeTask, *docked.toTypedArray())
+    }
+
+    private fun dockTask(id: Int, dock: String): RootTaskInfo? {
+        val app = resolve(dock)?.let(ComponentName::unflattenFromString)?.packageName ?: return null
+        return task(id) { it.baseActivity?.packageName == app && it.baseActivity?.flattenToString() != home }
     }
 
     /** Raises the app's task here if it has one: a VirtualDevice display refuses relaunching it in freeform. */

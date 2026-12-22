@@ -61,7 +61,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -136,21 +135,7 @@ class HomeActivity : ComponentActivity() {
         const val STATE_DRAWER = "drawer"
         const val WEATHER_REFRESH_MS = 15 * 60 * 1000L
         const val PARTS_REFRESH_MS = 2_000L
-        /** The overview puts its modules in a row from this wide, while shorter than [OVERVIEW_ROW_MAX_HEIGHT]. */
-        val OVERVIEW_ROW_WIDTH = 480.dp
-        val OVERVIEW_ROW_MAX_HEIGHT = 200.dp
-        /** Narrower, its weather goes under the clock. */
-        val OVERVIEW_STACK_WIDTH = 280.dp
-        /** It's at full size from this wide and tall, scaling down to [MIN_SCALE] below. */
-        val OVERVIEW_FULL_WIDTH = 360.dp
-        val OVERVIEW_FULL_HEIGHT = 220.dp
-        /** The least widgets scale to. */
         const val MIN_SCALE = 0.55f
-        /** A caption line, at full size. */
-        val OVERVIEW_LINE = 22.dp
-        val OVERVIEW_MEDIA_HEIGHT = 52.dp
-        /** The smallest the time or temperature is shown. */
-        val OVERVIEW_MIN_TEXT = 24.dp
         /** Of a line's height, its text. */
         const val FIT = 0.85f
         /** Shorter, notifications scroll across. */
@@ -753,68 +738,45 @@ class HomeActivity : ComponentActivity() {
         }
     }
 
-    /** Clock, weather and media in a row when wide and short, else media under the rest; shrinking, then shedding parts. */
     @Composable
     private fun Overview(modifier: Modifier) {
+        val visible = HomePart.entries.filter { part ->
+            part in parts && when (part) {
+                HomePart.CLOCK -> true
+                HomePart.WEATHER -> weather is Loadable.Loaded
+                HomePart.MEDIA -> nowPlaying.track != null
+            }
+        }
+        if (visible.isEmpty()) return
         BoxWithConstraints(modifier.clipToBounds()) {
-            val scale = minOf(maxWidth / OVERVIEW_FULL_WIDTH, maxHeight / OVERVIEW_FULL_HEIGHT).coerceIn(MIN_SCALE, 1f)
-            val pad = dimensionResource(R.dimen.status_padding) * scale
-            val gap = dimensionResource(R.dimen.status_icon_gap) * scale
-            val w = maxWidth - pad * 2
-            val h = maxHeight - pad * 2
-            val full = dimensionResource(R.dimen.status_clock_height) * scale
-            val line = OVERVIEW_LINE * scale
-            val clock = HomePart.CLOCK in parts
-            val media = HomePart.MEDIA in parts && nowPlaying.track != null
-            var showWeather = HomePart.WEATHER in parts && weather is Loadable.Loaded
-            Box(Modifier.fillMaxSize().padding(pad)) {
-                if (w >= OVERVIEW_ROW_WIDTH && h < OVERVIEW_ROW_MAX_HEIGHT) {
-                    val details = h >= full + line
-                    val height = minOf(full, h - if (details) line else 0.dp)
-                    // Spare width split evenly between the modules, each at least [pad] apart.
+            val pad = minOf(dimensionResource(R.dimen.status_padding), minOf(maxWidth, maxHeight) * 0.08f)
+            val gap = dimensionResource(R.dimen.status_icon_gap)
+            val clock = dimensionResource(R.dimen.status_clock_height)
+            val layout = overviewLayout(
+                visible, (maxWidth - pad * 2).value, (maxHeight - pad * 2).value,
+                clock.value, dimensionResource(R.dimen.playing_button_size).value, gap.value,
+            )
+            val scale = layout.scale
+            // Enlarging the controls must leave room for the skip buttons.
+            val mediaScale = minOf(scale, maxOf(1f, (maxWidth - pad * 2).value / HomePart.MEDIA.overviewWidth))
+            Column(Modifier.fillMaxSize().padding(pad), verticalArrangement = Arrangement.SpaceEvenly) {
+                layout.rows.forEach { row ->
                     Row(
-                        Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(gap * scale),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val apart = Modifier.padding(start = pad)
-                        if (clock) Clock(Modifier.width(IntrinsicSize.Max), height, details, scale, fitWidth = false)
-                        if (showWeather) Box(if (clock) apart else Modifier) { Weather(Alignment.Start, height, details, scale) }
-                        if (media) {
-                            NowPlayingRow(
-                                nowPlaying,
-                                Modifier.weight(1f, fill = false).then(if (clock || showWeather) apart else Modifier),
-                                scale,
-                                fill = false,
-                            )
+                        row.forEach { part ->
+                            val cell = Modifier.weight(part.overviewWidth)
+                            when (part) {
+                                HomePart.CLOCK -> Clock(cell, clock * scale, layout.captions, scale, Alignment.CenterHorizontally)
+                                HomePart.WEATHER -> Box(cell, contentAlignment = Alignment.Center) {
+                                    Weather(Alignment.CenterHorizontally, clock * scale, layout.captions, scale)
+                                }
+                                HomePart.MEDIA -> NowPlayingRow(nowPlaying, cell, mediaScale)
+                            }
                         }
                     }
-                    return@Box
-                }
-                val avail = h - if (media) OVERVIEW_MEDIA_HEIGHT * scale + gap else 0.dp
-                // Side by side unless too narrow; stacked, they need twice the height.
-                var stacked = clock && showWeather && w < OVERVIEW_STACK_WIDTH
-                if (stacked && (avail - gap) / 2 < OVERVIEW_MIN_TEXT) {
-                    showWeather = false
-                    stacked = false
-                }
-                val rows = if (stacked) 2 else 1
-                val details = (avail - gap * (rows - 1)) / rows >= OVERVIEW_MIN_TEXT + line
-                val height = minOf(full, (avail - gap * (rows - 1)) / rows - if (details) line else 0.dp)
-                val status = (clock || showWeather) && height >= OVERVIEW_MIN_TEXT
-                Column(Modifier.fillMaxSize()) {
-                    if (status && stacked) {
-                        Clock(Modifier.fillMaxWidth(), height, details, scale)
-                        Spacer(Modifier.height(gap))
-                        Weather(Alignment.Start, height, details, scale)
-                    } else if (status) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (clock) Clock(Modifier.weight(1f), height, details, scale) else Spacer(Modifier.weight(1f))
-                            if (showWeather) Weather(Alignment.End, height, details, scale)
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (media) NowPlayingRow(nowPlaying, Modifier.fillMaxWidth(), scale)
                 }
             }
         }
@@ -1000,8 +962,7 @@ class HomeActivity : ComponentActivity() {
         height: Dp = dimensionResource(R.dimen.status_clock_height),
         date: Boolean = true,
         scale: Float = 1f,
-        /** Shrinks to fit the width; else as wide as the text, which auto-sizing never is. */
-        fitWidth: Boolean = true,
+        alignment: Alignment.Horizontal = Alignment.Start,
     ) {
         val now = rememberMinute()
         val context = LocalContext.current
@@ -1015,14 +976,14 @@ class HomeActivity : ComponentActivity() {
         val day = SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, "EEEEdMMMM"), locale)
             .format(Date(now))
         // The full size where there's room, down to fit [height].
-        val max = minOf(sp(R.dimen.status_clock_max).value, with(LocalDensity.current) { (height * FIT).toSp().value })
+        val max = minOf(sp(R.dimen.status_clock_max).value * scale, with(LocalDensity.current) { (height * FIT).toSp().value })
         val min = minOf(sp(R.dimen.status_clock_min).value, max)
-        Column(modifier) {
+        Column(modifier, horizontalAlignment = alignment) {
             BasicText(
                 time,
                 style = hudText(max.sp, FontWeight.SemiBold),
                 maxLines = 1,
-                autoSize = if (fitWidth) TextAutoSize.StepBased(min.sp, max.sp) else null,
+                autoSize = TextAutoSize.StepBased(min.sp, max.sp),
                 modifier = Modifier
                     .height(height)
                     .wrapContentHeight(Alignment.CenterVertically),
@@ -1047,7 +1008,7 @@ class HomeActivity : ComponentActivity() {
         captionScale: Float = 1f,
     ) {
         val locale = Locale.getDefault()
-        val scale = (height / dimensionResource(R.dimen.status_clock_height)).coerceAtMost(1f)
+        val scale = height / dimensionResource(R.dimen.status_clock_height)
         Column(horizontalAlignment = alignment) {
             weather.getOrNull()?.let { now ->
                 Row(

@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -173,7 +174,7 @@ object BarWindow {
                     Rect(it.rect).apply { offset(-view.left, -view.top) }, Navbar.corner(it.thickness),
                     Color(Navbar.BACKGROUND).copy(alpha = TINT).toArgb(), strip, shown.flat, shown.solid,
                     grip = grip, collapsed = shown.collapsed,
-                ) { shown.NavbarPanel() }
+                ) { shown.NavbarPanel(it) }
             },
         )
         val bars = HomeBars.Bars(
@@ -187,7 +188,7 @@ object BarWindow {
             apps, ComponentName(context, HomeActivity::class.java).flattenToString(),
             docked.map { it.rect }, docked.map { it.app!! }, strip, immersive,
         )
-        val swipe = grip?.let { edgeSwipe(context, Rect(it).apply { offset(view.left, view.top) }, Rect(view), shown) }
+        val swipe = grip?.let { edgeSwipe(context, it, whole, shown) }
         edge = swipe
         return Runnable {
             if (edge === swipe) edge = null
@@ -309,17 +310,18 @@ object BarWindow {
 
         /** The navbar alone, filling its window, or its grip. */
         @Composable
-        fun NavbarPanel() {
+        fun NavbarPanel(showGrip: Boolean = false) {
             val ripple = RippleConfiguration(Color(Navbar.FOREGROUND), RippleAlpha(0.3f, 0.2f, 0.15f, 0.3f))
             CompositionLocalProvider(LocalRippleConfiguration provides ripple) {
                 bar?.let {
-                    if (collapsed.value) {
+                    if (showGrip) {
                         Grip(it)
                     } else {
                         // Faded while a pane has the keys.
                         val entered = !preview && (HomeBars.focus as? HomeBars.Focus.Pane)?.entered == true
                         val alpha by animateFloatAsState(if (entered) DIMMED else 1f, label = "dimmed")
-                        Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }) { NavbarContent(it) }
+                        val size = Modifier.requiredSize(it.rect.width().toFloat().dp(), it.rect.height().toFloat().dp())
+                        Box(size.graphicsLayer { this.alpha = alpha }) { NavbarContent(it) }
                     }
                 }
             }
@@ -328,7 +330,13 @@ object BarWindow {
         /** A pill across the strip, which shows the bar for [REVEAL_MS] when touched anywhere. */
         @Composable
         private fun Grip(bar: Navbar.Bar) {
-            Box(Modifier.fillMaxSize().clickable { reveal() }, contentAlignment = Alignment.Center) {
+            // Give the d-pad a target while the expanded buttons are out of composition.
+            val focus = when {
+                Navbar.Part.BUTTONS in state.modules -> homeButton()
+                Navbar.Part.TASKBAR in state.modules -> state.apps.firstOrNull()?.let { HomeBars.Focus.Entry(it) }
+                else -> null
+            }
+            Box(Modifier.fillMaxSize().target(bar, focus).clickable { reveal() }, contentAlignment = Alignment.Center) {
                 val long = (bar.thickness * GRIP_LENGTH).dp()
                 val thin = (bar.thickness * GRIP_THICKNESS).dp()
                 Box(
@@ -439,6 +447,8 @@ object BarWindow {
             return (h * if (bar.vertical) STACKED_STATUS_END else STATUS_END).dp()
         }
 
+        private fun homeButton() = if (state.covered.value) HomeBars.Focus.Home else HomeBars.Focus.Apps
+
         /** One module as the bar draws it; a flexible one fills [modifier]. */
         @Composable
         fun Module(bar: Navbar.Bar, part: Navbar.Part, modifier: Modifier = Modifier) {
@@ -451,11 +461,12 @@ object BarWindow {
                     val buttons: @Composable () -> Unit = {
                         Button(bar, h, R.drawable.ic_sl_nav_back, "Back", focus = HomeBars.Focus.Back) { Variant.key(settings, Navbar.KEYCODE_BACK) }
                         // On home, its docked apps included, it opens the app drawer.
-                        val home = !state.covered.value
+                        val focus = homeButton()
+                        val home = focus == HomeBars.Focus.Apps
                         val drawer = home && HomeBars.drawerOpen
                         Button(
                             bar, h, if (home) R.drawable.ic_sl_apps else R.drawable.ic_sl_nav_home, if (home) "Apps" else "Home", drawer,
-                            if (home) HomeBars.Focus.Apps else HomeBars.Focus.Home,
+                            focus,
                         ) {
                             if (home) Variant.allApps() else Variant.goHome(settings)
                         }

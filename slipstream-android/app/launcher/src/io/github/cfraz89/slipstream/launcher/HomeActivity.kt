@@ -40,6 +40,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material3.MotionScheme
+import androidx.compose.runtime.SideEffect
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -421,7 +424,8 @@ class HomeActivity : ComponentActivity() {
      */
     private fun floating(panel: HomeBars.Panel, blur: Int, animation: Int? = null, overlay: Boolean = false) = ComponentDialog(this, R.style.SlipstreamTheme_Panel).apply {
         // Padded to keep the content on [panel.rect] as the window grows to [panel.flat].
-        val frame = FrameLayout(context).apply { addView(ComposeView(context).apply { setContent { panel.content() } }) }
+        val content = ComposeView(context)
+        val frame = FrameLayout(context).apply { addView(content) }
         setContentView(frame)
         val background = GradientDrawable()
         setUpPanel(overlay, blur, background)
@@ -432,29 +436,19 @@ class HomeActivity : ComponentActivity() {
         // How far to [flat], and to opaque.
         var shape = if (panel.flattened.value) 1f else 0f
         var fill = if (panel.opaque.value) 1f else 0f
+        var collapse = if (panel.collapsed.value) 1f else 0f
         fun place() {
-            val grip = panel.grip?.takeIf { panel.collapsed.value }
-            if (grip != null) {
-                background.cornerRadius = 0f
-                background.setColor(panel.tint or (0xff shl 24))
-                frame.setPadding(0, 0, 0, 0)
-                window?.attributes = window?.attributes?.apply {
-                    x = grip.left
-                    y = grip.top
-                    width = grip.width()
-                    height = grip.height()
-                }
-                return
-            }
-            val r = if (flat == null) panel.rect else Rect(
-                lerp(panel.rect.left, flat.left, shape), lerp(panel.rect.top, flat.top, shape),
-                lerp(panel.rect.right, flat.right, shape), lerp(panel.rect.bottom, flat.bottom, shape),
-            )
-            background.cornerRadius = panel.corner * (1 - shape)
+            val expanded = if (flat == null) panel.rect else interpolate(panel.rect, flat, shape)
+            val r = panel.grip?.let { interpolate(expanded, it, collapse) } ?: expanded
+            background.cornerRadius = panel.corner * (1 - shape) * (1 - collapse)
             // Flattened over an app, it's as dark as on home's darkened wallpaper.
-            val alpha = lerp(lerp(tintAlpha, COVERED_ALPHA, shape), 255, fill)
+            val alpha = lerp(lerp(tintAlpha, COVERED_ALPHA, shape), 255, maxOf(fill, collapse))
             background.setColor((panel.tint and 0xffffff) or (alpha shl 24))
-            frame.setPadding(panel.rect.left - r.left, panel.rect.top - r.top, r.right - panel.rect.right, r.bottom - panel.rect.bottom)
+            val inset = 1f - collapse
+            frame.setPadding(
+                ((panel.rect.left - expanded.left) * inset).roundToInt(), ((panel.rect.top - expanded.top) * inset).roundToInt(),
+                ((expanded.right - panel.rect.right) * inset).roundToInt(), ((expanded.bottom - panel.rect.bottom) * inset).roundToInt(),
+            )
             window?.attributes = window?.attributes?.apply {
                 x = r.left
                 y = r.top
@@ -468,15 +462,31 @@ class HomeActivity : ComponentActivity() {
         } catch (e: WindowManager.InvalidDisplayException) {
             android.util.Log.w("slipstream", "Panel's display is gone", e)
         }
+        content.setContent {
+            if (panel.grip == null) {
+                panel.content(false)
+            } else {
+                val motion = remember { MotionScheme.expressive() }
+                val progress by animateFloatAsState(
+                    if (panel.collapsed.value) 1f else 0f, motion.fastSpatialSpec(), label = "navbar collapse",
+                )
+                val fraction = progress.coerceIn(0f, 1f)
+                SideEffect {
+                    if (fraction != collapse) {
+                        collapse = fraction
+                        frame.alpha = kotlin.math.abs(2f * fraction - 1f)
+                        place()
+                    }
+                }
+                panel.content(fraction >= 0.5f)
+            }
+        }
         place()
         if (!panel.hidden.value) showIfDisplayed()
         var animator: ValueAnimator? = null
         val job = lifecycleScope.launch {
             launch {
                 snapshotFlow { panel.hidden.value }.collect { if (it) hide() else showIfDisplayed() }
-            }
-            if (panel.grip != null) launch {
-                snapshotFlow { panel.collapsed.value }.collect { place() }
             }
             if (flat != null) snapshotFlow { panel.flattened.value to panel.opaque.value }.collect { (flattened, opaque) ->
                 animator?.cancel()
@@ -525,6 +535,11 @@ class HomeActivity : ComponentActivity() {
             setGravity(Gravity.TOP or Gravity.START)
         }
     }
+
+    private fun interpolate(from: Rect, to: Rect, fraction: Float) = Rect(
+        lerp(from.left, to.left, fraction), lerp(from.top, to.top, fraction),
+        lerp(from.right, to.right, fraction), lerp(from.bottom, to.bottom, fraction),
+    )
 
     private fun lerp(from: Int, to: Int, f: Float) = from + ((to - from) * f).roundToInt()
 

@@ -1,5 +1,6 @@
 package io.github.cfraz89.slipstream
 
+import android.app.Activity
 import android.bluetooth.BluetoothSocket
 import android.graphics.Rect
 import android.content.Context
@@ -48,6 +49,8 @@ class Session(
     private var opened: Video? = null
     private var layout: Navbar.Layout? = null
     private var stream: ScreenStream? = null
+    private var audioCapture: AudioPlaybackCapture? = null
+    @Volatile private var audioCaptureRequested = false
     @Volatile private var touch: Touch? = null
     @Volatile private var headUnit: HeadUnit? = null
     /** Video started at some point. */
@@ -135,6 +138,52 @@ class Session(
                 }
             })
         }
+    }
+
+    override fun startAudio(sampleRate: Int, channels: Int) {
+        audioCaptureRequested = true
+        handler.post { status("Allow media audio capture") }
+        PhoneRemoteActivity.requestAudioCapture { resultCode, resultData ->
+            if (handle == 0L || !audioCaptureRequested) return@requestAudioCapture
+            if (resultCode != Activity.RESULT_OK || resultData == null) {
+                Native.audioCaptureReady(handle, false, "Media audio capture was not approved")
+                return@requestAudioCapture
+            }
+            if (!handler.post {
+                    if (handle == 0L) return@post
+                    val service = context as? SlipstreamService
+                    service?.promoteAudioCapture(true)
+                    val capture = AudioPlaybackCapture(context, handle, sampleRate, channels) {
+                        audioCaptureRequested = false
+                        handler.post { service?.promoteAudioCapture(false) }
+                    }
+                    val error = capture.start(resultCode, resultData)
+                    if (error == null) {
+                        audioCapture = capture
+                        Native.audioCaptureReady(handle, true, null)
+                    } else {
+                        capture.stop()
+                        service?.promoteAudioCapture(false)
+                        Native.audioCaptureReady(handle, false, error)
+                    }
+                }
+            ) {
+                Native.audioCaptureReady(handle, false, "Session handler is no longer available")
+            }
+        }
+    }
+
+    override fun stopAudio() {
+        audioCaptureRequested = false
+        PhoneRemoteActivity.cancelAudioCapture()
+        if (!handler.post(::stopAudioCapture)) stopAudioCapture()
+    }
+
+    private fun stopAudioCapture() {
+        audioCaptureRequested = false
+        audioCapture?.stop()
+        audioCapture = null
+        (context as? SlipstreamService)?.promoteAudioCapture(false)
     }
 
     override fun startVideo(
@@ -289,6 +338,7 @@ class Session(
         streaming(false)
         status("Session ended")
         val cleanup = Runnable {
+            stopAudioCapture()
             if (current === this) current = null
             handler.removeCallbacks(still)
             video = null

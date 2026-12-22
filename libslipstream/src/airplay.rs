@@ -1,6 +1,6 @@
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use bytes::BytesMut;
@@ -10,20 +10,24 @@ use catplay_carplay::carplay_tx::{
     AirPlayTransmitter, AirPlayTransmitterBootstrap, AirPlayTransmitterProxy,
     AirPlayTransmitterProxyRef,
 };
+use catplay_carplay::audio::{AudioRecorder, AudioSinkBox};
 use catplay_carplay::common::AirPlayFeature;
 use catplay_carplay::modes::{
     EntityEnum, Resource, ResourceConstraint, ResourceController, ResourceID,
     ResourceTransferPriority,
 };
-use catplay_carplay::msg::{Command, SiriAction};
-use catplay_carplay::rtsp_frame::HttpStatus;
+use catplay_carplay::msg::{
+    AudioFormat, AudioFormatStruct, AudioLatency, AudioType, Command, SiriAction, StreamType,
+};
+use catplay_carplay::rtsp_frame::{HttpStatus, RtspResult};
 use catplay_carplay::screen::tx::{ScreenTransmitError, ScreenTransmitSink};
 use catplay_carplay::video::{
     AvccConfig, AvccConfigExtended, EncodedVideoFrame, NalChunk, Pts, VideoView,
 };
 use catplay_hap::{HomekitStorageFile, HomekitStorageRef};
 use eyre::{eyre, Result};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Mutex as AsyncMutex};
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -76,8 +80,57 @@ pub struct AirPlayConnection {
     pub max_fps: u32,
     pub view: Option<VideoView>,
     pub hevc_expected: bool,
+    pub media_audio: Option<MediaAudioConfig>,
     /// None when the panel declares no physical width.
     pub dpi: Option<f32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MediaAudioConfig {
+    pub stream_type: StreamType,
+    pub audio_format: AudioFormat,
+    pub audio_type: AudioType,
+    pub sample_rate: u32,
+    pub channels: u8,
+    pub latency: Duration,
+}
+
+fn media_audio_config(
+    formats: &[AudioFormatStruct],
+    latencies: &[AudioLatency],
+) -> Option<MediaAudioConfig> {
+    let stream_type = StreamType::MainHighAudio;
+    let audio_type = AudioType::Media;
+    let output_formats = formats
+        .iter()
+        .filter(|f| f.stream_type == stream_type && f.audio_type == Some(audio_type))
+        .filter_map(|f| f.audio_output_formats)
+        .fold(AudioFormat::empty(), |all, supported| all | supported);
+
+    let (audio_format, sample_rate, channels) = [
+        (AudioFormat::AAC_LC_44100_STEREO, 44_100, 2),
+        (AudioFormat::AAC_LC_48000_STEREO, 48_000, 2),
+        (AudioFormat::PCM_44100_STEREO, 44_100, 2),
+        (AudioFormat::PCM_48000_STEREO, 48_000, 2),
+    ]
+    .into_iter()
+    .find(|(format, _, _)| output_formats.contains(*format))?;
+
+    let latency = latencies
+        .iter()
+        .find(|l| l.stream_type == Some(stream_type) && l.audio_type == Some(audio_type))
+        .and_then(|l| l.output_latency_micros)
+        .map(Duration::from_micros)
+        .unwrap_or(Duration::from_millis(100));
+
+    Some(MediaAudioConfig {
+        stream_type,
+        audio_format,
+        audio_type,
+        sample_rate,
+        channels,
+        latency,
+    })
 }
 
 /// Unset, each connection gets a throwaway identity.
@@ -143,6 +196,18 @@ pub async fn connect_airplay(
     }
 
     let info = tx.info_cached();
+    let media_audio = media_audio_config(&info.audio_formats, &info.audio_latencies);
+    match media_audio {
+        Some(config) => tracing::info!(
+            stream_type = ?config.stream_type,
+            audio_format = ?config.audio_format,
+            sample_rate = config.sample_rate,
+            channels = config.channels,
+            ?config.latency,
+            "Accessory media audio format"
+        ),
+        None => tracing::info!("Accessory declares no supported media audio output format"),
+    }
     let disp = info
         .displays
         .first()
@@ -206,6 +271,7 @@ pub async fn connect_airplay(
         max_fps,
         view,
         hevc_expected,
+        media_audio,
         dpi,
     })
 }
@@ -243,6 +309,8 @@ pub async fn run_video_stream(
     conn: AirPlayConnection,
     codec: VideoCodec,
     mut video_rx: mpsc::Receiver<EncodedFrame>,
+    audio_rx: Option<mpsc::Receiver<Vec<i16>>>,
+    audio_setup_tx: Option<mpsc::UnboundedSender<Result<(), String>>>,
     touch_tx: mpsc::Sender<TouchEvent>,
     key_tx: Option<mpsc::Sender<crate::hid::KeyEvent>>,
     keyframe_tx: mpsc::Sender<()>,
@@ -255,6 +323,7 @@ pub async fn run_video_stream(
         max_fps,
         view,
         hevc_expected: _,
+        media_audio,
         dpi: _,
     } = conn;
 
@@ -287,6 +356,44 @@ pub async fn run_video_stream(
 
     // Units give up if SETUP doesn't follow promptly.
     let mut screen_guard = tx.setup_screen(latency).await?;
+
+    let _audio_guard = match (media_audio, audio_rx) {
+        (Some(audio), Some(audio_rx)) => match tx.setup_audio(
+            audio.latency,
+            audio.stream_type,
+            audio.audio_format,
+            audio.audio_type,
+            None,
+            Box::new(MediaPcmRecorder::new(audio_rx)),
+        ).await {
+            Ok(guard) => {
+                if let Some(tx) = &audio_setup_tx {
+                    let _ = tx.send(Ok(()));
+                }
+                tracing::info!(
+                    stream_type = ?audio.stream_type,
+                    audio_format = ?audio.audio_format,
+                    "CarPlay media audio stream ready"
+                );
+                Some(guard)
+            }
+            Err(e) => {
+                if let Some(tx) = &audio_setup_tx {
+                    let _ = tx.send(Err(format!("{e:?}")));
+                }
+                tracing::warn!(
+                    ?e,
+                    "CarPlay media audio setup failed; continuing with video"
+                );
+                None
+            }
+        },
+        (Some(_), None) => {
+            tracing::info!("No media capture source; continuing with video");
+            None
+        }
+        (None, _) => None,
+    };
 
     let first_frame = wait_for_first_keyframe(&mut video_rx, &keyframe_tx).await?;
 
@@ -405,6 +512,74 @@ pub async fn run_video_stream(
 
     tracing::info!("Video stream ended");
     Ok(())
+}
+
+struct MediaPcmRecorder {
+    rx: Arc<AsyncMutex<mpsc::Receiver<Vec<i16>>>>,
+    sink: Arc<Mutex<Option<AudioSinkBox<i16>>>>,
+    task: Option<JoinHandle<()>>,
+    cancel: Option<CancellationToken>,
+}
+
+impl MediaPcmRecorder {
+    fn new(rx: mpsc::Receiver<Vec<i16>>) -> Self {
+        Self {
+            rx: Arc::new(AsyncMutex::new(rx)),
+            sink: Arc::new(Mutex::new(None)),
+            task: None,
+            cancel: None,
+        }
+    }
+}
+
+impl AudioRecorder for MediaPcmRecorder {
+    type Sample = i16;
+
+    fn init(&mut self, sink: AudioSinkBox<Self::Sample>) -> RtspResult<()> {
+        *self.sink.lock().unwrap() = Some(sink);
+        Ok(())
+    }
+
+    fn start(&mut self) {
+        if self.task.as_ref().is_some_and(|task| !task.is_finished()) {
+            return;
+        }
+
+        let rx = self.rx.clone();
+        let sink = self.sink.clone();
+        let cancel = CancellationToken::new();
+        let task_cancel = cancel.clone();
+        self.task = Some(tokio::spawn(async move {
+            loop {
+                let samples = tokio::select! {
+                    () = task_cancel.cancelled() => break,
+                    samples = async { rx.lock().await.recv().await } => samples,
+                };
+                let Some(samples) = samples else {
+                    break;
+                };
+                if let Some(sink) = sink.lock().unwrap().as_mut() {
+                    sink.write(&samples);
+                }
+            }
+        }));
+        self.cancel = Some(cancel);
+    }
+
+    fn stop(&mut self, _drain: bool) {
+        if let Some(cancel) = self.cancel.take() {
+            cancel.cancel();
+        }
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+}
+
+impl Drop for MediaPcmRecorder {
+    fn drop(&mut self) {
+        self.stop(false);
+    }
 }
 
 const FIRST_KEYFRAME_TIMEOUT: Duration = Duration::from_secs(10);
@@ -687,6 +862,124 @@ fn abort_on_drop(handle: tokio::task::JoinHandle<()>) -> impl Drop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use catplay_carplay::audio::AudioSink;
+
+    struct PcmSink(Option<tokio::sync::oneshot::Sender<Vec<i16>>>);
+
+    impl AudioSink for PcmSink {
+        type Sample = i16;
+
+        fn writable(&mut self) -> usize {
+            usize::MAX
+        }
+
+        fn write(&mut self, samples: &[i16]) {
+            if let Some(tx) = self.0.take() {
+                let _ = tx.send(samples.to_vec());
+            }
+        }
+    }
+
+    fn media_format(
+        stream_type: StreamType,
+        audio_type: AudioType,
+        input: Option<AudioFormat>,
+        output: Option<AudioFormat>,
+    ) -> AudioFormatStruct {
+        AudioFormatStruct {
+            audio_input_formats: input,
+            audio_output_formats: output,
+            stream_type,
+            audio_type: Some(audio_type),
+        }
+    }
+
+    #[test]
+    fn selects_advertised_media_output_and_latency() {
+        let selected = media_audio_config(
+            &[
+                media_format(
+                    StreamType::MainHighAudio,
+                    AudioType::Media,
+                    None,
+                    Some(AudioFormat::AAC_LC_44100_STEREO),
+                ),
+                media_format(
+                    StreamType::MainAudio,
+                    AudioType::Media,
+                    None,
+                    Some(AudioFormat::AAC_LC_48000_STEREO),
+                ),
+            ],
+            &[AudioLatency {
+                stream_type: Some(StreamType::MainHighAudio),
+                audio_type: Some(AudioType::Media),
+                sr: None,
+                ss: None,
+                ch: None,
+                input_latency_micros: None,
+                output_latency_micros: Some(35_000),
+            }],
+        )
+        .expect("media output");
+
+        assert_eq!(selected.stream_type, StreamType::MainHighAudio);
+        assert_eq!(selected.audio_format, AudioFormat::AAC_LC_44100_STEREO);
+        assert_eq!(selected.sample_rate, 44_100);
+        assert_eq!(selected.channels, 2);
+        assert_eq!(selected.latency, Duration::from_millis(35));
+    }
+
+    #[test]
+    fn ignores_input_only_media_formats() {
+        assert!(
+            media_audio_config(
+                &[media_format(
+                    StreamType::MainHighAudio,
+                    AudioType::Media,
+                    Some(AudioFormat::AAC_LC_44100_STEREO),
+                    None,
+                )],
+                &[],
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn falls_back_to_advertised_pcm_and_default_latency() {
+        let selected = media_audio_config(
+            &[media_format(
+                StreamType::MainHighAudio,
+                AudioType::Media,
+                None,
+                Some(AudioFormat::PCM_48000_STEREO),
+            )],
+            &[],
+        )
+        .expect("PCM media output");
+
+        assert_eq!(selected.audio_format, AudioFormat::PCM_48000_STEREO);
+        assert_eq!(selected.sample_rate, 48_000);
+        assert_eq!(selected.latency, Duration::from_millis(100));
+    }
+
+    #[tokio::test]
+    async fn pcm_recorder_delivers_captured_samples_to_catplay() {
+        let (input_tx, input_rx) = mpsc::channel(1);
+        let (samples_tx, samples_rx) = tokio::sync::oneshot::channel();
+        let mut recorder = MediaPcmRecorder::new(input_rx);
+        recorder.init(Box::new(PcmSink(Some(samples_tx)))).unwrap();
+        recorder.start();
+        input_tx.send(vec![11, -7, 24]).await.unwrap();
+
+        let samples = tokio::time::timeout(Duration::from_secs(1), samples_rx)
+            .await
+            .expect("PCM was forwarded")
+            .expect("sink remained open");
+        assert_eq!(samples, [11, -7, 24]);
+        recorder.stop(false);
+    }
 
     #[test]
     fn hevc_follows_the_accessory_not_the_default() {

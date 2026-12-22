@@ -11,10 +11,10 @@ use std::os::fd::FromRawFd;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use jni::objects::{GlobalRef, JByteBuffer, JClass, JObject, JString, JValue};
+use jni::objects::{GlobalRef, JByteBuffer, JClass, JObject, JShortArray, JString, JValue};
 use jni::sys::{jboolean, jint, jlong};
 use jni::{JNIEnv, JavaVM};
-use libslipstream::airplay::VideoCodec;
+use libslipstream::airplay::{MediaAudioConfig, VideoCodec};
 use libslipstream::carplay_init::{DeviceIdentity, TouchEvent, TouchEventType, WifiCredentials};
 
 use crate::session::{JoinedWifi, Platform, SessionCtl, SessionParams, VideoConfig};
@@ -98,6 +98,21 @@ impl Platform for JavaPlatform {
                 creds.bssid.as_deref(),
             ],
         );
+    }
+
+    fn start_audio(&self, audio: &MediaAudioConfig) {
+        self.call(
+            "startAudio",
+            "(II)V",
+            &[
+                JValue::Int(audio.sample_rate as jint),
+                JValue::Int(audio.channels as jint),
+            ],
+        );
+    }
+
+    fn stop_audio(&self) {
+        self.call("stopAudio", "()V", &[]);
     }
 
     fn start_video(&self, video: &VideoConfig) {
@@ -295,4 +310,52 @@ pub extern "system" fn Java_io_github_cfraz89_slipstream_Native_pushFrame(
     // SAFETY: a direct buffer of `capacity` bytes that the encoder keeps until this returns.
     let data = unsafe { std::slice::from_raw_parts(ptr.add(offset), size) };
     ctl.push_frame(data, keyframe != 0, codec_config != 0);
+}
+
+/// PCM16 samples captured by Android. Called from the audio capture thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_cfraz89_slipstream_Native_pushAudio(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    samples: JShortArray,
+    length: jint,
+) {
+    let Some(ctl) = session(handle) else { return };
+    if length <= 0 {
+        return;
+    }
+    let length = length as usize;
+    let Ok(capacity) = env.get_array_length(&samples) else {
+        tracing::warn!("Could not read captured audio array length");
+        return;
+    };
+    if length > capacity as usize {
+        tracing::warn!("Captured audio length {length} exceeds array capacity {capacity}");
+        return;
+    }
+    let mut pcm = vec![0i16; length];
+    if let Err(e) = env.get_short_array_region(&samples, 0, &mut pcm) {
+        tracing::warn!("Could not copy captured audio samples: {e}");
+        return;
+    }
+    ctl.push_audio(&pcm);
+}
+
+/// Records whether the user-approved playback capture started.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_cfraz89_slipstream_Native_audioCaptureReady(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    started: jboolean,
+    reason: JString,
+) {
+    let Some(ctl) = session(handle) else { return };
+    let result = if started != 0 {
+        Ok(())
+    } else {
+        Err(string(&mut env, &reason).unwrap_or_else(|| String::from("Audio capture was not started")))
+    };
+    ctl.audio_capture_status(result);
 }

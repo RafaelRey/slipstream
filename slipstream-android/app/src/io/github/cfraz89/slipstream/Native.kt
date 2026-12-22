@@ -15,6 +15,11 @@ object Native {
 
         fun joinWifi(ssid: String, passphrase: String?, bssid: String?)
 
+        /** The CarPlay accessory's media format; consent is requested before capture starts. */
+        fun startAudio(sampleRate: Int, channels: Int)
+
+        fun stopAudio()
+
         /** [dpi] is 0 when the unit doesn't report its size. */
         fun startVideo(
             width: Int, height: Int, fps: Int, viewX: Int, viewY: Int, viewWidth: Int,
@@ -58,6 +63,12 @@ object Native {
     /** Null [iface] means the join failed, with [detail] the reason; else [detail] is the MAC. */
     @JvmStatic
     external fun wifiJoined(handle: Long, iface: String?, detail: String?)
+
+    @JvmStatic
+    external fun audioCaptureReady(handle: Long, started: Boolean, reason: String?)
+
+    @JvmStatic
+    external fun pushAudio(handle: Long, samples: ShortArray, length: Int)
 
     @JvmStatic
     external fun pushFrame(

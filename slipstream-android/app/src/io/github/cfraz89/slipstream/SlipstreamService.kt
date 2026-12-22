@@ -586,6 +586,12 @@ class SlipstreamService : Service() {
         startForeground(NOTIFICATION_ID, notification.build(), foregroundServiceTypes)
     }
 
+    fun promoteAudioCapture(active: Boolean) {
+        val types = Variant.foregroundServiceTypes() or
+            if (active) android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
+        promote(types)
+    }
+
     override fun onDestroy() {
         handler.removeCallbacks(watch)
         handler.removeCallbacks(checkSetup)

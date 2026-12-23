@@ -1,5 +1,7 @@
 [workspace]
 resolver = "3"
+# Local catplay checkout: it has its own workspace.
+exclude = ["vendor"]
 members = [
     "slipstream-linux",
     "slipstream-android",
@@ -14,3 +16,10 @@ default-members = ["slipstream-linux"]
 [workspace.package]
 edition = "2024"
 license = "MIT OR Apache-2.0"
+
+# Local, patched catplay (AAC encoder). Remove once the fork has the change.
+[patch."https://github.com/cfraz89/catplay.git"]
+catplay_carplay = { path = "vendor/catplay/carplay/catplay_carplay" }
+catplay_hap = { path = "vendor/catplay/core/catplay_hap" }
+catplay_plist = { path = "vendor/catplay/core/catplay_plist" }
+catplay_util = { path = "vendor/catplay/core/catplay_util" }

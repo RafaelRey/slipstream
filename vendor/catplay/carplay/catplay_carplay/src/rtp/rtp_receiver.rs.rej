@@ -1,0 +1,26 @@
+--- vendor/catplay/carplay/catplay_carplay/src/rtp/rtp_receiver.rs	2026-12-23 10:13:41.561689146 +0000
++++ vendor/catplay/carplay/catplay_carplay/src/rtp/rtp_receiver.rs	2026-12-23 10:13:41.563800042 +0000
+@@ -390,6 +390,7 @@
+         let mut buf = [0u8; 2000];
+         let mut first_ts: Option<u32> = None;
+         let mut markers: Vec<bool> = Vec::new();
++        let mut payload_types: Vec<u8> = Vec::new();
+         let mut drain = |packets: &mut usize, announces: &mut Vec<Vec<u8>>, first_ts: &mut Option<u32>| {
+             while let Ok(n) = data.recv(&mut buf) {
+                 if first_ts.is_none() && n >= 12 {
+@@ -397,6 +398,7 @@
+                 }
+                 if markers.len() < 3 && n >= 2 {
+                     markers.push(buf[1] & 0x80 != 0);
++                    payload_types.push(buf[1] & 0x7F);
+                 }
+                 *packets += 1;
+             }
+@@ -416,6 +418,7 @@
+         assert_eq!(first_ts, Some(0), "RTP timeline must start at zero after RECORD");
+         assert_eq!(markers.first(), Some(&true), "first packet after RECORD must carry the marker");
+         assert_eq!(markers.get(1), Some(&false), "only the first packet carries the marker");
++        assert_eq!(payload_types.first(), Some(&96), "audio packets must use RTP payload type 96");
+         assert!(packets > 50, "packets {packets}");
+         assert!(!announces.is_empty(), "no announces after RECORD");
+         for a in &announces {

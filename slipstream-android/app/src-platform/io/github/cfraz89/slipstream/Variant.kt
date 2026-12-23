@@ -71,6 +71,9 @@ object Variant {
     /** No previews. */
     fun sessionStill(context: Context, id: String, panel: Pair<Int, Int>, still: android.graphics.Bitmap) {}
 
+    /** Media audio isn't captured on the platform build yet. */
+    fun captureAudio(sampleRate: Int, channels: Int): android.os.ParcelFileDescriptor? = null
+
     fun foregroundServiceTypes() = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
 
     fun onStartCommand(service: Service, intent: Intent?) = Service.START_STICKY

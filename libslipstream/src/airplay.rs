@@ -330,8 +330,16 @@ pub async fn run_video_stream(
     // Before the screen stream, or the unit tears the session down when video arrives.
     let mut modes = ResourceController::from_change_modes(&tx.info_cached().modes);
     take_screen(&mut modes);
+    // Units like CFMOTO's start out owning main audio, and play nothing of ours until it is taken.
+    if media_audio.is_some() && audio_rx.is_some() {
+        take_main_audio(&mut modes);
+    }
     tx.assert_modes(modes.serialize_to_state()).await?;
-    tracing::info!("Asserted screen modes (controller owns screen)");
+    tracing::info!(
+        screen = ?modes.screen.entity(),
+        main_audio = ?modes.main_audio.entity(),
+        "Asserted modes"
+    );
 
     let (tunnel_stream, tunnel) = crate::iap2_tunnel::open(tx.clone());
     let tunnel_used = tunnel.when_used();
@@ -359,7 +367,7 @@ pub async fn run_video_stream(
 
     let _audio_guard = match (media_audio, audio_rx) {
         (Some(audio), Some(audio_rx)) => match tx.setup_audio(
-            audio.latency,
+            requested_audio_latency(audio.latency),
             audio.stream_type,
             audio.audio_format,
             audio.audio_type,
@@ -645,6 +653,34 @@ fn take_screen(modes: &mut ResourceController) {
     }
 }
 
+/// Latency to ask for on the media audio SETUP. The unit advertises 35 ms in /info, but the
+/// reference iPhone asks for 1000 ms, so this is the experiment. `None` keeps the advertised value.
+const REQUESTED_MEDIA_AUDIO_LATENCY: Option<Duration> = Some(Duration::from_millis(1000));
+
+fn requested_audio_latency(advertised: Duration) -> Duration {
+    let requested = REQUESTED_MEDIA_AUDIO_LATENCY.unwrap_or(advertised);
+    tracing::info!(
+        advertised_ms = advertised.as_millis() as u64,
+        requested_ms = requested.as_millis() as u64,
+        "Media audio latency"
+    );
+    requested
+}
+
+fn take_main_audio(modes: &mut ResourceController) {
+    if modes.main_audio.entity() != EntityEnum::Controller {
+        let taken = modes.main_audio.take_by_controller(&Resource::take(
+            ResourceID::MainAudio,
+            ResourceTransferPriority::UserInitiated,
+            ResourceConstraint::Anytime,
+            ResourceConstraint::Anytime,
+        ));
+        if !taken {
+            tracing::warn!("The accessory doesn't allow taking main audio");
+        }
+    }
+}
+
 /// Answer the CarPlay control commands the accessory sends over the AirPlay event channel. With no
 /// real iPhone to proxy to, each command just needs acknowledging: ChangeModes gets a mode-state
 /// response, RequestUI the screen back, everything else an OK. Touch arrives here too, as `HidSendReport` reports.
@@ -681,6 +717,11 @@ async fn handle_accessory_commands(
         match cmd.command() {
             Command::ChangeModes(change) => {
                 let resp = modes.process_request_to_response(change);
+                tracing::info!(
+                    ?change,
+                    main_audio = ?modes.main_audio.entity(),
+                    "Accessory changed modes"
+                );
                 if cmd.respond_plist(HttpStatus::Ok, resp).is_err() {
                     cmd.respond_err();
                 }
@@ -1143,5 +1184,35 @@ mod tests {
         );
         assert_eq!(only(second_up), (TouchEventType::Up, 1, 891.0, 226.0));
         assert_eq!(touching, [false; 2]);
+    }
+}
+
+#[cfg(test)]
+mod main_audio_tests {
+    use super::*;
+    use catplay_carplay::modes::ResourceManager;
+
+    /// The CFMOTO's `/info`: both resources permanently the accessory's, take constraint 500.
+    #[test]
+    fn takes_main_audio_from_the_accessory() {
+        let owned = ResourceManager::accessory_owned(
+            ResourceConstraint::UserInitiated,
+            ResourceConstraint::UserInitiated,
+        );
+        let mut modes = ResourceController::new(owned, owned);
+        take_screen(&mut modes);
+        assert_eq!(modes.main_audio.entity(), EntityEnum::Accessory);
+        take_main_audio(&mut modes);
+        assert_eq!(modes.main_audio.entity(), EntityEnum::Controller);
+    }
+}
+
+#[cfg(test)]
+mod audio_latency_tests {
+    use super::*;
+
+    #[test]
+    fn requested_latency_overrides_the_advertised_one() {
+        assert_eq!(requested_audio_latency(Duration::from_millis(35)), REQUESTED_MEDIA_AUDIO_LATENCY.unwrap());
     }
 }

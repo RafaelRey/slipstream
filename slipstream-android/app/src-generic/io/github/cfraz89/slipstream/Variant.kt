@@ -51,6 +51,9 @@ object Variant {
         LogFiles.start(context)
     }
 
+    /** The phone's audio output, from the shell server. Blocks. */
+    fun captureAudio(sampleRate: Int, channels: Int) = Shell.captureAudio(sampleRate, channels)
+
     fun foregroundServiceTypes() = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
 
     /** Sticky: it listens until turned off. */

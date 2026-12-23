@@ -7,10 +7,9 @@ works belong in `CLAUDE.md`, not here.
 ## Android CarPlay media audio sender (2026-12-22)
 
 The Android sender now selects a media output format advertised by `/info` and configures
-Catplay's `MainHighAudio` RTP stream before `RECORD`. It captures eligible Android media playback
-through `AudioPlaybackCapture` after the user grants the system permissions, mutes local media volume
-after captured samples arrive, and restores the previous volume when capture ends. The selected
-format on the CFMOTO is AAC-LC 44.1 kHz stereo. The Linux app does not yet provide an audio capture
+Catplay's `MainHighAudio` RTP stream before `RECORD`. The shell server captures the phone's audio output (`REMOTE_SUBMIX`, which also silences the
+phone) and streams it to the app through a pipe, so there is no capture consent. The selected
+format on the CFMOTO is AAC-LC 44.1 kHz stereo. The platform and Linux builds have no audio capture
 source. Build and unit tests pass; the capture/mute behavior and audio output still need validation
 on the bike.
 

@@ -4,10 +4,7 @@ package io.github.cfraz89.slipstream
 
 import android.content.Context
 import android.content.Intent
-import android.Manifest
-import android.app.Activity
 import android.graphics.drawable.Icon
-import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.os.Handler
 import android.bluetooth.BluetoothDevice
@@ -29,7 +26,6 @@ import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -169,8 +165,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         private const val EXTRA_PREVIEW = "io.github.cfraz89.slipstream.remote.PREVIEW"
 
         private var current = WeakReference<PhoneRemoteActivity>(null)
-        @Volatile private var queuedAudioCapture: ((Int, Intent?) -> Unit)? = null
-        private val audioRequestLock = Any()
         /** Loading apps with icons is slow. */
         @Volatile private var appsCache: List<AppEntry>? = null
 
@@ -186,21 +180,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         fun close() {
             current.get()?.let { it.runOnUiThread { if (it.shownRemote) it.finish() } }
         }
-
-        fun requestAudioCapture(callback: (Int, Intent?) -> Unit) {
-            val activity = current.get()
-            if (activity == null || activity.isFinishing) {
-                synchronized(audioRequestLock) { queuedAudioCapture = callback }
-                return
-            }
-            activity.runOnUiThread { activity.requestAudioCapture(callback) }
-        }
-
-        fun cancelAudioCapture() {
-            synchronized(audioRequestLock) { queuedAudioCapture = null }
-            val activity = current.get() ?: return
-            activity.runOnUiThread { activity.clearAudioCaptureRequest() }
-        }
     }
 
     /** Keeps the remote up across a mode change, when the display briefly goes. */
@@ -215,15 +194,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     private var ask by mutableStateOf<Ask?>(null)
 
     private val main = Handler(Looper.getMainLooper())
-    private var pendingAudioCapture: ((Int, Intent?) -> Unit)? = null
-    private var audioCaptureRequestLaunched = false
-    private var showAudioCaptureRationale by mutableStateOf(false)
-    private val requestRecordAudio = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) launchMediaProjectionConsent() else finishAudioCaptureRequest(Activity.RESULT_CANCELED, null)
-    }
-    private val requestMediaProjection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        finishAudioCaptureRequest(result.resultCode, result.data)
-    }
     private val dim = RemoteDim(this) { connected && !preview }
     private val background = Executors.newSingleThreadExecutor()
     /** Polls are slow; one waits behind the running one and the rest are dropped, so results stay fresh. */
@@ -265,10 +235,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         super.onCreate(savedInstanceState)
         preview = intent.getBooleanExtra(EXTRA_PREVIEW, false) && !connected
         if (this !is PhoneRemotePreviewActivity) current = WeakReference(this)
-        val queued = synchronized(audioRequestLock) {
-            queuedAudioCapture.also { queuedAudioCapture = null }
-        }
-        queued?.let(::requestAudioCapture)
         window.setDecorFitsSystemWindows(false)
         // Cheap enough to read up front; setup issues wait for the poll.
         listening = SlipstreamMode.isListening(this)
@@ -308,7 +274,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     /** Settings opened from here may have changed things. */
     override fun onResume() {
         super.onResume()
-        launchPendingAudioCaptureRequest()
         SlipstreamMode.listen(this)
         dim.start()
         keepAwake()
@@ -392,60 +357,12 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     }
 
     override fun onDestroy() {
-        finishAudioCaptureRequest(Activity.RESULT_CANCELED, null)
         if (current.get() === this) current = WeakReference(null)
         ShortcutStore.listeners -= shortcutsChanged
         main.removeCallbacks(pollHeadUnit)
         background.shutdown()
         polls.shutdown()
         super.onDestroy()
-    }
-
-    private fun requestAudioCapture(callback: (Int, Intent?) -> Unit) {
-        if (pendingAudioCapture != null) {
-            callback(Activity.RESULT_CANCELED, null)
-            return
-        }
-        pendingAudioCapture = callback
-        launchPendingAudioCaptureRequest()
-    }
-
-    private fun launchPendingAudioCaptureRequest() {
-        if (pendingAudioCapture == null || audioCaptureRequestLaunched ||
-            !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
-        ) {
-            return
-        }
-        audioCaptureRequestLaunched = true
-        showAudioCaptureRationale = true
-    }
-
-    private fun continueAudioCaptureRequest() {
-        showAudioCaptureRationale = false
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            launchMediaProjectionConsent()
-        } else {
-            requestRecordAudio.launch(Manifest.permission.RECORD_AUDIO)
-        }
-    }
-
-    private fun launchMediaProjectionConsent() {
-        val manager = getSystemService(MediaProjectionManager::class.java)
-        requestMediaProjection.launch(manager.createScreenCaptureIntent())
-    }
-
-    private fun finishAudioCaptureRequest(resultCode: Int, data: Intent?) {
-        val callback = pendingAudioCapture ?: return
-        pendingAudioCapture = null
-        audioCaptureRequestLaunched = false
-        showAudioCaptureRationale = false
-        callback(resultCode, data)
-    }
-
-    private fun clearAudioCaptureRequest() {
-        pendingAudioCapture = null
-        audioCaptureRequestLaunched = false
-        showAudioCaptureRationale = false
     }
 
     private fun send(code: Int, down: Boolean) {
@@ -581,25 +498,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                     AllApps()
                 }
                 ask?.let { AskDialog(it) }
-                if (showAudioCaptureRationale) {
-                    AlertDialog(
-                        onDismissRequest = { finishAudioCaptureRequest(Activity.RESULT_CANCELED, null) },
-                        title = { Text("Send media audio to the head unit?") },
-                        text = {
-                            Text(
-                                "Slipstream captures eligible media audio for CarPlay; it does not save the samples. Android's system prompt may describe screen capture, but Slipstream uses this permission for audio only. The phone's media volume is muted during the session and restored when it ends. Some apps may disallow audio capture.",
-                            )
-                        },
-                        confirmButton = {
-                            Button(onClick = ::continueAudioCaptureRequest) { Text("Continue") }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { finishAudioCaptureRequest(Activity.RESULT_CANCELED, null) }) {
-                                Text("Not now")
-                            }
-                        },
-                    )
-                }
                 help?.let { SlipstreamTheme { HelpScreen(it) { help = null } } }
                 EncoderNotice()
             }

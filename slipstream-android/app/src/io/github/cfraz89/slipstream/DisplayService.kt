@@ -23,6 +23,7 @@ import io.github.cfraz89.slipstream.hidden.HiddenBluetoothDevice
 import io.github.cfraz89.slipstream.hidden.HiddenInputEvent
 import io.github.cfraz89.slipstream.hidden.HiddenWallpaperManager
 import io.github.cfraz89.slipstream.hidden.IActivityTaskManager
+import io.github.cfraz89.slipstream.hidden.IWifiManager
 import io.github.cfraz89.slipstream.hidden.IWindowManager
 import io.github.cfraz89.slipstream.hidden.InputManagerGlobal
 import io.github.cfraz89.slipstream.hidden.RootTaskInfo
@@ -844,6 +845,13 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
 
     override fun grant(pkg: String, permissions: Array<String>) {
         for (permission in permissions) run("pm", "grant", pkg, permission)
+    }
+
+    override fun wifiMac(): String? = try {
+        Hidden.service<IWifiManager>("wifi", "android.net.wifi.IWifiManager").getConnectionInfo(SHELL, null)?.macAddress
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "Couldn't read the WiFi's address", e)
+        null
     }
 
     /** Parsed from dumpsys wifi, since sysfs is closed to the shell. */

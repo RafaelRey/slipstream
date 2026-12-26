@@ -31,6 +31,9 @@ interface IDisplayService {
     /** The MAC address of network interface {@code iface}, or null. */
     String interfaceMac(String iface) = 9;
 
+    /** The MAC address on the phone's primary WiFi, as the WiFi service has it, or null. */
+    String wifiMac() = 54;
+
     /**
      * Switch the phone's WiFi over to {@code ssid}, with switching away locked while connected;
      * true once on it.

@@ -214,6 +214,8 @@ object Shell {
     fun interfaceMac(iface: String): String? =
         withService(null) { s -> s.interfaceMac(iface)?.takeIf { MAC.matches(it) } }
 
+    fun wifiMac(): String? = withService(null) { it.wifiMac() }
+
     /** Blocks up to ~20 s. */
     fun joinPrimary(ssid: String, passphrase: String?): Boolean =
         withService(false) { it.joinPrimary(ssid, passphrase) }

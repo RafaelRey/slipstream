@@ -7,6 +7,7 @@ import android.graphics.Point
 import android.graphics.Rect
 import android.hardware.display.VirtualDisplay
 import android.hardware.display.VirtualDisplayConfig
+import android.net.wifi.WifiInfo
 import android.os.Bundle
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
@@ -19,6 +20,10 @@ interface ActivityTaskManager {
     fun getService(): IActivityTaskManager
 
     companion object : ActivityTaskManager by Hidden.statics("android.app.ActivityTaskManager")
+}
+
+interface IWifiManager {
+    fun getConnectionInfo(callingPackage: String, callingFeatureId: String?): WifiInfo?
 }
 
 interface IActivityTaskManager {

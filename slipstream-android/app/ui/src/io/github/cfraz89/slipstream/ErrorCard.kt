@@ -52,7 +52,7 @@ fun ErrorCard(
         Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 16.dp)) {
             Row {
                 Icon(painterResource(R.drawable.ic_sl_warning), "Error", Modifier.size(26.dp))
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(16.dp))
                 Column {
                     Text(title, fontSize = 21.sp, fontWeight = FontWeight.SemiBold, fontFamily = font)
                     if (reason != null) {

@@ -71,7 +71,7 @@ class WirelessPairingTest : Scenario() {
         prepare()
         mark()
         sh("settings put secure enabled_accessibility_services $READER")
-        awaitLog("Server connected")
+        awaitLog("Server connected", LIST_WALK_MS)
     }
 
     /** Leaves the reader turned on, and Settings opening. */
@@ -96,6 +96,8 @@ class WirelessPairingTest : Scenario() {
         val SETTINGS: BySelector = By.pkg("com.android.settings")
         const val SETTLE_MS = 5_000L
         const val MAX_FLINGS = 20
+        /** Both ways through Developer options, a page at a time. */
+        const val LIST_WALK_MS = 60_000L
     }
 
     // Writing the global setting alone can leave the Settings activity disabled.

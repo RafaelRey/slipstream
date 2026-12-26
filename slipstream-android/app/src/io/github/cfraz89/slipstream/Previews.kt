@@ -105,7 +105,7 @@ object PreviewDisplay {
         val relay = Relay(out, width, height, d, emptyList(), 60)
         LauncherPreview.profile = Profiles.currentId(context)
         val density = ScreenStream.density(context, address, scale)
-        val close = DeviceDisplay.openPreview(context, d.width(), d.height(), density, relay.start())
+        val close = DeviceDisplay.openPreview(context, d.width(), d.height(), density, relay)
         if (close == null) {
             relay.stop()
             LauncherPreview.profile = null
@@ -180,8 +180,8 @@ fun ProfilePreviews(
     labels: Boolean = true,
     phoneRevision: Int = 0,
     draft: List<List<RemoteControl>>? = null,
-    navbar: NavbarSettings? = null,
-    editingBar: Boolean = false,
+    bars: BarsSettings? = null,
+    editingBars: Boolean = false,
     /** Taps on the cards. */
     onDisplay: (() -> Unit)? = null,
     onPhone: (() -> Unit)? = null,
@@ -190,6 +190,8 @@ fun ProfilePreviews(
     /** On each preview, ahead of its size. */
     displayModifier: Modifier = Modifier,
     phoneModifier: Modifier = Modifier,
+    /** On what the display shows, without the picker over it. */
+    screenModifier: Modifier = Modifier,
 ) {
     val config = LocalConfiguration.current
     val phone = config.screenWidthDp.toFloat() / config.screenHeightDp
@@ -211,25 +213,27 @@ fun ProfilePreviews(
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (showDisplay) PreviewCard(if (labels) "Device" else null, onDisplay) {
                 // Connected, the session keeps it current.
-                val capture = if (slipstream && !editingBar && !PhoneRemoteActivity.connected) RetakeOnChange(context, id, panel) else null
-                Box(displayModifier.height(fit(displayFull)).aspectRatio(panelAspect).clip(SHAPE).background(Color.Black)) {
-                    val still = DisplayStills.cached(context, id, panel)
-                    if (navbar != null && (editingBar || capture is Loadable.Loading || capture is Loadable.Failed || still == null)) {
-                        navbar.Preview(panel)
-                    } else if (still != null) {
-                        Image(still.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    } else if (!slipstream) {
-                        AndroidAutoTile(context, Modifier.align(Alignment.Center))
-                    } else if (capture is Loadable.Loading) {
-                        Loader(Modifier.align(Alignment.Center), size = 32.dp)
-                    } else {
-                        Text(
-                            "No preview", Modifier.align(Alignment.Center),
-                            style = MaterialTheme.typography.labelMedium, color = Color.White,
-                        )
+                val capture = if (slipstream && !editingBars &&!PhoneRemoteActivity.connected) RetakeOnChange(context, id, panel) else null
+                Box(displayModifier.height(fit(displayFull)).aspectRatio(panelAspect).clip(SHAPE)) {
+                    Box(screenModifier.fillMaxSize().background(Color.Black)) {
+                        val still = DisplayStills.cached(context, id, panel)
+                        if (bars != null && (editingBars || capture is Loadable.Loading || capture is Loadable.Failed || still == null)) {
+                            bars.Preview(panel)
+                        } else if (still != null) {
+                            Image(still.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        } else if (!slipstream) {
+                            AndroidAutoTile(context, Modifier.align(Alignment.Center))
+                        } else if (capture is Loadable.Loading) {
+                            Loader(Modifier.align(Alignment.Center), size = 32.dp)
+                        } else {
+                            Text(
+                                "No preview", Modifier.align(Alignment.Center),
+                                style = MaterialTheme.typography.labelMedium, color = Color.White,
+                            )
+                        }
                     }
                     if (screens.isNotEmpty()) {
-                        ScreenPicker(screens, screen, Modifier.align(Alignment.TopStart).padding(6.dp)) { address = it.address }
+                        ScreenPicker(screens, screen, Modifier.align(Alignment.TopStart).padding(8.dp)) { address = it.address }
                     }
                 }
             }
@@ -274,7 +278,7 @@ private fun AndroidAutoTile(context: Context, modifier: Modifier) {
     }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         icon?.let { Image(it, null, Modifier.size(40.dp)) }
-        Text("Android Auto", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelMedium, color = Color.White)
+        Text("Android Auto", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium, color = Color.White)
     }
 }
 
@@ -293,7 +297,7 @@ private fun ScreenPicker(
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.6f))
                 .clickable { open = true }
-                .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -445,10 +449,10 @@ object DisplayStills {
     val dispatcher = executor.asCoroutineDispatcher()
     private val taken = ConcurrentHashMap<String, Bitmap>()
     /** Bumped per still, so readers recompose. */
-    private val versions = mutableStateMapOf<String, Int>()
+    private val versions = shared { mutableStateMapOf<String, Int>() }
 
-    /** Per mode, which draw different screens. */
-    private fun key(context: Context, id: String, panel: Pair<Int, Int>): String {
+    /** Per mode, which draw different screens. Taken ahead of a capture, as the mode may change during one. */
+    fun key(context: Context, id: String, panel: Pair<Int, Int>): String {
         val mode = if (SlipstreamMode.isOn(ProfileContext(context, id))) "" else AA_SUFFIX
         return "$id$mode@${panel.first}x${panel.second}"
     }
@@ -474,8 +478,7 @@ object DisplayStills {
         dir(context).listFiles()?.filter { ours(it.name) }?.forEach { it.delete() }
     }
 
-    private fun keep(context: Context, id: String, panel: Pair<Int, Int>, still: Bitmap) {
-        val key = key(context, id, panel)
+    private fun keep(context: Context, key: String, still: Bitmap) {
         taken[key] = still
         versions[key] = (versions[key] ?: 0) + 1
         val f = file(context, key)
@@ -483,7 +486,7 @@ object DisplayStills {
             f.parentFile?.mkdirs()
             f.outputStream().use { still.compress(Bitmap.CompressFormat.WEBP_LOSSY, 85, it) }
         } catch (e: IOException) {
-            Log.w(TAG, "Couldn't save the still of $id", e)
+            Log.w(TAG, "Couldn't save the still $key", e)
         }
     }
 
@@ -499,14 +502,14 @@ object DisplayStills {
     }
 
     /** From the device's stream. Doesn't block. */
-    fun live(context: Context, id: String, panel: Pair<Int, Int>, still: Bitmap) {
-        executor.execute { keep(context, id, panel, still) }
+    fun live(context: Context, key: String, still: Bitmap) {
+        executor.execute { keep(context, key, still) }
     }
 
     /** From a full-size frame of a live preview. Doesn't block. */
-    fun fromPreview(context: Context, id: String, panel: Pair<Int, Int>, frame: Bitmap) {
+    fun fromPreview(context: Context, key: String, frame: Bitmap) {
         executor.execute {
-            keep(context, id, panel, Bitmap.createScaledBitmap(frame, panel.first / SCALE, panel.second / SCALE, true))
+            keep(context, key, Bitmap.createScaledBitmap(frame, frame.width / SCALE, frame.height / SCALE, true))
             frame.recycle()
         }
     }
@@ -515,9 +518,10 @@ object DisplayStills {
     fun take(context: Context, id: String, panel: Pair<Int, Int>): Bitmap? {
         cancelled = false
         Log.i(TAG, "Taking $id")
+        val key = key(context, id, panel)
         // Open to close on the display's worker, so a full preview opens only after.
         val still = PreviewDisplay.worker.submit<Bitmap?> { capture(context, id, panel) }.get()
-        still?.let { keep(context, id, panel, it) }
+        still?.let { keep(context, key, it) }
         return still
     }
 

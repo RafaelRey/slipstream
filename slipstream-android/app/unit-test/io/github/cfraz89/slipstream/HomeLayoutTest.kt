@@ -94,11 +94,34 @@ class HomeLayoutTest {
     }
 
     @Test
-    fun disablingTheBarLeavesAllSpaceToApps() {
-        Navbar.setOn(context, false)
+    fun disablingTheBarsLeavesAllSpaceToApps() {
+        Navbar.setModules(context, Navbar.modules(context).copy(on = emptySet()))
         val layout = Navbar.layout(context, wide)
-        assertNull(layout.bar)
+        assertEquals(emptyList<Navbar.Bar>(), layout.bars)
         assertEquals(wide, layout.apps)
+    }
+
+    @Test
+    fun theStatusBarSpansTheTopWithTheNavbarBelowIt() {
+        for (edge in Edge.entries - Edge.AUTO) {
+            Navbar.setEdge(context, edge)
+            val layout = Navbar.layout(context, wide)
+            val status = layout.status!!.rect
+            assertEquals(Rect(wide.left, wide.top, wide.right, status.bottom), status)
+            assertEquals(Navbar.thicknessAt(context, Navbar.Kind.STATUS, 100), status.height())
+            assertTrue(layout.bar!!.thickness > 2 * status.height() - 1)
+            for (rect in listOf(layout.bar.rect, layout.apps)) assertTrue("$edge", rect.top >= status.bottom && wide.contains(rect))
+            assertFalse("$edge", Rect.intersects(layout.bar.rect, layout.apps))
+        }
+    }
+
+    @Test
+    fun eachBarHasItsSize() {
+        val before = Navbar.layout(context, wide)
+        Navbar.setSize(context, Navbar.Kind.STATUS, 200)
+        val after = Navbar.layout(context, wide)
+        assertTrue(after.status!!.thickness > before.status!!.thickness)
+        assertEquals(before.bar!!.thickness, after.bar!!.thickness)
     }
 
     @Test

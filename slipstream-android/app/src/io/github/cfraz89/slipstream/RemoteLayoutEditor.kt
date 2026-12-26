@@ -107,7 +107,6 @@ fun RemoteLayoutScreen(context: Context, onClose: () -> Unit) {
         Box(Modifier.fillMaxSize()) {
             Page({ TopBar("Remote layout", onClose) }) {
                 HeadingNote("Drag a control onto the grid. Tap one to set it up, long-press to move it.")
-                Spacer(Modifier.height(12.dp))
                 LayoutCanvas(
                     layout, ::write, { editing = it }, adding?.let(::dropped),
                     Modifier.onGloballyPositioned { gridAt = it.positionInRoot() },
@@ -433,7 +432,7 @@ private fun DirectionGlyph(d: Direction) {
 @Composable
 private fun Swatches(selected: RemoteLayout.Colour, colours: RemoteColours, pick: (RemoteLayout.Colour) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (colour in RemoteLayout.Colour.entries) {
             val chosen = colour == selected
             Box(
@@ -521,7 +520,7 @@ private fun BindingOptions(binding: RemoteLayout.Binding, taken: Set<Int>, onCha
     if (iconed) {
         FlowRow(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             for (name in RemoteIcons.names) {
                 val chosen = name == binding.icon

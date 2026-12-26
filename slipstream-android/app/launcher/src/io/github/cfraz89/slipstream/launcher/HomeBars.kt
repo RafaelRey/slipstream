@@ -6,6 +6,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.cfraz89.slipstream.shared
 import kotlin.math.roundToInt
 
 /** Supplied by the app: bars home floats over its edges on one display; main thread. */
@@ -60,7 +61,7 @@ object HomeBars {
     }
 
     /** Written by the d-pad's thread. */
-    var focusState by mutableStateOf(FocusState())
+    var focusState by shared { mutableStateOf(FocusState()) }
 
     val focus get() = focusState.focus
 
@@ -90,10 +91,10 @@ object HomeBars {
         val view: Rect = Rect(),
     )
 
-    var current by mutableStateOf<Bars?>(null)
+    var current by shared { mutableStateOf<Bars?>(null) }
 
     /** Home's app drawer shows. */
-    var drawerOpen by mutableStateOf(false)
+    var drawerOpen by shared { mutableStateOf(false) }
 
     /** Set by home while it shows [current]: opens or closes its app drawer, from any thread. */
     @Volatile var toggleDrawer: (() -> Unit)? = null

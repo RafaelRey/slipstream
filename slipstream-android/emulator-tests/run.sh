@@ -114,6 +114,7 @@ for suite in $suites; do
 done
 
 if [ ${#failed[@]} -gt 0 ]; then
+    "$adb" logcat -d -b crash -v time | grep -A12 "FATAL EXCEPTION" | tail -60 >&2
     if [ -n "${REPORT:-}" ]; then
         mkdir -p "$REPORT"
         "$adb" logcat -d -v threadtime >"$REPORT/logcat.txt"

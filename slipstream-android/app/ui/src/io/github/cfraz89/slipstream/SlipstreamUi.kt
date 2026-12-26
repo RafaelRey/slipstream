@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -31,6 +32,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ListItemShapes
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.Dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
@@ -79,6 +85,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** Colours from ui/res/values/colors.xml and values-night. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SlipstreamTheme(content: @Composable () -> Unit) {
     val primary = colorResource(R.color.sl_primary)
@@ -98,7 +105,7 @@ fun SlipstreamTheme(content: @Composable () -> Unit) {
     val containerHigh = colorResource(R.color.sl_surface_container_high)
     val containerHighest = colorResource(R.color.sl_surface_container_highest)
     val base = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
-    MaterialTheme(
+    MaterialExpressiveTheme(
         colorScheme = base.copy(
             primary = primary,
             onPrimary = onPrimary,
@@ -138,7 +145,7 @@ fun Page(
                 Modifier
                     .weight(1f)
                     .verticalScroll(scroll)
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                    .padding(start = pageMargin, end = pageMargin, top = 8.dp, bottom = 24.dp),
                 content = content,
             )
         }
@@ -154,14 +161,11 @@ fun HelpScreen(help: Help, onClose: () -> Unit) {
             Text(
                 help.why,
                 fontSize = 16.sp,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                modifier = Modifier.padding(bottom = 16.dp),
             )
-            SectionCard(
-                MaterialTheme.colorScheme.surfaceContainer,
-                padding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 16.dp),
-            ) {
+            SectionCard(MaterialTheme.colorScheme.surfaceContainer, padding = PaddingValues(16.dp)) {
                 help.steps.forEachIndexed { index, step ->
-                    Row(Modifier.padding(top = if (index == 0) 0.dp else 14.dp)) {
+                    Row(Modifier.padding(top = if (index == 0) 0.dp else 16.dp)) {
                         Text(
                             "${index + 1}",
                             color = MaterialTheme.colorScheme.onTertiary,
@@ -240,23 +244,34 @@ fun TopBar(title: String, onBack: () -> Unit, subtitle: String? = null, actions:
 }
 
 @Composable
-fun Heading(text: String, action: (@Composable () -> Unit)? = null) {
-    val label = @Composable { modifier: Modifier ->
-        Text(
-            text,
-            modifier,
-            color = MaterialTheme.colorScheme.tertiary,
-            fontWeight = FontWeight.Medium,
-            fontSize = 14.sp,
-        )
-    }
-    if (action == null) {
-        label(Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp))
-    } else {
-        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            label(Modifier.weight(1f))
-            action()
+fun Heading(text: String, modifier: Modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp)) {
+    Text(
+        text,
+        modifier,
+        color = MaterialTheme.colorScheme.tertiary,
+        fontWeight = FontWeight.Medium,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+    )
+}
+
+/** Material's margin around a page's content, for the window's width. */
+val pageMargin: Dp
+    @Composable get() = if (LocalWindowInfo.current.containerDpSize.width < 600.dp) 16.dp else 24.dp
+
+/** Between a heading and what it's for. */
+val HEADING_GAP = 16.dp
+
+/** In line with the content below. */
+@Composable
+fun Heading(text: String, note: String, modifier: Modifier = Modifier, action: @Composable () -> Unit) {
+    Row(modifier.padding(bottom = HEADING_GAP),verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Heading(text, Modifier)
+            HeadingNote(note, Modifier)
         }
+        // The icon meets the margin, its touch target reaching past.
+        Box(Modifier.offset(x = 12.dp)) { action() }
     }
 }
 
@@ -268,15 +283,9 @@ fun ResetButton(onReset: () -> Unit) {
     }
 }
 
-/** Goes under a [Heading]. */
 @Composable
-fun HeadingNote(text: String) {
-    Text(
-        text,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        fontSize = 14.sp,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 8.dp),
-    )
+fun HeadingNote(text: String, modifier: Modifier = Modifier.padding(bottom = HEADING_GAP)) {
+    Text(text, modifier, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, lineHeight = 20.sp)
 }
 
 @Composable
@@ -296,14 +305,39 @@ fun SectionCard(
     )
 }
 
-/** For a [ListItem] on a [SectionCard], which draws the background. */
+/** Material's segmented list. Each child is a piece: a [ListItem] with the segment shapes and colours, or a [segment]. */
 @Composable
-fun ListItemDefaults.onCard(): ListItemColors =
-    colors(
-        containerColor = Color.Transparent,
-        disabledContainerColor = Color.Transparent,
-        selectedContainerColor = Color.Transparent,
+fun SegmentedList(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        // Rounds the outer corners of whichever pieces are at the ends.
+        modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)),
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+        content = content,
     )
+}
+
+private val SEGMENT_SHAPE = RoundedCornerShape(4.dp)
+
+/** A piece of a [SegmentedList] that isn't a [ListItem]. */
+@Composable
+fun Modifier.segment(): Modifier =
+    fillMaxWidth().clip(SEGMENT_SHAPE).background(MaterialTheme.colorScheme.surfaceContainer)
+
+/** A [choice] stands out while selected; a switch's row doesn't. */
+@Composable
+fun ListItemDefaults.segmentShapes(choice: Boolean = false): ListItemShapes =
+    if (choice) shapes(shape = SEGMENT_SHAPE) else shapes(shape = SEGMENT_SHAPE, selectedShape = SEGMENT_SHAPE)
+
+/** As [segmentShapes]. */
+@Composable
+fun ListItemDefaults.segmentColors(choice: Boolean = false): ListItemColors {
+    val container = MaterialTheme.colorScheme.surfaceContainer
+    return colors(
+        containerColor = container,
+        disabledContainerColor = container,
+        selectedContainerColor = if (choice) MaterialTheme.colorScheme.secondaryContainer else container,
+    )
+}
 
 /** An app's icon as leading content; [tinted] badges a monochrome one like a [GlyphBadge]. */
 @Composable

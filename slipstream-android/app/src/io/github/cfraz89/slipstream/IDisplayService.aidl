@@ -36,9 +36,9 @@ interface IDisplayService {
 
     /**
      * Switch the phone's WiFi over to {@code ssid}, with switching away locked while connected;
-     * true once on it.
+     * a PrimaryJoin's name.
      */
-    boolean joinPrimary(String ssid, String passphrase) = 10;
+    String joinPrimary(String ssid, String passphrase) = 10;
 
     /** Forget {@code ssid} (if not null) and unlock switching, so the phone goes back. */
     void leavePrimary(String ssid) = 11;

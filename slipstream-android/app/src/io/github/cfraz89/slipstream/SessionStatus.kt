@@ -9,5 +9,5 @@ data class Status(val text: String, val retryable: Boolean = false)
 
 /** The one copy of [Status], which the notification, phone screen and tile follow. */
 object SessionStatus {
-    var current by mutableStateOf(Status(SlipstreamService.WAITING))
+    var current by shared { mutableStateOf(Status(SlipstreamService.WAITING)) }
 }

@@ -87,14 +87,21 @@ class HomeDisplay : ExternalResource() {
 
     /** Once per run, as a session does. */
     private fun open() {
-        sh("pkill -f 'slipstream-serve[r]'; am force-stop $DOCKED")
-        sh(ShellServer.command(context.applicationInfo.sourceDir, Server.token(context)))
-        waitFor("the server") { Server.get() != null }
+        sh("am force-stop $DOCKED")
+        startServer()
 
         Prefs.setSide(context, 0, DOCKED)
         Prefs.setSide(context, 1, Prefs.NOTIFICATIONS)
         Prefs.setSplitLayout(context, SplitLayout(stacked = false, share = 0.5f))
         show()
+    }
+
+    /** Unless this install's is running; an earlier install's is replaced. */
+    fun startServer() {
+        if (Server.get() != null) return
+        sh("pkill -f 'slipstream-serve[r]'")
+        sh(ShellServer.command(context.applicationInfo.sourceDir, Server.token(context)))
+        waitFor("the server") { Server.get() != null }
     }
 
     /** Home on a new display, the last one closed. */

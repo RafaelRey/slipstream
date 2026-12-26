@@ -18,13 +18,13 @@ import android.util.Log
 import io.github.cfraz89.slipstream.launcher.Weather
 import kotlin.math.roundToInt
 
-/** Back and home, the taskbar, signal, battery and temperature, along one edge: its layout, settings and status. */
+/** Back and home, the taskbar, signal, battery and temperature, on the navbar and status bar: their layout, settings and status. */
 object Navbar {
     private const val TAG = "SlipstreamBar"
     const val KEYCODE_BACK = 4
     /** In the display's dp, so it scales with what it sits under; with [PADDING_DP], a 3-button nav bar's 48dp. */
     private const val HEIGHT_DP = 44
-    private const val MIN_HEIGHT = 32
+    private const val PADDING_DP = 2
     /** Percent. */
     const val KEY_SIZE = "system_bar_size"
     private const val KEY_EDGE = "navbar_edge"
@@ -52,26 +52,43 @@ object Navbar {
     }
 
     /**
+     * [NAVBAR] docks along an [Edge]; [STATUS], the slim one, spans the top. [height] in the display's
+     * dp, at least [least] px.
+     */
+    enum class Kind(val title: String, val height: Int, val least: Int, val keyOn: String, val keySize: String) {
+        NAVBAR("Navbar", HEIGHT_DP + 2 * PADDING_DP, 32, "system_bar", KEY_SIZE),
+        STATUS("Status bar", 22, 12, "status_bar", "status_bar_size"),
+    }
+
+    /**
      * [rect] in panel pixels; contents run from its top when [vertical], else from its left.
      * [padding] is across it, either side of the contents.
      */
-    data class Bar(val rect: Rect, val vertical: Boolean, val padding: Int) {
+    data class Bar(val rect: Rect, val vertical: Boolean, val padding: Int, val kind: Kind = Kind.NAVBAR) {
         val thickness get() = if (vertical) rect.width() else rect.height()
         val length get() = if (vertical) rect.height() else rect.width()
     }
 
-    /** A view split between apps and the navbar, null when hidden; [display] is [apps] unless [DeviceDisplay.barsInDisplay]. */
-    data class Layout(val display: Rect, val bar: Bar?, val apps: Rect)
+    /** A view split between apps and the bars, null when hidden; [display] is [apps] unless [DeviceDisplay.barsInDisplay]. */
+    data class Layout(val display: Rect, val bar: Bar?, val status: Bar?, val apps: Rect) {
+        val bars get() = listOfNotNull(bar, status)
+    }
 
     /** [scale] as for [ScreenStream.density]. */
     fun layout(context: Context, view: Rect, address: String? = DevicePrefs.current(context), scale: Int? = null): Layout {
         val apps = Rect(view)
-        val thickness = thickness(context, address, scale)
+        val padding = padding(context, address, scale)
+        val top = thickness(context, Kind.STATUS, address, scale)
+        apps.top += top
+        val status = if (top == 0) null else {
+            Bar(Rect(view.left, view.top, view.right, apps.top), vertical = false, padding, Kind.STATUS)
+        }
+        val thickness = thickness(context, Kind.NAVBAR, address, scale)
         val margin = dockMargin(context, address, scale)
         val strip = thickness + 2 * margin
         val bar = if (thickness == 0) null else {
             val edge = placed(edge(context), view.width(), view.height())
-            val dock = Rect(view)
+            val dock = Rect(apps)
             when (edge) {
                 Edge.TOP -> { apps.top += strip; dock.bottom = apps.top }
                 Edge.LEFT -> { apps.left += strip; dock.right = apps.left }
@@ -79,12 +96,12 @@ object Navbar {
                 else -> { apps.bottom -= strip; dock.top = apps.bottom }
             }
             dock.inset(margin, margin)
-            Bar(dock, edge == Edge.LEFT || edge == Edge.RIGHT, padding(context, address, scale))
+            Bar(dock, edge == Edge.LEFT || edge == Edge.RIGHT, padding)
         }
-        return Layout(if (DeviceDisplay.barsInDisplay(context)) Rect(view) else Rect(apps), bar, apps)
+        return Layout(if (DeviceDisplay.barsInDisplay(context)) Rect(view) else Rect(apps), bar, status, apps)
     }
 
-    /** A module on the bar; [TASKBAR] and [SPACER] take the room the others leave. */
+    /** A module on a bar; [TASKBAR] and [SPACER] take the room the others leave. */
     enum class Part(val pref: String, val title: String) {
         BUTTONS("system_bar_buttons", "Navigation buttons"),
         TASKBAR("taskbar", "Taskbar"),
@@ -107,39 +124,27 @@ object Navbar {
         fun offered(context: Context) = this != TASKBAR || DeviceDisplay.barsInDisplay(context)
     }
 
-    private const val KEY_MODULES = "navbar_modules"
-    val DEFAULT_MODULES = listOf(Part.BUTTONS, Part.TASKBAR, Part.SIGNAL, Part.BATTERY, Part.TEMPERATURE, Part.CLOCK)
+    private const val KEY_MODULES = "bar_modules"
 
-    /** From the bar's start; any number of spacers, each other module at most once. */
-    fun modules(context: Context): List<Part> {
+    fun modules(context: Context): BarModules {
         val saved = Profiles.prefs(context).getString(KEY_MODULES, null)
-        val modules = if (saved == null) {
-            DEFAULT_MODULES.filter { it.shown(context) }
+        val held = if (saved == null) {
+            BarModules.DEFAULT.mapValues { (_, modules) -> modules.filter { it.shown(context) } }
         } else {
-            saved.split(',').mapNotNull { name -> Part.entries.firstOrNull { it.name == name } }
+            BarModules.parse(saved)
         }
-        // Without a taskbar, its room stays.
-        return modules.map { if (it.offered(context)) it else Part.SPACER }
+        return BarModules(
+            // Without a taskbar, its room stays.
+            held.mapValues { (_, modules) -> modules.map { if (it.offered(context)) it else Part.SPACER } },
+            Kind.entries.filter { Profiles.setting(context, it.keyOn, "true").toBoolean() }.toSet(),
+        )
     }
 
-    fun setModules(context: Context, modules: List<Part>) {
-        Profiles.prefs(context).edit().putString(KEY_MODULES, modules.joinToString(",") { it.name }).commit()
-    }
-
-    private const val PREF = "system_bar"
-    private const val KEY_IGNORE_IMMERSIVE = "navbar_ignore_immersive"
-
-    fun isOn(context: Context) = Profiles.setting(context, PREF, "true").toBoolean()
-
-    fun setOn(context: Context, on: Boolean) {
-        Profiles.prefs(context).edit().putString(PREF, on.toString()).commit()
-    }
-
-    /** Immersive apps leave the bar up. */
-    fun ignoresImmersive(context: Context) = Profiles.setting(context, KEY_IGNORE_IMMERSIVE, "false").toBoolean()
-
-    fun setIgnoresImmersive(context: Context, on: Boolean) {
-        Profiles.prefs(context).edit().putString(KEY_IGNORE_IMMERSIVE, on.toString()).commit()
+    fun setModules(context: Context, modules: BarModules) {
+        Profiles.prefs(context).edit().apply {
+            putString(KEY_MODULES, modules.format())
+            Kind.entries.forEach { putString(it.keyOn, (it in modules.on).toString()) }
+        }.commit()
     }
 
     /** Across the grip an immersive app leaves of the bar. */
@@ -163,25 +168,26 @@ object Navbar {
     val SIZES = 50..300
     const val SIZE_STEP = 25
 
-    fun size(context: Context): Int =
-        (Profiles.setting(context, KEY_SIZE, "100").toIntOrNull() ?: 100).coerceIn(SIZES.first, SIZES.last)
+    fun size(context: Context, kind: Kind): Int =
+        (Profiles.setting(context, kind.keySize, "100").toIntOrNull() ?: 100).coerceIn(SIZES.first, SIZES.last)
 
-    fun setSize(context: Context, size: Int) {
-        Profiles.prefs(context).edit().putString(KEY_SIZE, size.coerceIn(SIZES.first, SIZES.last).toString()).apply()
+    fun setSize(context: Context, kind: Kind, size: Int) {
+        Profiles.prefs(context).edit().putString(kind.keySize, size.coerceIn(SIZES.first, SIZES.last).toString()).apply()
     }
 
-    fun parts(context: Context) = modules(context).toSet()
-
     /** Panel pixels, [padding] included; 0 when hidden. */
-    private fun thickness(context: Context, address: String?, scale: Int?): Int {
-        if (!SlipstreamMode.isOn(context) || !isOn(context) || parts(context).isEmpty()) return 0
-        return thicknessAt(context, size(context), address, scale)
+    private fun thickness(context: Context, kind: Kind, address: String?, scale: Int?): Int {
+        if (!SlipstreamMode.isOn(context) || modules(context).shown(kind).isEmpty()) return 0
+        return thicknessAt(context, kind, size(context, kind), address, scale)
     }
 
     /** At [size] percent, in panel pixels. */
-    fun thicknessAt(context: Context, size: Int, address: String? = DevicePrefs.current(context), scale: Int? = null): Int {
-        val content = HEIGHT_DP * ScreenStream.density(context, address, scale) / 160f * size / 100
-        return maxOf(MIN_HEIGHT, content.roundToInt() + 2 * padding(context, address, scale))
+    fun thicknessAt(
+        context: Context, kind: Kind, size: Int, address: String? = DevicePrefs.current(context), scale: Int? = null,
+    ): Int {
+        val padding = 2 * padding(context, address, scale)
+        val content = (kind.height - 2 * PADDING_DP) * ScreenStream.density(context, address, scale) / 160f * size / 100
+        return maxOf(kind.least, content.roundToInt() + padding)
     }
 
     /** [edge] on a [width] by [height] screen, [Edge.AUTO] resolved. */
@@ -192,16 +198,21 @@ object Navbar {
     fun padding(context: Context, address: String? = DevicePrefs.current(context), scale: Int? = null): Int =
         (PADDING_DP * ScreenStream.density(context, address, scale) / 160f).roundToInt()
 
-    private const val PADDING_DP = 2
-
-    /** Around each bar, which floats as a dock. */
+    /** Around the navbar, which floats as a dock. */
     private const val DOCK_MARGIN_DP = 6
 
     fun dockMargin(context: Context, address: String? = DevicePrefs.current(context), scale: Int? = null): Int =
         (DOCK_MARGIN_DP * ScreenStream.density(context, address, scale) / 160f).roundToInt()
 
     /** [bar] with its margin, as [layout] took it off the view. */
-    fun strip(context: Context, bar: Bar) = Rect(bar.rect).apply { dockMargin(context).let { inset(-it, -it) } }
+    fun strip(context: Context, bar: Bar) = Rect(bar.rect).apply {
+        if (bar.kind == Kind.NAVBAR) dockMargin(context).let { inset(-it, -it) }
+    }
+
+    private const val SCREEN_CORNER_DP = 16
+
+    /** Of the screen's top corners, which the status bar rounds. */
+    fun screenCorner(context: Context): Float = SCREEN_CORNER_DP * ScreenStream.density(context) / 160f
 
     /** A dock's corner radius for its [thickness]. */
     fun corner(thickness: Int) = thickness * 0.3f

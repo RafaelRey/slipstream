@@ -74,7 +74,7 @@
             android:name=".PreviewActivity"
             android:exported="true"
             android:permission="android.permission.DUMP"
-            android:theme="@style/SlipstreamTheme" />
+            android:theme="@style/SlipstreamTheme.Preview" />
         <!-- The app's own screen: waiting for the device, then the remote once a session is up,
              brought forward when one starts. A task of its own, gone from recents once closed:
              closing it at the session's end goes back to whatever was showing before. -->
@@ -95,7 +95,7 @@
         <activity
             android:name=".PhoneRemotePreviewActivity"
             android:exported="false"
-            android:theme="@style/SlipstreamTheme"
+            android:theme="@style/SlipstreamTheme.Preview"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
 
         <!-- For adb only: DUMP is held by the shell, never by a third-party app. -->

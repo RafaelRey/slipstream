@@ -47,7 +47,7 @@ object Updates {
         data object Installing : Install
     }
 
-    var install by mutableStateOf<Install>(Install.Idle)
+    var install by shared { mutableStateOf<Install>(Install.Idle) }
         private set
 
     val installing get() = install != Install.Idle

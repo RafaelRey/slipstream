@@ -2,7 +2,6 @@ package io.github.cfraz89.slipstream
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -255,7 +254,7 @@ fun RemoteEditor(preview: (List<List<RemoteControl>>?) -> Unit, onChanged: () ->
                 "Unused",
                 color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
+                modifier = Modifier.padding(bottom = 8.dp),
             )
             FlowRow(
                 Modifier
@@ -306,7 +305,7 @@ fun RemoteEditor(preview: (List<List<RemoteControl>>?) -> Unit, onChanged: () ->
 /** A row's worth of space between rows, open where the tile would land. */
 @Composable
 private fun GapSlot(open: Boolean, snapping: Boolean) {
-    val shown by animateFloatAsState(if (open) 1f else 0f, if (snapping) snap() else tween(SLOT_MS), label = "gap")
+    val shown by animateFloatAsState(if (open) 1f else 0f, if (snapping) snap() else MaterialTheme.motionScheme.fastSpatialSpec(), label = "gap")
     if (shown <= 0f) return
     Box(Modifier.fillMaxWidth().height((TILE_HEIGHT + ROW_GAP) * shown).clipToBounds()) {
         Space(Modifier.fillMaxWidth().height(TILE_HEIGHT).padding(horizontal = TILE_GAP / 2))
@@ -316,7 +315,7 @@ private fun GapSlot(open: Boolean, snapping: Boolean) {
 /** A tile's share of a row, open where the tile would land. */
 @Composable
 private fun RowScope.TileSlot(open: Boolean, snapping: Boolean) {
-    val shown by animateFloatAsState(if (open) 1f else 0f, if (snapping) snap() else tween(SLOT_MS), label = "slot")
+    val shown by animateFloatAsState(if (open) 1f else 0f, if (snapping) snap() else MaterialTheme.motionScheme.fastSpatialSpec(), label = "slot")
     if (shown <= 0f) return
     Box(Modifier.weight(shown).padding(horizontal = TILE_GAP / 2 * shown).clipToBounds()) {
         Space(Modifier.fillMaxSize())
@@ -342,7 +341,7 @@ private fun Tile(control: RemoteControl, modifier: Modifier, lifted: Boolean = f
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(control.icon), null, tint = tint, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
         Text(
             control.title,
             Modifier.weight(1f),
@@ -368,4 +367,3 @@ private val TRAY_TILE = 156.dp
 private val CANVAS_PAD_TOP = 12.dp
 /** With the tiles' own half gaps, 12 dp to the edge. */
 private val CANVAS_PAD_SIDE = 8.dp
-private const val SLOT_MS = 200

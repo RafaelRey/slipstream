@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
@@ -24,6 +25,7 @@ class PairingReader : AccessibilityService() {
         private val CODE = Regex("""(?<!\d)(\d{3})[ -]?(\d{3})(?!\d)""")
         private const val READS = 20
         private const val READ_MS = 250L
+        private const val SETTLE_MS = 200L
         private const val TIMEOUT_MS = 2 * 60_000L
         private const val MAX_SCROLLS = 120
 
@@ -75,6 +77,7 @@ class PairingReader : AccessibilityService() {
         )
     }
     private var readsLeft = 0
+    private var lastEventAt = 0L
     /** The [Pairing.attempt] each row was last tapped for. */
     private var wirelessTapped = -1
     private var pairTapped = -1
@@ -100,7 +103,9 @@ class PairingReader : AccessibilityService() {
 
     // Android 17's dialog draws the code after its last event, so each event starts a burst of reads.
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (event.packageName?.toString() == SETTINGS) look()
+        if (event.packageName?.toString() != SETTINGS) return
+        lastEventAt = SystemClock.uptimeMillis()
+        look()
     }
 
     private fun look() {
@@ -123,7 +128,7 @@ class PairingReader : AccessibilityService() {
             if (readsLeft-- > 0) {
                 handler.postDelayed(this, READ_MS)
             } else {
-                Log.i(TAG, "Pairing reader: nothing to tap in ${roots.size} Settings window(s): ${roots.map(::titles)}")
+                Log.i(TAG, "Pairing reader: nothing to tap after $scrolls scrolls in ${roots.size} Settings window(s): ${roots.map(::titles)}")
             }
         }
     }
@@ -184,6 +189,8 @@ class PairingReader : AccessibilityService() {
         if (wireless == null) {
             // Developer options doesn't always scroll to the highlighted row, and the list only holds what's on screen.
             if (find(root, labels.developer) == null) return
+            // Rows read mid-scroll are out of date.
+            if (SystemClock.uptimeMillis() - lastEventAt < SETTLE_MS) return
             if (scrolledFor != attempt) {
                 scrolledFor = attempt
                 scrolls = 0

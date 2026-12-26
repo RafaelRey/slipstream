@@ -23,7 +23,7 @@ data class NearbyDevice(val address: String, val name: String, val state: State)
 
 /** The devices on offer, one entry per address, in the order they arrived. */
 object NearbyDevices {
-    var all by mutableStateOf(emptyList<NearbyDevice>())
+    var all by shared { mutableStateOf(emptyList<NearbyDevice>()) }
         private set
 
     @Synchronized

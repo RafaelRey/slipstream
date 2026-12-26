@@ -38,7 +38,7 @@ class PresentedBar(
     private val main = Handler(Looper.getMainLooper())
     private val frames = HandlerThread("slipstream-bar").apply { start() }
     private val reader = ImageReader.newInstance(strip.width(), strip.height(), PixelFormat.RGBA_8888, 2)
-    private val shown = BarWindow.Shown(context, strip, bar, false, tint = 1f)
+    private val shown = BarWindow.Shown(context, strip)
     /** Main thread, like the rest of the window. */
     private var owner: Owner? = null
     private var display: VirtualDisplay? = null
@@ -62,7 +62,7 @@ class PresentedBar(
                     ComposeView(this.context).apply {
                         setViewTreeLifecycleOwner(owner)
                         setViewTreeSavedStateRegistryOwner(owner)
-                        setContent { shown.Content() }
+                        setContent { shown.Content(bar) }
                     },
                 )
                 show()

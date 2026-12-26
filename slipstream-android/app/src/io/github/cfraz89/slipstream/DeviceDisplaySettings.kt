@@ -11,10 +11,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
@@ -33,7 +33,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import io.github.cfraz89.slipstream.aa.AaPicture
 import io.github.cfraz89.slipstream.ui.R as UiR
 import androidx.compose.ui.text.style.TextAlign
 import kotlin.coroutines.resume
@@ -53,7 +55,7 @@ private const val LIVE_TIMEOUT_MS = 2_000L
 private const val LIVE_STILL_SCALE = 0.5f
 private val PREVIEW_MAX_HEIGHT = 360.dp
 
-/** [device]'s scale, previewed at its screen size, and its video insets. */
+/** In a [SegmentedList]: [device]'s scale, previewed at its screen size, and its video insets. */
 @Composable
 fun DeviceDisplaySettings(context: Context, device: KnownDevice) {
     val address = device.address
@@ -80,8 +82,22 @@ fun DeviceDisplaySettings(context: Context, device: KnownDevice) {
     ListItem(
         leadingContent = { GlyphBadge(UiR.drawable.ic_sl_text_size) },
         supportingContent = { ScaleField(scale, MIN..MAX, STEP) { scale = it } },
-        colors = ListItemDefaults.onCard(),
+        shapes = ListItemDefaults.segmentShapes(),
+        colors = ListItemDefaults.segmentColors(),
     ) { Text("Scale") }
+
+    val density = ScreenStream.density(context, address, scale)
+    val noKeyboard = !SlipstreamMode.isOn(profile) &&
+        device.screen?.let { (width, height) -> !AaPicture.of(width, height).hasKeyboard(density) } == true
+    if (noKeyboard) {
+        ListItem(
+            leadingContent = {
+                Icon(painterResource(UiR.drawable.ic_sl_warning), "Warning", tint = MaterialTheme.colorScheme.tertiary)
+            },
+            shapes = ListItemDefaults.segmentShapes(),
+            colors = ListItemDefaults.segmentColors(),
+        ) { Text("Android Auto will not display keyboard at this scale") }
+    }
 
     VideoInsetsRow(address) {}
 }
@@ -117,7 +133,7 @@ private fun ScalePreview(context: Context, profile: Context, profileId: String, 
     }
     val shape = still?.takeIf { live }?.let { it.width to it.height } ?: panel
     if (shape != null && (live || note == null)) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.segment().padding(16.dp), contentAlignment = Alignment.Center) {
             Box(
                 Modifier
                     .heightIn(max = PREVIEW_MAX_HEIGHT)
@@ -134,7 +150,7 @@ private fun ScalePreview(context: Context, profile: Context, profileId: String, 
     note?.let {
         Text(
             it,
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            Modifier.segment().padding(16.dp),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

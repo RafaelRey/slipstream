@@ -43,7 +43,7 @@ class ScreenStream(
         private const val TAG = "slipstream"
         /** Every device's at scale 1; reported physical sizes are too often wrong to go by. */
         const val DENSITY = 240
-        /** Android Auto's at scale 1, which suits its larger UI. */
+        /** Android Auto's at scale 1, which suits its larger UI, where that leaves it a keyboard. */
         const val AA_DENSITY = 200
         const val REPEAT_FRAME_US = 100_000L
         const val DEFAULT_BITRATE = 8_000_000
@@ -64,7 +64,7 @@ class ScreenStream(
         const val SAMPLE_PREFIX = "stream-"
 
         /** The session's stream is on a software encoder because the hardware ones refused it. */
-        var softwareFallback by mutableStateOf(false)
+        var softwareFallback by shared { mutableStateOf(false) }
             private set
 
         /** Percent of the automatic density. */
@@ -308,18 +308,17 @@ class ScreenStream(
         c.start()
 
         // The relay also keeps a still screen sending.
-        val bar = layout.bar.takeUnless { DeviceDisplay.barsInDisplay(context) }
-        val strip = bar?.let { Navbar.strip(context, it) }
-        val overlays = listOfNotNull(
-            strip?.let { Relay.Overlay(it, Bitmap.createBitmap(it.width(), it.height(), Bitmap.Config.ARGB_8888)) },
-        )
+        val bars = if (DeviceDisplay.barsInDisplay(context)) emptyList() else layout.bars.map { it to Navbar.strip(context, it) }
+        val overlays = bars.map { (_, strip) ->
+            Relay.Overlay(strip, Bitmap.createBitmap(strip.width(), strip.height(), Bitmap.Config.ARGB_8888))
+        }
         val r = Relay(input, width, height, layout.display, overlays, fps) { stats.drawn(SystemClock.uptimeMillis()) }
         relay = r
         r.start()
-        if (bar != null && strip != null) {
-            showBar = { PresentedBar(context, strip, bar) { r.overlay(0, it) } }
-            relayBar = showBar?.invoke()
+        showBars = {
+            bars.withIndex().associate { (i, bar) -> bar.first.kind to PresentedBar(context, bar.second, bar.first) { r.overlay(i, it) } }
         }
+        relayBars = showBars()
         val cueSize = (viewHeight * CUE_FRACTION).roundToInt()
         backCue = Cues.back(cueSize)
         selectCue = Cues.select(cueSize)
@@ -388,21 +387,22 @@ class ScreenStream(
     }
 
     private var labelHeight = 0
-    private var showBar: (() -> PresentedBar)? = null
-    @Volatile private var relayBar: PresentedBar? = null
+    private var showBars: () -> Map<Navbar.Kind, PresentedBar> = { emptyMap() }
+    /** Empty with the bars in the display. */
+    @Volatile private var relayBars = emptyMap<Navbar.Kind, PresentedBar>()
 
-    /** Rebuilt, for its parts. */
-    fun redrawBar() {
+    /** Rebuilt, for their parts. */
+    fun redrawBars() {
         watchdogHandler.post {
-            relayBar?.close()
-            relayBar = showBar?.invoke()
+            relayBars.values.forEach { it.close() }
+            relayBars = showBars()
         }
     }
 
-    /** Panel pixels in the bar's [Navbar.strip]. False without a bar. */
-    fun touchBar(action: Int, pointer: Int, panelX: Float, panelY: Float): Boolean {
-        val bar = relayBar ?: return false
-        bar.touch(action, pointer, panelX, panelY)
+    /** Panel pixels in [bar]'s [Navbar.strip]. False without that bar. */
+    fun touchBar(bar: Navbar.Kind, action: Int, pointer: Int, panelX: Float, panelY: Float): Boolean {
+        val shown = relayBars[bar] ?: return false
+        shown.touch(action, pointer, panelX, panelY)
         return true
     }
 
@@ -444,9 +444,9 @@ class ScreenStream(
         if (current === this) current = null
         watchdogHandler.removeCallbacks(watchdog)
         statsLog.shutdownNow()
-        showBar = null
-        relayBar?.close()
-        relayBar = null
+        showBars = { emptyMap() }
+        relayBars.values.forEach { it.close() }
+        relayBars = emptyMap()
         reopen = null
         reshowBars = null
         closeBars?.run()

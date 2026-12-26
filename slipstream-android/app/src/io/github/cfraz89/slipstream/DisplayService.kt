@@ -879,7 +879,9 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
      * Joins the device's AP as the primary network, with network switching locked and autojoin
      * off so it's never joined outside a session.
      */
-    override fun joinPrimary(ssid: String, passphrase: String?): Boolean {
+    override fun joinPrimary(ssid: String, passphrase: String?): String = switchOver(ssid, passphrase).name
+
+    private fun switchOver(ssid: String, passphrase: String?): PrimaryJoin {
         // Apps targeting Q+ can't enable WiFi.
         if ("Wifi is disabled" in run("cmd", "wifi", "status")) {
             Log.i(TAG, "Turning WiFi on")
@@ -897,14 +899,21 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         } else {
             run("cmd", "wifi", "connect-network", ssid, "wpa2", passphrase, "-d")
         }
-        connect()
+        val asked = connect()
+        if (PrimaryJoin.refused(asked)) {
+            // Reports drop lines naming the command, as they may hold the password.
+            Log.w(TAG, "Android won't let the shell switch WiFi to $ssid")
+            leavePrimary(null)
+            return PrimaryJoin.UNAVAILABLE
+        }
+        if ("Connection failed" in asked) Log.w(TAG, "Android couldn't start connecting to $ssid")
         val connected = "Wifi is connected to \"$ssid\""
         val deadline = SystemClock.uptimeMillis() + PRIMARY_JOIN_MS
         var askedAt = SystemClock.uptimeMillis()
         while (SystemClock.uptimeMillis() < deadline) {
             if (connected in run("cmd", "wifi", "status")) {
                 run("cmd", "wifi", "set-connected-score", CONNECTED_SCORE.toString())
-                return true
+                return PrimaryJoin.JOINED
             }
             // A rejected association gets the AP blocklisted; asking again clears that.
             if (SystemClock.uptimeMillis() - askedAt >= PRIMARY_RETRY_MS) {
@@ -916,7 +925,7 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         }
         Log.w(TAG, "WiFi not switched over to $ssid after ${PRIMARY_JOIN_MS}ms")
         leavePrimary(ssid)
-        return false
+        return PrimaryJoin.TIMED_OUT
     }
 
     override fun leavePrimary(ssid: String?) {

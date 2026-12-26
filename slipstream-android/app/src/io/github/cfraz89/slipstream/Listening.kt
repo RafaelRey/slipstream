@@ -26,7 +26,7 @@ object Listening {
     /** Registering can fail briefly as Bluetooth comes up. */
     const val PATIENCE_MS = 10_000L
 
-    var current by mutableStateOf<Loadable<Unit>>(Loadable.Loading)
+    var current by shared { mutableStateOf<Loadable<Unit>>(Loadable.Loading) }
         private set
     /** Called on any thread. */
     val listeners = CopyOnWriteArraySet<() -> Unit>()

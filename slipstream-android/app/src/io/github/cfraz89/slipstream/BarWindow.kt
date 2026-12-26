@@ -55,6 +55,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -79,7 +86,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.thread
 
-/** The navbar, drawn by the launcher in the strip freeform keeps apps out of. */
+/** The navbar and status bar, drawn by the launcher in the strips freeform keeps apps out of. */
 object BarWindow {
     /** So a quick tap shows. */
     // Of the navbar's content height.
@@ -96,6 +103,8 @@ object BarWindow {
     /** After the status: less on a vertical bar, where it ends in a short line. */
     private const val STATUS_END = 0.5f
     private const val STACKED_STATUS_END = 0.2f
+    /** Of the status bar's content height. */
+    private const val SLIM_STATUS = 1.8f
     /** Outlines the app on top: the app icon's blue. */
     private const val ACTIVE = 0xff005faf
     private const val DIMMED = 0.4f
@@ -147,10 +156,11 @@ object BarWindow {
             .map { if (it.full) HomeBars.Side(it.index, Rect(apps), 0, it.value, full = true) else it }
         val full = split.any { it.full }
         val whole = Rect(0, 0, view.width(), view.height())
-        val grip = layout.bar?.takeUnless { Navbar.ignoresImmersive(context) }
+        val collapses = layout.bars.isNotEmpty()
+        val grip = layout.bar?.takeIf { collapses }
             ?.let { Navbar.grip(context, it, view).apply { offset(-view.left, -view.top) } }
-        val immersive = grip?.let { g ->
-            Rect(whole).apply {
+        val immersive = if (!collapses) null else Rect(whole).apply {
+            grip?.let { g ->
                 when {
                     g.height() == whole.height() && g.left == 0 -> left = g.right
                     g.height() == whole.height() -> right = g.left
@@ -159,21 +169,20 @@ object BarWindow {
                 }
             }
         }
-        val shown = Shown(
-            context, view, layout.bar, Navbar.Part.TASKBAR in Navbar.parts(context),
-            full = full, grips = grip != null,
-        )
+        val shown = Shown(context, view, full = full, grips = collapses)
         val insets = Rect(apps.left, apps.top, view.width() - apps.right, view.height() - apps.bottom)
-        val strip = layout.bar?.let { Navbar.strip(context, it).apply { offset(-view.left, -view.top) } }
-        val panels = listOfNotNull(
-            layout.bar?.let {
-                HomeBars.Panel(
-                    Rect(it.rect).apply { offset(-view.left, -view.top) }, Navbar.corner(it.thickness),
-                    Color(Navbar.BACKGROUND).copy(alpha = TINT).toArgb(), strip, shown.flat,
-                    grip = grip, collapsed = shown.collapsed,
-                ) { shown.NavbarPanel(it) }
-            },
-        )
+        val panels = layout.bars.map {
+            val rect = Rect(it.rect).apply { offset(-view.left, -view.top) }
+            val status = it.kind == Navbar.Kind.STATUS
+            HomeBars.Panel(
+                rect, if (status) 0f else Navbar.corner(it.thickness),
+                Color(Navbar.BACKGROUND).copy(alpha = TINT).toArgb(),
+                Navbar.strip(context, it).apply { offset(-view.left, -view.top) }, shown.flat,
+                // The status bar leaves no grip: it slides off the screen, and back with the navbar.
+                grip = if (status && collapses) Rect(rect).apply { offset(0, -rect.height()) } else grip,
+                collapsed = shown.collapsed,
+            ) { collapsed -> shown.Panel(it, collapsed) }
+        }
         val bars = HomeBars.Bars(
             id, insets, panels, split, shown.covered, { DeviceDisplay.goHome(context) },
             { Session.current?.splitChanged() }, view,
@@ -185,7 +194,11 @@ object BarWindow {
             apps, ComponentName(context, HomeActivity::class.java).flattenToString(),
             docked.map { it.rect }, docked.map { it.app!! }, immersive,
         )
-        val swipe = grip?.let { edgeSwipe(context, it, whole, shown) }
+        val swipe = if (!collapses) null else {
+            val px = ScreenStream.density(context, DevicePrefs.current(context), null) / 160f
+            val top = layout.status?.let { Rect(0, 0, whole.right, it.thickness) }
+            EdgeSwipe(listOfNotNull(grip, top).map { GripSwipe(it, whole, px) }, shown)
+        }
         edge = swipe
         return Runnable {
             if (edge === swipe) edge = null
@@ -196,19 +209,17 @@ object BarWindow {
         }
     }
 
-    /** Starting in [zone], [distance] px along ([dx], [dy]) reveals [shown]. */
-    private class EdgeSwipe(val gesture: GripSwipe, val shown: Shown)
+    /** Any of [gestures] reveals [shown]. */
+    private class EdgeSwipe(val gestures: List<GripSwipe>, val shown: Shown)
+
+    /** A swipe that may reveal the bars, from where it began. */
+    private class Swipe(val x: Float, val y: Float, val gestures: List<GripSwipe>)
 
     @Volatile private var edge: EdgeSwipe? = null
-    /** Where a swipe that may reveal the navbar began. On the touch thread. */
-    private var swipeFrom: android.graphics.PointF? = null
+    /** On the touch thread. */
+    private var swiping: Swipe? = null
 
-    /** The collapsed navbar's [grip], with room inward for a gloved finger, in display pixels. */
-    private fun edgeSwipe(context: Context, grip: Rect, view: Rect, shown: Shown): EdgeSwipe {
-        val px = ScreenStream.density(context, DevicePrefs.current(context), null) / 160f
-        return EdgeSwipe(GripSwipe(grip, view, px), shown)
-    }
-
+    /** From a collapsed bar's [grip], with room inward for a gloved finger, in display pixels. */
     internal class GripSwipe(grip: Rect, view: Rect, px: Float) {
         private val distance = (SWIPE_DP * px).toInt()
         private val reach = (SWIPE_START_DP * px).toInt()
@@ -229,27 +240,25 @@ object BarWindow {
         }
     }
 
-    /** A swipe in from the collapsed navbar's edge reveals it. */
+    /** A swipe in from a collapsed bar's edge reveals them all. */
     fun touched(action: Int, pointer: Int, x: Float, y: Float) {
-        val swipe = edge ?: return
+        val edge = edge ?: return
         if (pointer != 0) return
         when (action) {
-            Touch.DOWN -> swipeFrom = android.graphics.PointF(x, y).takeIf {
-                swipe.shown.collapsed.value && swipe.gesture.starts(x, y)
-            }
-            Touch.MOVE -> swipeFrom?.let { from ->
-                if (swipe.gesture.reveals(x - from.x, y - from.y)) {
-                    swipeFrom = null
-                    main.post { swipe.shown.reveal() }
+            Touch.DOWN -> swiping = Swipe(x, y, edge.gestures.filter { it.starts(x, y) }).takeIf { edge.shown.collapsed.value }
+            Touch.MOVE -> swiping?.let { from ->
+                if (from.gestures.any { it.reveals(x - from.x, y - from.y) }) {
+                    swiping = null
+                    main.post { edge.shown.reveal() }
                 }
             }
-            else -> swipeFrom = null
+            else -> swiping = null
         }
     }
 
-    private class State {
-        var modules by mutableStateOf(emptyList<Navbar.Part>())
-        val parts get() = modules.toSet()
+    private class State(modules: BarModules) {
+        var modules by mutableStateOf(modules)
+        val parts get() = modules.shown()
         var status by mutableStateOf<Navbar.Status?>(null)
         /** As [Taskbar.arrange] gives them. */
         var apps by mutableStateOf(emptyList<String>())
@@ -277,22 +286,19 @@ object BarWindow {
     }
 
     /**
-     * [settings] is read for the profile's choices; the bar is placed relative to [view], tinted with
-     * [tint]'s alpha. [full] shows it as if under a fullscreen app. With [grips], it collapses to a
-     * grip under an immersive app. A [preview] is inert, its taskbar showing the favourites.
+     * The bars' contents. [settings] is read for the profile's choices; bars are placed relative to
+     * [view]. [full] shows them as if under a fullscreen app. With [grips], they collapse under an
+     * immersive app. A [preview] is inert, its taskbar showing the favourites.
      */
     class Shown(
         private val settings: Context,
         private val view: Rect,
-        private val bar: Navbar.Bar?,
-        private val taskbar: Boolean,
-        private val tint: Float = TINT,
         private val full: Boolean = false,
         private val grips: Boolean = false,
         private val preview: Boolean = false,
     ) {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-        private val state = State()
+        private val state = State(Navbar.modules(settings))
         private val grip = GripReveal(scope)
         private val tapped = Channel<Unit>(Channel.CONFLATED)
         /** An app fills the apps' bounds over home. */
@@ -308,45 +314,58 @@ object BarWindow {
         val collapsed: androidx.compose.runtime.State<Boolean> = derivedStateOf { look.value.collapsed }
 
         init {
-            state.modules = Navbar.modules(settings)
-            if (bar != null) scope.launch { refreshStatus() }
+            scope.launch { refreshStatus() }
             if (!preview) scope.launch { refreshApps() }
         }
 
-        /** The navbar, placed and tinted. */
+        /** [bar], placed on black. */
         @Composable
-        fun Content() {
+        fun Content(bar: Navbar.Bar) {
             Box(Modifier.fillMaxSize()) {
-                bar?.let { b ->
-                    Box(Modifier.at(b).background(Color(Navbar.BACKGROUND).copy(alpha = tint))) { NavbarPanel() }
-                }
+                Box(Modifier.at(bar).background(Color(Navbar.BACKGROUND))) { Panel(bar, collapsed = false) }
             }
         }
 
-        /** The navbar alone, filling its window, or its grip. */
+        /** [bar] alone, filling its window, or its grip. */
         @Composable
-        fun NavbarPanel(showGrip: Boolean = false) {
+        fun Panel(bar: Navbar.Bar, collapsed: Boolean) {
             val ripple = RippleConfiguration(Color(Navbar.FOREGROUND), RippleAlpha(0.3f, 0.2f, 0.15f, 0.3f))
             CompositionLocalProvider(LocalRippleConfiguration provides ripple) {
-                bar?.let {
-                    if (showGrip) {
-                        Grip(it)
-                    } else {
-                        val alpha by animateFloatAsState(if (look.value.dimmed) DIMMED else 1f, label = "dimmed")
-                        val size = Modifier.requiredSize(it.rect.width().toFloat().dp(), it.rect.height().toFloat().dp())
-                        Box(size.graphicsLayer { this.alpha = alpha }) { NavbarContent(it) }
-                    }
+                if (collapsed && bar.kind == Navbar.Kind.NAVBAR) {
+                    Grip(bar)
+                } else {
+                    val alpha by animateFloatAsState(if (look.value.dimmed) DIMMED else 1f, label = "dimmed")
+                    val size = Modifier.requiredSize(bar.rect.width().toFloat().dp(), bar.rect.height().toFloat().dp())
+                    Box(size.graphicsLayer { this.alpha = alpha }) { Modules(bar) }
+                    if (bar.kind == Navbar.Kind.STATUS) ScreenCorners(size)
                 }
             }
         }
 
-        /** A pill across the strip, which shows the bar for [REVEAL_MS] when touched anywhere. */
+        /** Black outside the screen's rounded top corners. */
+        @Composable
+        fun ScreenCorners(modifier: Modifier) {
+            val radius = Navbar.screenCorner(settings).dp()
+            Canvas(modifier.clipToBounds()) {
+                val r = radius.toPx()
+                val corners = Path().apply {
+                    addRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, r))
+                    // Past the bar's end, so only its top is rounded.
+                    addRoundRect(RoundRect(0f, 0f, size.width, size.height + 2 * r, CornerRadius(r)))
+                    fillType = PathFillType.EvenOdd
+                }
+                clipRect(0f, 0f, size.width, minOf(r, size.height)) { drawPath(corners, Color.Black) }
+            }
+        }
+
+        /** A pill across the strip, which shows the bars for [REVEAL_MS] when touched anywhere. */
         @Composable
         private fun Grip(bar: Navbar.Bar) {
+            val modules = state.modules.shown(bar.kind)
             // Give the d-pad a target while the expanded buttons are out of composition.
             val focus = when {
-                Navbar.Part.BUTTONS in state.modules -> homeButton()
-                Navbar.Part.TASKBAR in state.modules -> state.apps.firstOrNull()?.let { HomeBars.Focus.Entry(it) }
+                Navbar.Part.BUTTONS in modules -> homeButton()
+                Navbar.Part.TASKBAR in modules -> state.apps.firstOrNull()?.let { HomeBars.Focus.Entry(it) }
                 else -> null
             }
             Box(Modifier.fillMaxSize().target(bar, focus).clickable { reveal() }, contentAlignment = Alignment.Center) {
@@ -366,7 +385,7 @@ object BarWindow {
             val r = bar.rect
             return offset((r.left - view.left).toFloat().dp(), (r.top - view.top).toFloat().dp())
                 .size(r.width().toFloat().dp(), r.height().toFloat().dp())
-                .clip(RoundedCornerShape(Navbar.corner(bar.thickness).dp()))
+                .clip(if (bar.kind == Navbar.Kind.STATUS) RectangleShape else RoundedCornerShape(Navbar.corner(bar.thickness).dp()))
         }
 
         fun close() = scope.cancel()
@@ -392,7 +411,7 @@ object BarWindow {
                 state.active = active
                 state.covered.value = covered
                 state.immersive = active in immersive
-                if (taskbar) {
+                if (Navbar.Part.TASKBAR in state.parts) {
                     val (recent, pinned) = withContext(Dispatchers.IO) { Shell.recentApps() to ShortcutStore.all(settings) }
                     state.apps = Taskbar.arrange(state.apps, pinned, recent, state.capacity)
                 }
@@ -412,9 +431,9 @@ object BarWindow {
             }
         }
 
-        /** [Navbar.modules] in order, the flexible ones sharing the room the rest leave. */
+        /** [bar]'s in order, the flexible ones sharing the room the rest leave. */
         @Composable
-        fun NavbarContent(bar: Navbar.Bar, modules: List<Navbar.Part> = state.modules) {
+        fun Modules(bar: Navbar.Bar, modules: List<Navbar.Part> = state.modules.shown(bar.kind)) {
             val end = endInset(bar)
             val none = 0f.dp()
             val inset = { part: Navbar.Part? -> if (part != null && part.status) end else none }
@@ -441,16 +460,18 @@ object BarWindow {
         @Composable
         private fun Gap(bar: Navbar.Bar, previous: Navbar.Part?, part: Navbar.Part) {
             if (previous?.status != true || !part.status) return
-            val h = Navbar.contentHeight(bar.thickness, bar.padding).toFloat()
+            val h = statusHeight(bar)
             Spacer(Modifier.size((h * if (bar.vertical) STACKED_GAP else 0.4f).dp()))
         }
 
         /** Between a status module and the bar's end. */
         @Composable
-        private fun endInset(bar: Navbar.Bar): Dp {
-            val h = Navbar.contentHeight(bar.thickness, bar.padding).toFloat()
-            return (h * if (bar.vertical) STACKED_STATUS_END else STATUS_END).dp()
-        }
+        private fun endInset(bar: Navbar.Bar): Dp =
+            (statusHeight(bar) * if (bar.vertical) STACKED_STATUS_END else STATUS_END).dp()
+
+        /** The content height status modules are drawn for: past the slim bar's, whose text would be tiny. */
+        private fun statusHeight(bar: Navbar.Bar) =
+            Navbar.contentHeight(bar.thickness, bar.padding) * if (bar.kind == Navbar.Kind.STATUS) SLIM_STATUS else 1f
 
         private fun homeButton() = if (state.covered.value) HomeBars.Focus.Home else HomeBars.Focus.Apps
 
@@ -459,7 +480,7 @@ object BarWindow {
         /** One module as the bar draws it; a flexible one fills [modifier]. */
         @Composable
         fun Module(bar: Navbar.Bar, part: Navbar.Part, modifier: Modifier = Modifier) {
-            val h = Navbar.contentHeight(bar.thickness, bar.padding).toFloat()
+            val h = if (part.status) statusHeight(bar) else Navbar.contentHeight(bar.thickness, bar.padding).toFloat()
             val stacked = bar.vertical
             val iconHeight = (h * LocalBarScale.current).roundToInt()
             val status = state.status
@@ -481,7 +502,7 @@ object BarWindow {
                     }
                     if (stacked) Column(modifier) { buttons() } else Row(modifier.fillMaxHeight()) { buttons() }
                 }
-                Navbar.Part.TASKBAR -> if (taskbar) TaskbarContent(bar, modifier) else Spacer(modifier)
+                Navbar.Part.TASKBAR -> TaskbarContent(bar, modifier)
                 Navbar.Part.SPACER -> Spacer(modifier)
                 Navbar.Part.SIGNAL -> Row(modifier, verticalAlignment = Alignment.CenterVertically) {
                     status?.network?.takeIf { status.signal != null }?.let {

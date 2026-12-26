@@ -88,8 +88,10 @@ class DockTest {
     fun switchingToItFromTheTaskbarMakesItFullscreen() {
         home.awaitDocked()
         DeviceDisplay.switchTo(home.context, DOCKED)
-        val navbar = HomeBars.current!!.panels.single().flat!!
-        home.waitFor("$DOCKED filling the display to the navbar") { home.bounds(DOCKED) == Rect(0, 0, WIDTH, navbar.top) }
+        val (navbar, status) = HomeBars.current!!.panels.map { it.flat!! }
+        home.waitFor("$DOCKED filling the display between the bars") {
+            home.bounds(DOCKED) == Rect(0, status.bottom, WIDTH, navbar.top)
+        }
         home.waitFor("home covered") { Shell.coversHome() && HomeBars.current?.covered?.value == true }
         val recent = Shell.recentApps()
         assertTrue(DOCKED in recent)

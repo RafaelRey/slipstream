@@ -162,7 +162,8 @@ class RemoteDim(private val activity: Activity, private val live: () -> Boolean)
                 onCheckedChange = { put(KEY_AUTO, it) },
                 leadingContent = { GlyphBadge(R.drawable.ic_sl_brightness_auto) },
                 trailingContent = { RowSwitch(auto) },
-                colors = ListItemDefaults.onCard(),
+                shapes = ListItemDefaults.segmentShapes(),
+                colors = ListItemDefaults.segmentColors(),
             ) { Text("Auto brightness") }
             if (auto) {
                 SliderRow(
@@ -186,7 +187,8 @@ class RemoteDim(private val activity: Activity, private val live: () -> Boolean)
                 },
                 leadingContent = { GlyphBadge(R.drawable.ic_sl_brightness) },
                 trailingContent = { RowSwitch(on) },
-                colors = ListItemDefaults.onCard(),
+                shapes = ListItemDefaults.segmentShapes(),
+                colors = ListItemDefaults.segmentColors(),
             ) { Text("Dim when idle") }
             SliderRow(
                 "Idle brightness", on, idle(context).toFloat(), IDLE_MIN..IDLE_MAX,
@@ -260,7 +262,8 @@ class RemoteDim(private val activity: Activity, private val live: () -> Boolean)
                         },
                     )
                 },
-                colors = ListItemDefaults.onCard(),
+                shapes = ListItemDefaults.segmentShapes(),
+                colors = ListItemDefaults.segmentColors(),
             ) {
                 Row {
                     Text(title, Modifier.weight(1f))
@@ -288,7 +291,8 @@ class RemoteDim(private val activity: Activity, private val live: () -> Boolean)
                 leadingContent = { GlyphBadge(icon, muted = !enabled) },
                 supportingContent = { Text(name(value)) },
                 trailingContent = { Chevron() },
-                colors = ListItemDefaults.onCard(),
+                shapes = ListItemDefaults.segmentShapes(),
+                colors = ListItemDefaults.segmentColors(),
             ) { Text(title) }
             if (choosing) {
                 ChoiceDialog(title, options.map(name), options.indexOf(value), { choosing = false }) {

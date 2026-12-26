@@ -21,9 +21,9 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * Joins the accessory's AP and binds this process to it. With shell access it becomes the primary
- * network, keeping the radio on one channel; other traffic stays on mobile data. Otherwise it's a
- * local-only second network.
+ * Joins the accessory's AP and binds this process to it. Where the shell may switch networks it
+ * becomes the primary network, keeping the radio on one channel; other traffic stays on mobile
+ * data. Otherwise it's a local-only second network, which Android asks the user to approve.
  */
 class AccessoryWifi(context: Context, private val handler: Handler) {
     interface Result {
@@ -97,24 +97,25 @@ class AccessoryWifi(context: Context, private val handler: Handler) {
         @Suppress("DEPRECATION")
         if (!wifi.isWifiEnabled) wifi.isWifiEnabled = true
         SHELL.execute {
-            // Null without the shell server.
-            val primary = if (Shell.available()) Shell.joinPrimary(ssid, passphrase) else null
+            val primary = Shell.joinPrimary(ssid, passphrase)
             handler.post {
                 if (pending !== result) {
-                    if (primary == true) SHELL.execute { Shell.leavePrimary(ssid) }
-                } else if (primary == false) {
-                    answer(null, "the accessory's WiFi did not come up")
-                } else if (primary == true) {
-                    primarySsid = ssid
-                    Log.i(TAG, "Switched the phone's WiFi over to $ssid")
-                    request(
-                        NetworkRequest.Builder()
-                            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                            .build(),
-                    )
-                } else {
-                    joinLocalOnly(ssid, passphrase, bssid)
+                    if (primary == PrimaryJoin.JOINED) SHELL.execute { Shell.leavePrimary(ssid) }
+                    return@post
+                }
+                when (primary) {
+                    PrimaryJoin.JOINED -> {
+                        primarySsid = ssid
+                        Log.i(TAG, "Switched the phone's WiFi over to $ssid")
+                        request(
+                            NetworkRequest.Builder()
+                                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                                .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                                .build(),
+                        )
+                    }
+                    PrimaryJoin.TIMED_OUT -> answer(null, "the accessory's WiFi did not come up")
+                    PrimaryJoin.UNAVAILABLE -> joinLocalOnly(ssid, passphrase, bssid)
                 }
             }
         }

@@ -72,9 +72,9 @@ private class Favourites(private val context: android.content.Context) {
             }
         }
         Box(Modifier.fillMaxSize()) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(pageMargin)) {
                 HeadingNote("Shown on home in this order. Drag to reorder, swipe away to remove.")
-                if (shortcuts.isNotEmpty()) SectionCard(MaterialTheme.colorScheme.surfaceContainer) { List() }
+                if (shortcuts.isNotEmpty()) SegmentedList { List() }
                 // Clear of the button.
                 Spacer(Modifier.height(80.dp))
             }
@@ -87,7 +87,7 @@ private class Favourites(private val context: android.content.Context) {
                             .putExtra(AppPickerActivity.EXTRA_CURRENT, null as String?),
                     )
                 },
-                Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                Modifier.align(Alignment.BottomEnd).padding(pageMargin),
                 containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                 contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
             )
@@ -131,8 +131,6 @@ private class Favourites(private val context: android.content.Context) {
                 },
             ) {
                 ListItem(
-                    // Opaque, over the swipe's background.
-                    modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainer),
                     leadingContent = { PictureBadge(runCatching { packageManager.getActivityIcon(component) }.getOrNull()) },
                     trailingContent = {
                         Icon(
@@ -146,21 +144,23 @@ private class Favourites(private val context: android.content.Context) {
                                     change.consume()
                                     offset += amount.y
                                     val at = shortcuts.indexOf(component)
+                                    val gap = ListItemDefaults.SegmentedGap.roundToPx()
                                     val next = shortcuts.getOrNull(at + 1)
                                     val previous = shortcuts.getOrNull(at - 1)
                                     // Swaps once past half the neighbour, keeping the row under the finger.
                                     if (next != null && offset > (heights[next] ?: 0) / 2f) {
-                                        offset -= heights[next] ?: 0
+                                        offset -= (heights[next] ?: 0) + gap
                                         shortcuts.add(at + 1, shortcuts.removeAt(at))
                                     } else if (previous != null && offset < -(heights[previous] ?: 0) / 2f) {
-                                        offset += heights[previous] ?: 0
+                                        offset += (heights[previous] ?: 0) + gap
                                         shortcuts.add(at - 1, shortcuts.removeAt(at))
                                     }
                                 }
                             },
                         )
                     },
-                    colors = ListItemDefaults.onCard(),
+                    shapes = ListItemDefaults.segmentShapes(),
+                    colors = ListItemDefaults.segmentColors(),
                 ) { Text(label(component) ?: component.packageName) }
             }
         }

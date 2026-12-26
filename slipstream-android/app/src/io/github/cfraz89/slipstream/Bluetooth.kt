@@ -74,10 +74,10 @@ class Bluetooth(
         }
 
         /** A linked disabled Android Auto device, left to Android Auto with our CarPlay records withdrawn. */
-        var pausedFor by mutableStateOf<BluetoothDevice?>(null)
+        var pausedFor by shared { mutableStateOf<BluetoothDevice?>(null) }
             private set
         /** Paused while Android Auto projects to it. */
-        var pausedOnAndroidAuto by mutableStateOf(false)
+        var pausedOnAndroidAuto by shared { mutableStateOf(false) }
             private set
         /** Unpaused by the user, until it unlinks. */
         @Volatile private var unpaused: String? = null

@@ -51,6 +51,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import android.text.format.Formatter
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +59,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.Image
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -73,6 +75,7 @@ import androidx.navigation.navArgument
 import androidx.compose.animation.core.EaseInCubic
 import androidx.compose.animation.core.EaseOutCubic
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
@@ -115,7 +118,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         LAYOUT("Layout", R.drawable.ic_sl_split_side),
         WALLPAPER("Wallpaper", R.drawable.ic_sl_wallpaper),
         FAVOURITES("Favourites", R.drawable.ic_sl_shortcuts),
-        NAVBAR("Navbar", R.drawable.ic_sl_bar_edge),
+        BARS("Bars",R.drawable.ic_sl_bar_edge),
         CONTROLS("Controls", R.drawable.ic_sl_remote),
         DISPLAY("Display", R.drawable.ic_sl_brightness),
     }
@@ -249,14 +252,16 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         modifier: Modifier = Modifier,
         builder: NavGraphBuilder.() -> Unit,
     ) {
+        val slide = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+        val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
         NavHost(
             controller,
             startDestination = start,
             modifier = modifier,
-            enterTransition = { slideInHorizontally { it } + fadeIn() },
-            exitTransition = { slideOutHorizontally { -it / 4 } + fadeOut() },
-            popEnterTransition = { slideInHorizontally { -it / 4 } + fadeIn() },
-            popExitTransition = { slideOutHorizontally { it } + fadeOut() },
+            enterTransition = { slideInHorizontally(slide) { it } + fadeIn(fade) },
+            exitTransition = { slideOutHorizontally(slide) { -it / 4 } + fadeOut(fade) },
+            popEnterTransition = { slideInHorizontally(slide) { -it / 4 } + fadeIn(fade) },
+            popExitTransition = { slideOutHorizontally(slide) { it } + fadeOut(fade) },
             // Seeked by gesture progress: shrinks early, moves mostly after release.
             predictivePopEnterTransition = { edge ->
                 scaleIn(tween(easing = EaseInCubic), 0.9f) +
@@ -349,16 +354,16 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                             Modifier
                                 .fillMaxSize()
                                 .verticalScroll(scrolls.getValue(shown))
-                                .padding(top = 8.dp, bottom = 96.dp),
+                                .padding(start = pageMargin, end = pageMargin, top = pageMargin, bottom = 96.dp),
                         ) {
                             TabContent(shown, devices)
                         } }
                     }
                     androidx.compose.animation.AnimatedVisibility(
                         pager.currentPage == SettingsTab.PROFILES.ordinal,
-                        Modifier.align(Alignment.BottomEnd).padding(16.dp),
-                        enter = scaleIn() + fadeIn(),
-                        exit = scaleOut() + fadeOut(),
+                        Modifier.align(Alignment.BottomEnd).padding(pageMargin),
+                        enter = scaleIn(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                        exit = scaleOut(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
                     ) {
                         ExtendedFloatingActionButton(
                             { Text("Add profile") },
@@ -378,13 +383,13 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         when (shown) {
             SettingsTab.DEVICES -> if (devices.isEmpty()) NoDevices() else {
                 TabNote("Devices that we have paired with. Pair a new device from the home screen.")
-                DevicesList(devices) { openDevice(it) }
+                SegmentedList { DevicesList(devices) { openDevice(it) } }
             }
             SettingsTab.PROFILES -> {
                 TabNote("The settings used for assigned devices.")
-                ProfilesList(this@SettingsActivity) { openProfile(it) }
+                SegmentedList { ProfilesList(this@SettingsActivity) { openProfile(it) } }
             }
-            SettingsTab.HELP -> HelpCard()
+            SettingsTab.HELP -> SegmentedList { HelpRows() }
         }
     }
 
@@ -394,7 +399,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
             text,
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+            modifier = Modifier.padding(bottom = HEADING_GAP),
         )
     }
 
@@ -432,18 +437,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 key(revision, id) { Profiles.all(this@SettingsActivity).firstOrNull { it.id == id }?.let { profile ->
                     val isDefault = Profiles.default(this@SettingsActivity).id == profile.id
                     if (section != null) {
-                        TopBar(section.title, ::up, subtitle = profile.name) {
-                            val preview: (() -> Unit)? = when (section) {
-                                Section.UI -> { -> previewDisplay(profile.id) }
-                                Section.REMOTE -> { -> previewPhone(profile.id) }
-                                else -> null
-                            }
-                            preview?.let {
-                                Tooltipped("Preview") {
-                                    IconButton(it) { Icon(painterResource(R.drawable.ic_sl_preview), "Preview") }
-                                }
-                            }
-                        }
+                        TopBar(section.title, ::up, subtitle = profile.name)
                     } else {
                         TopBar(if (isDefault) profile.name else title.ifBlank { profile.name }, ::up) {
                             if (!isDefault) DeleteProfileButton(this@SettingsActivity, profile, ::back)
@@ -453,7 +447,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 SharedTransitionLayout(Modifier.weight(1f)) {
                     SlidingNavHost(inner, MENU) {
                         composable(MENU) {
-                            MenuPage(id) { profile, isDefault ->
+                            MenuPage(id, PaddingValues(start = pageMargin, end = pageMargin, top = 8.dp, bottom = 24.dp)) { profile, isDefault ->
                                 ModeCard()
                                 Previews(profile.id, null, Modifier.padding(vertical = 8.dp), page = this@composable)
                                 if (!isDefault) ProfileIdentity(this@SettingsActivity, profile, onRenamed = { title = it })
@@ -470,10 +464,14 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
 
     /** One page of [ProfileScreen], re-read on each change. */
     @Composable
-    private fun MenuPage(id: String, content: @Composable ColumnScope.(Profile, Boolean) -> Unit) {
+    private fun MenuPage(
+        id: String,
+        padding: PaddingValues = PaddingValues(pageMargin),
+        content: @Composable ColumnScope.(Profile, Boolean) -> Unit,
+    ) {
         val scroll = rememberScrollState()
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp)) {
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(padding)) {
                 key(revision, id) { Profiles.all(this@SettingsActivity).firstOrNull { it.id == id }?.let { profile ->
                     content(profile, Profiles.default(this@SettingsActivity).id == profile.id)
                 } }
@@ -486,21 +484,33 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     private fun SharedTransitionScope.Workspace(id: String, section: Section, page: AnimatedVisibilityScope) {
         val context = this@SettingsActivity
         val tools = when (section) {
-            Section.UI -> listOf(Editor.LAYOUT, Editor.WALLPAPER, Editor.FAVOURITES, Editor.NAVBAR)
+            Section.UI -> listOf(Editor.LAYOUT, Editor.WALLPAPER, Editor.FAVOURITES, Editor.BARS)
             Section.REMOTE -> listOf(Editor.CONTROLS, Editor.DISPLAY)
         }
         var tool by rememberSaveable(id, section) { mutableStateOf(tools.first()) }
         val panel = previewScreen ?: remember(id) { previewPanel(context, id) }
         var draft by remember(tool) { mutableStateOf<List<List<RemoteControl>>?>(null) }
-        val navbar = remember(id) { NavbarSettings(ProfileContext(context, id)) }
+        val bars = remember(id) { BarsSettings(ProfileContext(context, id)) }
+        val layer = rememberGraphicsLayer()
+        val thumbnail = remember(layer) { Thumbnail(layer) }
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val previewHeight = minOf(224.dp, maxHeight * 0.32f)
             Column {
                 Box(Modifier.fillMaxWidth().height(previewHeight).padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
                     Previews(
                         id, section, Modifier.padding(horizontal = 24.dp), page,
-                        navbar = navbar, editingBar = tool == Editor.NAVBAR, draft = draft,
+                        bars = bars, editingBars = tool == Editor.BARS, draft = draft, thumbnail = thumbnail,
                     )
+                    Box(Modifier.align(Alignment.BottomEnd).padding(end = pageMargin)) {
+                        Tooltipped("Preview") {
+                            SmallFloatingActionButton({
+                                when (section) {
+                                    Section.UI -> previewDisplay(id, thumbnail)
+                                    Section.REMOTE -> previewPhone(id, thumbnail)
+                                }
+                            }) { Icon(painterResource(R.drawable.ic_sl_zoom_in), "Preview") }
+                        }
+                    }
                 }
                 PrimaryTabRow(selectedTabIndex = tools.indexOf(tool), containerColor = MaterialTheme.colorScheme.surface) {
                     tools.forEach { item ->
@@ -512,7 +522,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (tool) {
-                        Editor.NAVBAR -> navbar.Editor(panel)
+                        Editor.BARS -> bars.Editor(panel)
                         Editor.WALLPAPER -> WallpaperEditor(context)
                         Editor.FAVOURITES -> FavouritesEditor(context)
                         Editor.LAYOUT -> MenuPage(id) { _, _ -> LayoutEditor(context, panel) }
@@ -521,7 +531,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                             RemoteEditor({ draft = it }) { revision++ }
                         }
                         Editor.DISPLAY -> MenuPage(id) { _, _ ->
-                            SectionCard(MaterialTheme.colorScheme.surfaceContainer) { RemoteDim.SettingsRows { revision++ } }
+                            SegmentedList { RemoteDim.SettingsRows { revision++ } }
                         }
                     }
                 }
@@ -614,9 +624,11 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
         section: Section?,
         modifier: Modifier = Modifier,
         page: AnimatedVisibilityScope,
-        navbar: NavbarSettings? = null,
-        editingBar: Boolean = false,
+        bars: BarsSettings? = null,
+        editingBars: Boolean = false,
         draft: List<List<RemoteControl>>? = null,
+        /** Of the [section]'s preview. */
+        thumbnail: Thumbnail? = null,
     ) {
         val context = remember(id) { ProfileContext(this@SettingsActivity, id) }
         @Composable
@@ -639,31 +651,36 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
             onPhone = if (menu) { -> openSection(Section.REMOTE) } else null,
             onScreen = { previewScreen = it },
             displayModifier = shared("display"),
-            phoneModifier = shared("phone"),
+            phoneModifier = if (section == Section.REMOTE && thumbnail != null) shared("phone").then(thumbnail.modifier) else shared("phone"),
+            screenModifier = if (section == Section.UI && thumbnail != null) thumbnail.modifier else Modifier,
             phoneRevision = revision,
             draft = draft,
-            navbar = navbar,
-            editingBar = editingBar,
+            bars = bars,
+            editingBars = editingBars,
         )
     }
 
     /** The device screen shared by the preview and editors. */
     private var previewScreen by mutableStateOf<Pair<Int, Int>?>(null)
 
-    private fun previewDisplay(id: String) {
+    private fun previewDisplay(id: String, from: Thumbnail) {
         if (PhoneRemoteActivity.connected) {
             notify("Not while the device's connected")
             return
         }
         DisplayStills.cancel()
         val context = ProfileContext(this, id)
-        startActivity(Profiles.editing(context, PreviewActivity.intent(context, previewScreen)))
+        val intent = Profiles.editing(context, PreviewActivity.intent(context, previewScreen))
+        lifecycleScope.launch { from.open(this@SettingsActivity, intent) }
     }
 
-    private fun previewPhone(id: String) = PhoneRemoteActivity.preview(ProfileContext(this, id))
+    private fun previewPhone(id: String, from: Thumbnail) {
+        val intent = PhoneRemoteActivity.previewIntent(ProfileContext(this, id))
+        lifecycleScope.launch { from.open(this@SettingsActivity, intent) }
+    }
 
     @Composable
-    private fun HelpCard() {
+    private fun HelpRows() {
         val context = this
         ListItem(
             onClick = {
@@ -672,18 +689,24 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
             },
             leadingContent = { GlyphBadge(R.drawable.ic_sl_bug) },
             supportingContent = { Text("Send details and logs of an issue") },
+            shapes = ListItemDefaults.segmentShapes(),
+            colors = ListItemDefaults.segmentColors(),
         ) { Text("Report an issue") }
         ListItem(
             onClick = { nav?.navigate(LOGGING) },
             leadingContent = { GlyphBadge(R.drawable.ic_sl_logs) },
             supportingContent = { Text(if (Logging.on(context)) "On, up to ${Logging.maxMb(context)} MB" else "Off") },
             trailingContent = { Chevron() },
+            shapes = ListItemDefaults.segmentShapes(),
+            colors = ListItemDefaults.segmentColors(),
         ) { Text("Logging") }
         ListItem(
             onClick = { nav?.navigate(UPDATES) },
             leadingContent = { GlyphBadge(R.drawable.ic_sl_update) },
             supportingContent = { Text("${Updates.channel(context).label} · ${Updates.label(context)}") },
             trailingContent = { Chevron() },
+            shapes = ListItemDefaults.segmentShapes(),
+            colors = ListItemDefaults.segmentColors(),
         ) { Text("Updates") }
         if (Reports.configured(context)) {
             val reports = Profiles.global(context).getBoolean(Reports.PREF, true)
@@ -697,6 +720,8 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 leadingContent = { GlyphBadge(R.drawable.ic_sl_shield) },
                 supportingContent = { Text("Forward crash reports to Sentry") },
                 trailingContent = { RowSwitch(reports) },
+                shapes = ListItemDefaults.segmentShapes(),
+                colors = ListItemDefaults.segmentColors(),
             ) { Text("Send crash reports") }
         }
     }
@@ -737,7 +762,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 )
             }
             Spacer(Modifier.height(16.dp))
-            SectionCard(card) {
+            SegmentedList {
                 val checked = release
                 val (headline, supporting) = when (checked) {
                     Loadable.Loading -> "Checking" to "On ${channel.label}"
@@ -757,7 +782,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                             }
                         }
                     },
-                    colors = ListItemDefaults.onCard(),
+                    shapes = ListItemDefaults.segmentShapes(), colors = ListItemDefaults.segmentColors(),
                 ) { Text(headline) }
             }
         }
@@ -787,15 +812,15 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
             val on = Logging.on(context)
             Page({ TopBar("Logging", ::back) }, rememberScrollState()) {
                 TabNote("Logs stay on this phone, and go with issue reports you send.")
-                SectionCard(card) {
+                SegmentedList {
                     ListItem(
                         checked = on,
                         onCheckedChange = { change { Logging.setOn(context, it) } },
                         leadingContent = { GlyphBadge(R.drawable.ic_sl_logs) },
                         trailingContent = { RowSwitch(on) },
-                        colors = ListItemDefaults.onCard(),
+                        shapes = ListItemDefaults.segmentShapes(), colors = ListItemDefaults.segmentColors(),
                     ) { Text("Keep logs") }
-                    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
+                    Column(Modifier.segment().padding(16.dp)) {
                         Text(
                             "Max size",
                             Modifier.padding(bottom = 8.dp),
@@ -811,7 +836,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                SectionCard(card) {
+                SegmentedList {
                     ListItem(
                         onClick = { confirming = true },
                         leadingContent = { GlyphBadge(R.drawable.ic_sl_delete) },
@@ -820,7 +845,7 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                                 Text("${Formatter.formatShortFileSize(context, it)} used")
                             }
                         },
-                        colors = ListItemDefaults.onCard(),
+                        shapes = ListItemDefaults.segmentShapes(), colors = ListItemDefaults.segmentColors(),
                     ) { Text("Clear logs") }
                 }
             }
@@ -857,9 +882,9 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                 Text(
                     "Provide as much detail as possible, I'll do my best to address your issue.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    modifier = Modifier.padding(bottom = 16.dp),
                 )
-                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     OutlinedTextField(
                         title, { title = it },
                         label = { Text("Title") },
@@ -872,15 +897,17 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
                         minLines = 10,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    ListItem(
-                        checked = video,
-                        onCheckedChange = { video = it },
-                        supportingContent = {
-                            Text("The first seconds of the last few sessions, as sent to the device. Shows what was on screen.")
-                        },
-                        trailingContent = { RowSwitch(video) },
-                        colors = ListItemDefaults.onCard(),
-                    ) { Text("Include video") }
+                    SegmentedList {
+                        ListItem(
+                            checked = video,
+                            onCheckedChange = { video = it },
+                            supportingContent = {
+                                Text("The first seconds of the last few sessions, as sent to the device. Shows what was on screen.")
+                            },
+                            trailingContent = { RowSwitch(video) },
+                            shapes = ListItemDefaults.segmentShapes(), colors = ListItemDefaults.segmentColors(),
+                        ) { Text("Include video") }
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         if (upload) TextButton(onClick = { send(true) }) { Text("Email") }
                         Spacer(Modifier.width(8.dp))

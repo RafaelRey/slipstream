@@ -40,12 +40,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.SideEffect
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -143,7 +142,6 @@ class HomeActivity : ComponentActivity() {
         val NOTIFICATIONS_ACROSS_HEIGHT = 180.dp
         /** A notification card at full size. */
         val NOTIFICATIONS_FULL_WIDTH = 320.dp
-        const val DRAWER_MS = 280
         const val FLATTEN_MS = 250
         /** Material's focus state layer opacity. */
         const val FOCUS_WASH = 0.12f
@@ -356,7 +354,7 @@ class HomeActivity : ComponentActivity() {
         val bars = HomeBars.current?.takeIf { it.displayId == display.displayId }
         // With bars, the drawer has a window of its own.
         val open = drawerOpen && bars == null
-        val blur by animateDpAsState(if (open) 24.dp else 0.dp, tween(DRAWER_MS), label = "blur")
+        val blur by animateDpAsState(if (open) 24.dp else 0.dp, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "blur")
         val clear = bars?.insets?.let { i ->
             with(LocalDensity.current) { PaddingValues(i.left.toDp(), i.top.toDp(), i.right.toDp(), i.bottom.toDp()) }
         } ?: PaddingValues()
@@ -644,12 +642,11 @@ class HomeActivity : ComponentActivity() {
             Box(Modifier.fillMaxSize().then(if (blur > 0.dp) Modifier.blur(blur) else Modifier)) {
                 HomeContent(bars)
             }
+            val motion = MaterialTheme.motionScheme
             AnimatedVisibility(
                 open,
-                enter = fadeIn(tween(DRAWER_MS)) +
-                    scaleIn(tween(DRAWER_MS, easing = FastOutSlowInEasing), initialScale = DRAWER_START_SCALE),
-                exit = fadeOut(tween(DRAWER_MS)) +
-                    scaleOut(tween(DRAWER_MS, easing = FastOutSlowInEasing), targetScale = DRAWER_START_SCALE),
+                enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = DRAWER_START_SCALE),
+                exit = fadeOut(motion.defaultEffectsSpec()) + scaleOut(motion.defaultSpatialSpec(), targetScale = DRAWER_START_SCALE),
             ) {
                 // Over the shortcuts it was opened from: an app may have the rest.
                 val shortcuts = bars?.split?.firstOrNull { it.value == Prefs.SHORTCUTS }

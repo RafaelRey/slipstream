@@ -32,6 +32,7 @@ import io.github.cfraz89.slipstream.R
 import io.github.cfraz89.slipstream.ScreenStream
 import io.github.cfraz89.slipstream.Shell
 import io.github.cfraz89.slipstream.aa.proto.Control.Service.MediaSinkService.VideoConfiguration
+import io.github.cfraz89.slipstream.shared
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -85,7 +86,7 @@ object AndroidAuto {
     }
 
     /** No head unit server on the last attempt of a live session; for the phone remote. */
-    var missing by mutableStateOf(false)
+    var missing by shared { mutableStateOf(false) }
         private set
 
     private const val SERVER_FOUND = "aa_server_found"
@@ -94,9 +95,9 @@ object AndroidAuto {
         Profiles.global(context).edit().putBoolean(SERVER_FOUND, found).apply()
     }
 
-    /** Reconnects whenever its session ends, until the returned Runnable runs. */
+    /** Reconnects whenever its session ends, until the returned Runnable runs. [crop] gets the picture's share of the frame. */
     @Synchronized
-    fun open(context: Context, width: Int, height: Int, target: Surface): Runnable {
+    fun open(context: Context, width: Int, height: Int, target: Surface, crop: (Float, Float) -> Unit): Runnable {
         val g = geometry(context, width, height)
         geometry = g
         val app = context.applicationContext
@@ -106,7 +107,7 @@ object AndroidAuto {
         wifiLock = app.getSystemService(WifiManager::class.java)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "slipstream:androidauto").also { it.acquire() }
         running = true
-        dialler = Thread({ dial(app, g, target) }, "slipstream-aa-dial").apply { start() }
+        dialler = Thread({ dial(app, g, target, crop) }, "slipstream-aa-dial").apply { start() }
         AaLog.i("Asking for ${g.frameWidth}x${g.frameHeight}, margins ${g.marginWidth}x${g.marginHeight}, ${g.density}dpi")
         return Runnable { close() }
     }
@@ -133,7 +134,7 @@ object AndroidAuto {
     /** Drawing claims [target], so a decoder then needs a fresh surface. */
     private var noticeShown = false
     /** The head unit server takes connections but never answers; for the phone remote. */
-    var stuck by mutableStateOf(false)
+    var stuck by shared { mutableStateOf(false) }
         private set
     /** Unanswered this long, the server is stuck. */
     private const val STUCK_MS = 10_000L
@@ -156,7 +157,7 @@ object AndroidAuto {
         return true
     }
 
-    private fun dial(context: Context, g: AaGeometry, initial: Surface) {
+    private fun dial(context: Context, g: AaGeometry, initial: Surface, crop: (Float, Float) -> Unit) {
         synchronized(surfaceLock) {
             target = initial
             noticeShown = false
@@ -192,7 +193,7 @@ object AndroidAuto {
                         continue
                     }
                     try {
-                        start(context, socket, g)
+                        start(context, socket, g, crop)
                     } catch (e: Exception) {
                         AaLog.e("Couldn't start a session", e)
                         socket.close()
@@ -299,7 +300,7 @@ object AndroidAuto {
     }
 
     @Synchronized
-    private fun start(context: Context, socket: Socket, g: AaGeometry) {
+    private fun start(context: Context, socket: Socket, g: AaGeometry, crop: (Float, Float) -> Unit) {
         if (!running) {
             socket.close()
             return
@@ -311,27 +312,20 @@ object AndroidAuto {
             if (session === started) session = null
         }
         session = started
-        ScreenStream.current?.crop(contentWidth.toFloat() / g.frameWidth, contentHeight.toFloat() / g.frameHeight)
+        crop(contentWidth.toFloat() / g.frameWidth, contentHeight.toFloat() / g.frameHeight)
         started.start()
     }
 
     /** The coded frame, the margins that crop it to the view's shape, and the device's density in frame pixels. */
     private fun geometry(context: Context, width: Int, height: Int): AaGeometry {
-        val portrait = height > width
-        val (frameWidth, frameHeight) = if (portrait) 720 to 1280 else 1280 to 720
-        val aspect = width.toFloat() / height
-        if (aspect > frameWidth.toFloat() / frameHeight) {
-            contentWidth = frameWidth
-            contentHeight = (frameWidth / aspect).roundToInt()
-        } else {
-            contentHeight = frameHeight
-            contentWidth = (frameHeight * aspect).roundToInt()
-        }
+        val picture = AaPicture.of(width, height)
+        contentWidth = picture.width
+        contentHeight = picture.height
         return AaGeometry(
-            if (portrait) VideoConfiguration.VideoCodecResolutionType._720x1280 else VideoConfiguration.VideoCodecResolutionType._1280x720,
-            frameWidth, frameHeight,
-            frameWidth - contentWidth, frameHeight - contentHeight,
-            ScreenStream.density(context) * ScreenStream.AA_DENSITY / ScreenStream.DENSITY * contentWidth / width,
+            if (picture.portrait) VideoConfiguration.VideoCodecResolutionType._720x1280 else VideoConfiguration.VideoCodecResolutionType._1280x720,
+            picture.frameWidth, picture.frameHeight,
+            picture.frameWidth - picture.width, picture.frameHeight - picture.height,
+            picture.density(ScreenStream.density(context)),
         )
     }
 
@@ -340,11 +334,12 @@ object AndroidAuto {
         val s = session ?: return false
         val x = ((panelX - viewX) * contentWidth / viewWidth).roundToInt()
         val y = ((panelY - viewY) * contentHeight / viewHeight).roundToInt()
-        s.touch(action, pointer, x.coerceIn(0, contentWidth - 1), y.coerceIn(0, contentHeight - 1))
+        // A preview's touches come on the main thread, which may not use the network.
+        keys.post { s.touch(action, pointer, x.coerceIn(0, contentWidth - 1), y.coerceIn(0, contentHeight - 1)) }
         return true
     }
 
-    /** Serialises keys for [presses]. */
+    /** Serialises keys for [presses], and touches. */
     private val keys = Handler(HandlerThread("slipstream-aa-keys").apply { start() }.looper)
     private val presses = Presses(keys) { action, down -> perform(action, down) }
 

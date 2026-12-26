@@ -222,14 +222,15 @@ class Session(
     private fun touchFor(layout: Navbar.Layout): Touch {
         val d = layout.display
         val display = DeviceDisplay.touch(d.left, d.top, d.width(), d.height())
-        val bar = layout.bar.takeUnless { DeviceDisplay.barsInDisplay(context) } ?: return display
-        val strip = Navbar.strip(context, bar)
-        // A pointer stays with whichever it went down on.
-        val onBar = BooleanArray(16)
+        if (DeviceDisplay.barsInDisplay(context) || layout.bars.isEmpty()) return display
+        val strips = layout.bars.associate { it.kind to Navbar.strip(context, it) }
+        // A pointer stays with whichever it went down on, null for the display.
+        val on = arrayOfNulls<Navbar.Kind>(16)
         return Touch { action, pointer, x, y ->
-            val slot = Math.floorMod(pointer, onBar.size)
-            if (action == Touch.DOWN) onBar[slot] = strip.contains(x.toInt(), y.toInt())
-            if (onBar[slot]) stream?.touchBar(action, pointer, x, y) == true else display.touch(action, pointer, x, y)
+            val slot = Math.floorMod(pointer, on.size)
+            if (action == Touch.DOWN) on[slot] = strips.entries.firstOrNull { it.value.contains(x.toInt(), y.toInt()) }?.key
+            val bar = on[slot]
+            if (bar != null) stream?.touchBar(bar, action, pointer, x, y) == true else display.touch(action, pointer, x, y)
         }
     }
 
@@ -241,7 +242,7 @@ class Session(
             val l = barLayout(v)
             if (v == opened && l == layout) {
                 touch = touchFor(l)
-                stream?.redrawBar()
+                stream?.redrawBars()
                 stream?.reopen()
                 return@post
             }
@@ -256,14 +257,14 @@ class Session(
         handler.post { stream?.reshowBars() }
     }
 
-    fun navbarChanged() {
+    fun barsChanged() {
         handler.post {
             val raw = video ?: return@post
             val v = overridden(raw)
             val l = barLayout(v)
             if (v == opened && l == layout) {
                 touch = touchFor(l)
-                stream?.redrawBar()
+                stream?.redrawBars()
                 return@post
             }
             stream?.stop()
@@ -276,9 +277,8 @@ class Session(
     private val still = object : Runnable {
         override fun run() {
             val v = opened ?: return
-            val id = Profiles.currentId(context)
-            val panel = v.viewWidth to v.viewHeight
-            stream?.captureScreen(STILL_SCALE) { DisplayStills.live(context, id, panel, it) }
+            val key = DisplayStills.key(context, Profiles.currentId(context), v.viewWidth to v.viewHeight)
+            stream?.captureScreen(STILL_SCALE) { DisplayStills.live(context, key, it) }
             handler.postDelayed(this, STILL_INTERVAL_MS)
         }
     }

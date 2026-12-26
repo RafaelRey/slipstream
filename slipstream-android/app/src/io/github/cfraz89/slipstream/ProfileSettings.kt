@@ -72,7 +72,7 @@ fun DevicesList(devices: List<KnownDevice>, onOpen: (String) -> Unit) {
                     tint = if (device.enabled) colors.primary else colors.onSurface.copy(alpha = 0.38f),
                 )
             },
-            colors = ListItemDefaults.onCard(),
+            shapes = ListItemDefaults.segmentShapes(), colors = ListItemDefaults.segmentColors(),
         ) { Text(device.title) }
     }
 }
@@ -131,7 +131,7 @@ fun ProfilesList(context: Context, onOpen: (String) -> Unit) {
                 }
             },
             trailingContent = { Chevron() },
-            colors = ListItemDefaults.onCard(),
+            shapes = ListItemDefaults.segmentShapes(), colors = ListItemDefaults.segmentColors(),
         ) { Text(profile.name) }
     }
 }
@@ -160,7 +160,7 @@ fun DeviceSettings(
     var label by remember(device.address) { mutableStateOf(device.label.orEmpty()) }
     val current = Profiles.profileOf(context, device.address) ?: Profiles.default(context)
     Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(SECTION_GAP)) {
-        SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
+        SegmentedList {
             ListItem(
                 checked = device.enabled,
                 onCheckedChange = {
@@ -168,18 +168,18 @@ fun DeviceSettings(
                     onChange()
                 },
                 trailingContent = { RowSwitch(device.enabled) },
-                colors = ListItemDefaults.onCard(),
+                shapes = ListItemDefaults.segmentShapes(), colors = ListItemDefaults.segmentColors(),
             ) { Text("Enabled") }
         }
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     painterResource(UiR.drawable.ic_sl_bluetooth),
                     "Bluetooth name",
                     Modifier.size(16.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(8.dp))
                 Text(device.name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             TextField(
@@ -241,12 +241,12 @@ fun DeviceSettings(
             }
         }
         Section("Display") {
-            SectionCard(MaterialTheme.colorScheme.surfaceContainer) { DeviceDisplaySettings(context, device) }
+            SegmentedList { DeviceDisplaySettings(context, device) }
         }
-        SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
+        SegmentedList {
             AndroidAutoRows(context, device, onChange)
         }
-        SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
+        SegmentedList {
             SwitchgearRow(context, device)
         }
     }
@@ -273,7 +273,7 @@ private fun AndroidAutoRows(context: Context, device: KnownDevice, onChange: () 
         },
         leadingContent = { PictureBadge(icon) },
         trailingContent = { RowSwitch(supports) },
-        colors = ListItemDefaults.onCard(),
+        shapes = ListItemDefaults.segmentShapes(), colors = ListItemDefaults.segmentColors(),
     ) { Text("Supports Android Auto") }
     ListItem(
         checked = suppressing,
@@ -316,7 +316,7 @@ private fun AndroidAutoRows(context: Context, device: KnownDevice, onChange: () 
                 RowSwitch(suppressing, enabled = supports)
             }
         },
-        colors = ListItemDefaults.onCard(),
+        shapes = ListItemDefaults.segmentShapes(), colors = ListItemDefaults.segmentColors(),
     ) { Text("Suppress Android Auto") }
     if (explaining) {
         AlertDialog(
@@ -398,18 +398,13 @@ private val CARD_NAME = 48.dp
 
 @Composable
 private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 4.dp),
-        )
+    Column(verticalArrangement = Arrangement.spacedBy(HEADING_GAP)) {
+        Heading(title, Modifier)
         content()
     }
 }
 
-private val SECTION_GAP = 28.dp
+private val SECTION_GAP = 24.dp
 
 @Composable
 fun IconChooser(selected: DeviceIcon, onPick: (DeviceIcon) -> Unit) {

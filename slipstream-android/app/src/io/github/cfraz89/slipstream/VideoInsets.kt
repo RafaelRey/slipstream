@@ -82,7 +82,8 @@ fun VideoInsetsRow(address: String, onChange: () -> Unit) {
         leadingContent = { GlyphBadge(R.drawable.ic_sl_screen) },
         supportingContent = { Text("In case automatic negotiation fails") },
         trailingContent = { Text(VideoInsets.summary(context, address), style = MaterialTheme.typography.bodyMedium) },
-        colors = ListItemDefaults.onCard(),
+        shapes = ListItemDefaults.segmentShapes(),
+        colors = ListItemDefaults.segmentColors(),
     ) { Text("Override video insets") }
     if (choosing) {
         ChoiceDialog("Override video insets", names, ids.indexOf(selected), { choosing = false }) {
@@ -119,7 +120,7 @@ private fun CustomInsets(context: Context, address: String) {
     DisposableEffect(Unit) { onDispose { save() } }
     // A cross, each field on its side.
     Column(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+        Modifier.segment().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -216,9 +216,9 @@ object Shell {
 
     fun wifiMac(): String? = withService(null) { it.wifiMac() }
 
-    /** Blocks up to ~20 s. */
-    fun joinPrimary(ssid: String, passphrase: String?): Boolean =
-        withService(false) { it.joinPrimary(ssid, passphrase) }
+    /** Blocks up to ~30 s. */
+    fun joinPrimary(ssid: String, passphrase: String?): PrimaryJoin =
+        withService(PrimaryJoin.UNAVAILABLE) { PrimaryJoin.valueOf(it.joinPrimary(ssid, passphrase)) }
 
     fun leavePrimary(ssid: String?) {
         withService(Unit) { it.leavePrimary(ssid) }

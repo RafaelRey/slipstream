@@ -8,6 +8,7 @@ import android.service.notification.StatusBarNotification
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.cfraz89.slipstream.shared
 
 /** Lets [NowPlaying] see other apps' media sessions, and feeds [Notifications]. */
 class MediaListener : NotificationListenerService() {
@@ -50,7 +51,7 @@ class MediaListener : NotificationListenerService() {
 object Notifications {
     class Item(val key: String, val title: String, val text: String, val time: Long, val icon: Drawable?, val open: PendingIntent?)
 
-    var items by mutableStateOf(emptyList<Item>())
+    var items by shared { mutableStateOf(emptyList<Item>()) }
         internal set
 
     internal var listener: MediaListener? = null

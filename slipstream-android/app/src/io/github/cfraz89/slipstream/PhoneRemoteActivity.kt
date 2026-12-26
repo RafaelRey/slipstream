@@ -52,6 +52,7 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
 import kotlin.math.PI
 import kotlin.math.sin
 import androidx.compose.animation.fadeIn
@@ -102,6 +103,8 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.material3.Switch
@@ -117,7 +120,7 @@ import io.github.cfraz89.slipstream.ui.R as UiR
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.TextButton
@@ -145,9 +148,9 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     override val editingProfile: String? get() = if (preview) intent.getStringExtra(Profiles.EXTRA_PROFILE) else null
 
     companion object {
-        var connected by mutableStateOf(false)
+        var connected by shared { mutableStateOf(false) }
         /** The last thing that went wrong, a connection say, shown a while. */
-        var failure by mutableStateOf<Failure?>(null)
+        var failure by shared { mutableStateOf<Failure?>(null) }
             private set
 
         class Failure(val message: String, val atUptimeMs: Long)
@@ -175,11 +178,8 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         @Volatile private var appsCache: List<AppEntry>? = null
 
         /** Over the caller, so back returns to it: inert controls, or live ones during a session. */
-        fun preview(context: Context) {
-            context.startActivity(
-                Profiles.editing(context, Intent(context, PhoneRemotePreviewActivity::class.java).putExtra(EXTRA_PREVIEW, true)),
-            )
-        }
+        fun previewIntent(context: Context): Intent =
+            Profiles.editing(context, Intent(context, PhoneRemotePreviewActivity::class.java).putExtra(EXTRA_PREVIEW, true))
 
         val open get() = current.get()?.isFinishing == false
 
@@ -251,10 +251,13 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 keepAwake()
                 dim.refresh()
             }
-            PhoneRemote()
+            Framed { PhoneRemote() }
         }
         if (!preview && !connected) holdSplash()
     }
+
+    @Composable
+    protected open fun Framed(remote: @Composable () -> Unit) = remote()
 
     /** The launch screen's icon sits where the logo does, so it stands in for loading until the first poll. */
     private fun holdSplash() {
@@ -488,10 +491,11 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
                     }
                 }
+                val fade = MaterialTheme.motionScheme.slowEffectsSpec<Float>()
                 SharedTransitionLayout {
                     AnimatedContent(
                         connected || preview || shownRemote,
-                        transitionSpec = { fadeIn(tween(SCREEN_MS)) togetherWith fadeOut(tween(SCREEN_MS)) },
+                        transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
                         label = "screen",
                     ) { remote ->
                         val shared = Shared(this@SharedTransitionLayout, this)
@@ -820,7 +824,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         AnimatedContent(hint, transitionSpec = { labelFade() }, label = "hint") { text ->
             if (text != null) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(16.dp))
                     Text(text, style = hudCaption().copy(color = onSurfaceVariant), textAlign = TextAlign.Center)
                 }
             }
@@ -897,19 +901,24 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
         val colors = MaterialTheme.colorScheme
         val install = Updates.install
         if (install != Updates.Install.Idle) {
-            val ring = Modifier.padding(start = 12.dp).size(20.dp)
+            val ring = Modifier.padding(start = 12.dp).size(24.dp)
+            val stroke = Stroke(with(LocalDensity.current) { 2.5.dp.toPx() }, cap = StrokeCap.Round)
+            // The default waves are for a ring twice the size.
+            val wave = 8.dp
             (install as? Updates.Install.Downloading)?.progress?.let {
-                CircularProgressIndicator(progress = { it }, modifier = ring, color = colors.primary, strokeWidth = 2.5.dp)
-            } ?: CircularProgressIndicator(ring, color = colors.primary, strokeWidth = 2.5.dp)
+                CircularWavyProgressIndicator(
+                    progress = { it }, modifier = ring, color = colors.primary, stroke = stroke, trackStroke = stroke, wavelength = wave,
+                )
+            } ?: CircularWavyProgressIndicator(ring, color = colors.primary, stroke = stroke, trackStroke = stroke, wavelength = wave)
             return
         }
         TextButton(
             onClick = { Updates.install(this, release) },
             Modifier.padding(start = 4.dp),
-            contentPadding = PaddingValues(horizontal = 10.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp),
         ) {
             Icon(painterResource(R.drawable.ic_sl_update), null, Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(8.dp))
             Text("Update to build ${release.build}", style = MaterialTheme.typography.labelLarge)
         }
     }
@@ -942,7 +951,7 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
                 Spacer(Modifier.width(12.dp))
                 Box(
                     Modifier.height(44.dp).tappable(CircleShape, onClick = onTap).background(onPrimaryContainer)
-                        .padding(horizontal = 18.dp),
+                        .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(action.uppercase(), style = hudText(14.sp, FontWeight.SemiBold, primaryContainer).copy(shadow = null), maxLines = 1)
@@ -1149,7 +1158,34 @@ internal class RemoteAwake(private val window: Window, private val main: Handler
 }
 
 /** Separate so a preview opens fresh over settings. */
-class PhoneRemotePreviewActivity : PhoneRemoteActivity()
+class PhoneRemotePreviewActivity : PhoneRemoteActivity() {
+    private var zoom: PreviewZoom? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        zoom = PreviewZoom.take(this, recreated = savedInstanceState != null)
+        super.onCreate(savedInstanceState)
+    }
+
+    @Composable
+    override fun Framed(remote: @Composable () -> Unit) {
+        val zoom = zoom ?: return remote()
+        zoom.Animate()
+        Box(zoom.element.fillMaxSize()) {
+            remote()
+            // Gone early: its header sits higher, without the status bar's inset.
+            zoom.image?.let { image ->
+                Image(
+                    image, null, Modifier.fillMaxSize().graphicsLayer { alpha = (1f - 5f * zoom.fraction).coerceAtLeast(0f) },
+                    contentScale = ContentScale.FillBounds,
+                )
+            }
+        }
+    }
+
+    override fun finish() {
+        if (zoom?.closing() != true) super.finish()
+    }
+}
 
 private val APP_CELL = 80.dp
 private val APP_ICON = 48.dp
@@ -1169,7 +1205,6 @@ private val WAVELENGTH = 180.dp
 private val AMPLITUDE = 16.dp
 private val WAVES = listOf(Wave((-56).dp, 2.5.dp, 0.6f), Wave(0.dp, 3.dp, 0.8f), Wave(56.dp, 2.5.dp, 1f))
 private const val PULSE_EASE_MS = 800
-private const val SCREEN_MS = 500
 private const val BURST_MS = 900
 private const val LISTENING_STRENGTH = 0.5f
 private const val LABEL_FADE_MS = 250

@@ -14,17 +14,19 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** The navbar over an app that hides the system bars. */
+/** The bars over an app that hides the system bars. */
 @RunWith(AndroidJUnit4::class)
 class NavbarTouchTest {
     @get:Rule val home = HomeDisplay()
-    private val panel get() = HomeBars.current!!.panels.single()
+    private val panel get() = HomeBars.current!!.panels.first()
+    private val status get() = HomeBars.current!!.panels.last()
 
     @Before
     fun open() {
         assumeTrue("Android 13 reports hidden bars differently", Build.VERSION.SDK_INT >= 34)
         home.waitFor("the navbar") { HomeBars.current != null && showsAt(panel.rect) }
-        home.sh("am start --display ${Shell.displayId} -n $IMMERSIVE")
+        // NEW_TASK | MULTIPLE_TASK: the display refuses to relaunch the last test's.
+        home.sh("am start --display ${Shell.displayId} -f 0x18000000 -n $IMMERSIVE")
         awaitGrip()
     }
 
@@ -34,18 +36,27 @@ class NavbarTouchTest {
     @Test
     fun aFlickFromTheGripRevealsItWheneverItLifts() = LIFTS_MS.forEach { lift ->
         flickInFrom(panel.grip!!, lift)
-        home.waitFor("the navbar after a lift at $lift ms", 3_000) { showsAt(panel.flat!!) }
+        home.waitFor("the bars after a lift at $lift ms", 3_000) { showsAt(panel.flat!!) && showsAt(status.flat!!) }
         awaitGrip()
     }
 
-    private fun awaitGrip() = home.waitFor("the grip") { panel.collapsed.value && showsAt(panel.grip!!) }
+    @Test
+    fun aFlickDownFromTheTopRevealsThemToo() {
+        flickInFrom(status.flat!!, LIFTS_MS.last(), inward = -1)
+        home.waitFor("the bars", 3_000) { showsAt(panel.flat!!) && showsAt(status.flat!!) }
+        awaitGrip()
+    }
 
-    /** Rests, then crosses the reveal's threshold [lift] ms before leaving the screen. */
-    private fun flickInFrom(grip: Rect, lift: Long) {
+    private fun awaitGrip() = home.waitFor("the grip alone") {
+        panel.collapsed.value && showsAt(panel.grip!!) && !showsAt(status.flat!!)
+    }
+
+    /** Rests, then crosses the reveal's threshold [lift] ms before leaving the screen; [inward] is 1 for up. */
+    private fun flickInFrom(grip: Rect, lift: Long, inward: Int = 1) {
         val touch = DeviceDisplay.touch(0, 0, WIDTH, HEIGHT)
         val x = grip.exactCenterX()
         val y = grip.exactCenterY()
-        fun move(up: Float) = touch.touch(Touch.MOVE, 0, x, y - up)
+        fun move(by: Float) = touch.touch(Touch.MOVE, 0, x, y - inward * by)
         touch.touch(Touch.DOWN, 0, x, y)
         repeat(4) {
             Thread.sleep(STEP_MS)
@@ -56,7 +67,7 @@ class NavbarTouchTest {
         move(230f)
         Thread.sleep(lift - lift / 2)
         move(320f)
-        touch.touch(Touch.UP, 0, x, y - 320f)
+        touch.touch(Touch.UP, 0, x, y - inward * 320f)
     }
 
     private fun showsAt(rect: Rect) = WindowInspector.getGlobalWindowViews().any {

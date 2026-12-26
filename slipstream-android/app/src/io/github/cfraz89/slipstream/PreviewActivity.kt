@@ -13,6 +13,16 @@ import android.view.TextureView
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
@@ -69,10 +79,18 @@ class PreviewActivity : ComponentActivity(), ProfileEditor {
     /** Distinguishes the app exiting from it not having started. */
     private var seenApp = false
     private val snackbars = SnackbarHostState()
+    private lateinit var zoom: PreviewZoom
+    /** The display has drawn, or failed to open: no need of the thumbnail over it. */
+    private var settled by mutableStateOf(false)
+
+    override fun finish() {
+        if (zoom.closing()) closeDisplay() else super.finish()
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        zoom = PreviewZoom.take(this, recreated = savedInstanceState != null)
         // Settings won't open it then; this is the shell's way in.
         if (PhoneRemoteActivity.connected) {
             Log.w("slipstream", "No preview while the device's connected")
@@ -83,19 +101,34 @@ class PreviewActivity : ComponentActivity(), ProfileEditor {
         LauncherPreview.onExit = { runOnUiThread(::finish) }
         setContent {
             SlipstreamTheme {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                zoom.Animate()
+                val colors = MaterialTheme.colorScheme
+                Surface(
+                    Modifier.fillMaxSize().drawBehind { drawRect(colors.surface, alpha = zoom.fraction) },
+                    color = Color.Transparent, contentColor = colors.onSurface,
+                ) {
                     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                        TopBar("Preview", ::finish)
-                        AndroidView(
-                            factory = { context ->
-                                TextureView(context).also { texture = it }.apply {
-                                    surfaceTextureListener = textureListener
-                                    setOnTouchListener { _, event -> touched(event) }
-                                }
-                            },
-                            modifier = panel?.let { (w, h) -> Modifier.fillMaxWidth().aspectRatio(w / h.toFloat()) }
-                                ?: Modifier.fillMaxWidth().weight(1f),
-                        )
+                        Box(Modifier.graphicsLayer { alpha = zoom.fraction }) { TopBar("Preview", ::finish) }
+                        Box(
+                            zoom.element.then(
+                                panel?.let { (w, h) -> Modifier.fillMaxWidth().aspectRatio(w / h.toFloat()) }
+                                    ?: Modifier.fillMaxWidth().weight(1f),
+                            ),
+                        ) {
+                            AndroidView(
+                                factory = { context ->
+                                    TextureView(context).also { texture = it }.apply {
+                                        surfaceTextureListener = textureListener
+                                        setOnTouchListener { _, event -> touched(event) }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            val cover by animateFloatAsState(if (settled) 0f else 1f, label = "cover")
+                            zoom.image?.takeIf { cover > 0f }?.let {
+                                Image(it, null, Modifier.fillMaxSize().alpha(cover), contentScale = ContentScale.FillBounds)
+                            }
+                        }
                     }
                     Box(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), contentAlignment = Alignment.BottomCenter) {
                         SnackbarHost(snackbars)
@@ -116,6 +149,7 @@ class PreviewActivity : ComponentActivity(), ProfileEditor {
                 val open = PreviewDisplay.open(this@PreviewActivity, out, width, height)
                 if (open == null) {
                     lifecycleScope.launch {
+                        settled = true
                         snackbars.showSnackbar("Slipstream's service isn't running", duration = SnackbarDuration.Indefinite, withDismissAction = true)
                     }
                     return@execute
@@ -132,7 +166,9 @@ class PreviewActivity : ComponentActivity(), ProfileEditor {
             return true
         }
 
-        override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {}
+        override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
+            settled = true
+        }
     }
 
     /** The launcher reports its own exit sooner. */
@@ -181,7 +217,7 @@ class PreviewActivity : ComponentActivity(), ProfileEditor {
         if (opened == null || SlipstreamMode.isOn(this) || !AndroidAuto.streaming) return
         val (width, height) = panel ?: return
         val frame = texture?.takeIf { it.isAvailable }?.getBitmap(width, height) ?: return
-        DisplayStills.fromPreview(applicationContext, id, width to height, frame)
+        DisplayStills.fromPreview(applicationContext, DisplayStills.key(this, id, width to height), frame)
     }
 
     /** Not waited on: the relay may be blocked on a frame only this thread delivers. */

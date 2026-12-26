@@ -37,6 +37,36 @@ itself. Keep the shape of copy you're given. Don't use "own" as an intensifier; 
 The CarPlay screen we connect to is a device, not a head unit; the phone is the phone. Exceptions:
 iAP2 code, where it's the accessory and the device is us, and Android Auto's head unit server.
 
+## Layout and design
+The phone app follows Material 3 Expressive, not baseline Material 3. Match the neighbouring screens
+before inventing anything:
+- Where Material has an expressive component, use it over the baseline one or a hand-made one:
+  connected button groups (`ConnectedChoice`) over segmented buttons, the expressive loading
+  indicator (`LoadableViews.kt`) over a spinner. Check the current guidelines and the `material3`
+  version in `libs.versions.toml` rather than going from memory.
+- Rows go in a `SegmentedList`, with `segmentShapes` and `segmentColors`; anything else in one is a
+  `segment`. `SectionCard` is for a single block of content. Gaps inside a component are the
+  library's (`ListItemDefaults.SegmentedGap`, `ButtonGroupDefaults.ConnectedSpaceBetween`).
+- Motion is springs from `MaterialTheme.motionScheme`: spatial specs for position, size and shape,
+  effects specs for alpha and colour, which mustn't overshoot. Tweens are only for motion that's
+  seeked by a gesture, sequenced, or ambient.
+- Emphasis comes from shape, size and colour, kept for what matters most on the screen.
+- `pageMargin` (16dp, 24dp from 600dp wide) around every page's and tab's content. `HEADING_GAP`
+  between a heading or note and what it's for. 24dp between sections. Other gaps are multiples of
+  4dp, and 8dp between sibling items.
+- Things that belong together sit closer than things that don't: a note is nearer its title than
+  the content below. Watch for 48dp touch targets stretching a row and breaking this.
+- One left edge: headings, notes, cards and canvases all start at the margin. Only a heading over a
+  list card is inset, to line up with the text in its rows. An icon button at the end of a row lines
+  up by its icon, not its touch target.
+- Use the shared pieces in `SlipstreamUi.kt` (`Page`, `Heading`, `HeadingNote`, `SegmentedList`,
+  `SectionCard`). Fix spacing there, not with padding at one call site.
+- Colours come from `MaterialTheme.colorScheme` and new text styles from `MaterialTheme.typography`,
+  except in what's drawn for the device's screen. Cards have 28dp corners; a shape nested in one is
+  concentric, its radius less by the gap.
+- Touch targets are at least 48dp, even where the visible control is smaller.
+- Look at a layout change on a screen, next to the sibling tabs or screens, before calling it done.
+
 ## Errors
 A failure is shown as an error: `UserError` for what failed and why, `ErrorCard` on screen, an alerting
 notification where the app may not be open. Something the user has yet to set up is a `SetupIssue`.

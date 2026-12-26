@@ -62,7 +62,8 @@ fun SwitchgearRow(context: Context, device: KnownDevice) {
         leadingContent = { GlyphBadge(R.drawable.ic_sl_dpad) },
         supportingContent = { Text(if (automatic) "Automatic · $mapping" else mapping) },
         trailingContent = { Chevron() },
-        colors = ListItemDefaults.onCard(),
+        shapes = ListItemDefaults.segmentShapes(),
+        colors = ListItemDefaults.segmentColors(),
     ) { Text("Switchgear") }
     if (open) {
         SwitchgearScreen(context, device) {
@@ -90,7 +91,7 @@ private fun SwitchgearScreen(context: Context, device: KnownDevice, onClose: () 
             val ownMappings = Mappings.forDevice(context, address)
             if (ownMappings.isNotEmpty()) {
                 Heading("For ${device.title}")
-                SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
+                SegmentedList {
                     for (mapping in ownMappings) {
                         MappingRow(mapping, chosen == mapping.id) { choose(mapping.id) }
                     }
@@ -110,7 +111,7 @@ private fun SwitchgearScreen(context: Context, device: KnownDevice, onClose: () 
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
                 ),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
             )
             val automatic = Mappings.automatic(context, address)
             val auto = automatic.copy(id = "", name = "Automatic", description = "Picks the mapping for the device. Now: ${automatic.name}")
@@ -118,11 +119,13 @@ private fun SwitchgearScreen(context: Context, device: KnownDevice, onClose: () 
                 query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) ||
                     it.description.contains(query.trim(), ignoreCase = true)
             }
-            SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
+            SegmentedList {
                 if (matches.isEmpty()) {
-                    ListItem(leadingContent = { GlyphBadge(UiR.drawable.ic_sl_info) }, colors = ListItemDefaults.onCard()) {
-                        Text("No mappings match")
-                    }
+                    ListItem(
+                        leadingContent = { GlyphBadge(UiR.drawable.ic_sl_info) },
+                        shapes = ListItemDefaults.segmentShapes(),
+                        colors = ListItemDefaults.segmentColors(),
+                    ) { Text("No mappings match") }
                 }
                 for (mapping in matches) {
                     if (mapping === auto) {
@@ -135,7 +138,7 @@ private fun SwitchgearScreen(context: Context, device: KnownDevice, onClose: () 
                     ) { choose(mapping.id) }
                 }
             }
-            Row(Modifier.padding(start = 16.dp, top = 12.dp)) {
+            Row(Modifier.padding(top = 16.dp)) {
                 FilledButton("New custom mapping") {
                     editing = Editing(Mappings.copyOf(Mappings.of(context, address)), new = true)
                 }
@@ -187,7 +190,8 @@ private fun MappingRow(
                 if (selected) Icon(painterResource(UiR.drawable.ic_sl_check), "Chosen", tint = MaterialTheme.colorScheme.primary)
             }
         },
-        colors = ListItemDefaults.onCard(),
+        shapes = ListItemDefaults.segmentShapes(choice = true),
+        colors = ListItemDefaults.segmentColors(choice = true),
     ) { Text(mapping.name) }
     if (showing) MappingDiagram(mapping) { showing = false }
 }
@@ -304,19 +308,20 @@ private fun MappingEditor(editing: Editing, onSave: (Mapping) -> Unit, onDelete:
             )
             for (press in Press.entries) {
                 Heading(press.title)
-                SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
+                SegmentedList {
                     for (input in Input.entries) {
                         ListItem(
                             onClick = { picking = press to input },
                             leadingContent = { GlyphBadge(UiR.drawable.ic_sl_remote) },
                             supportingContent = { Text((actions.getValue(press)[input] ?: Action.NONE).title) },
                             trailingContent = { Chevron() },
-                            colors = ListItemDefaults.onCard(),
+                            shapes = ListItemDefaults.segmentShapes(),
+                            colors = ListItemDefaults.segmentColors(),
                         ) { Text(input.title) }
                     }
                 }
             }
-            Row(Modifier.padding(start = 16.dp, top = 12.dp)) {
+            Row(Modifier.padding(top = 16.dp)) {
                 FilledButton("Save") {
                     // Without double or long actions the input fires on press, undelayed.
                     fun gestures(press: Press) = actions.getValue(press).filterValues { it != Action.NONE }

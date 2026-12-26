@@ -31,8 +31,11 @@ interface IDisplayService {
     /** The MAC address of network interface {@code iface}, or null. */
     String interfaceMac(String iface) = 9;
 
-    /** The MAC address on the phone's primary WiFi, as the WiFi service has it, or null. */
-    String wifiMac() = 54;
+    /**
+     * The MAC address on the phone's primary WiFi, as the WiFi service has it, or null; also null
+     * if that isn't {@code ssid}, when given.
+     */
+    String wifiMac(String ssid) = 54;
 
     /**
      * Switch the phone's WiFi over to {@code ssid}, with switching away locked while connected;
@@ -105,6 +108,9 @@ interface IDisplayService {
 
     /** Sets {@code pkg}'s app op {@code op} to allow or ignore, leaving the app running. False on failure. */
     boolean setAppOp(String pkg, String op, boolean allowed) = 40;
+
+    /** Ignores the op until {@link #setAppOp} allows it, or a while after {@code holder} dies. */
+    boolean holdAppOp(String pkg, String op, in IBinder holder) = 55;
 
     /** Force-stops {@code pkg}. */
     void forceStop(String pkg) = 47;

@@ -391,8 +391,6 @@ open class PhoneRemoteActivity : ComponentActivity(), ProfileEditor {
     private fun listenedFor(): List<String> = Home.enabledDevices(this)
 
     private fun pair(device: NearbyDevice) {
-        // Android Auto takes a device the moment it pairs.
-        AndroidAutoSwitch.update(this, device.address)
         val remote = getSystemService(android.bluetooth.BluetoothManager::class.java).adapter.getRemoteDevice(device.address)
         try {
             if (remote.createBond()) {

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
+import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
@@ -214,7 +215,8 @@ object Shell {
     fun interfaceMac(iface: String): String? =
         withService(null) { s -> s.interfaceMac(iface)?.takeIf { MAC.matches(it) } }
 
-    fun wifiMac(): String? = withService(null) { it.wifiMac() }
+    /** Null too where the primary WiFi isn't [ssid], if given. */
+    fun wifiMac(ssid: String?): String? = withService(null) { it.wifiMac(ssid) }
 
     /** Blocks up to ~30 s. */
     fun joinPrimary(ssid: String, passphrase: String?): PrimaryJoin =
@@ -285,6 +287,14 @@ object Shell {
     fun setAppOp(pkg: String, op: String, allowed: Boolean): Boolean = withService(false) { s ->
         try {
             s.setAppOp(pkg, op, allowed)
+        } catch (e: RuntimeException) {
+            false
+        }
+    }
+
+    fun holdAppOp(pkg: String, op: String, holder: IBinder): Boolean = withService(false) { s ->
+        try {
+            s.holdAppOp(pkg, op, holder)
         } catch (e: RuntimeException) {
             false
         }

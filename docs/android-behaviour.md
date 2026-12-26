@@ -156,6 +156,13 @@ The process restart check does not exercise a phone reboot.
 
 - [x] The waiting card offers every nearby disabled or unpaired device. Disabled devices have
   distinct notification identities and connect actions. [NearbyDevicesTest], [DeviceNoticeTest]
+- [x] With Block wireless Android Auto on, as by default, Android Auto can't use Bluetooth while
+  Slipstream listens in Slipstream mode, linked or not, even after Android resets its permissions. It
+  can again a minute after Slipstream dies or is uninstalled. [BlockAndroidAutoTest]
+- [ ] **Android Auto unblocked** Android Auto can use Bluetooth again once Slipstream is disabled, the
+  switch is off or the profile is in Android Auto mode.
+- [ ] **Android Auto allowed** With the block off, a linked disabled device that takes Android Auto is
+  left to it, and Slipstream pauses.
 - [x] A paused device stays eligible until its hold expires. Projection renews the hold and
   the stored hold survives an app restart. [HoldTest], [HoldStoreTest]
 - [x] Session notices offer Disconnect. Failures offer retry and stop. [NoticeTest]
@@ -191,6 +198,7 @@ The process restart check does not exercise a phone reboot.
   Check the session display turns off between connections. Repeat after a phone reboot.
 
 [AttemptsTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/AttemptsTest.kt
+[BlockAndroidAutoTest]: ../slipstream-android/app/scenarios/io/github/cfraz89/slipstream/scenarios/BlockAndroidAutoTest.kt
 [BarModulesTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/BarModulesTest.kt
 [FrameRateTest]: ../slipstream-android/app/android-test/io/github/cfraz89/slipstream/FrameRateTest.kt
 [NavbarTouchTest]: ../slipstream-android/app/android-test/io/github/cfraz89/slipstream/NavbarTouchTest.kt

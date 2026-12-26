@@ -17,7 +17,7 @@ object SlipstreamMode {
     fun setOn(context: Context, on: Boolean, from: String) {
         Log.i("slipstream", "Mode: ${if (on) "Slipstream" else "Android Auto"}, from $from")
         Profiles.prefs(context).edit().putString(PREF, if (on) SLIPSTREAM else ANDROID_AUTO).commit()
-        AndroidAutoSwitch.refresh(context)
+        BlockAndroidAutoSwitch.refresh(context)
         Session.current?.layoutChanged()
     }
 

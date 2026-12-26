@@ -54,13 +54,13 @@ class AccessoryWifi(context: Context, private val handler: Handler) {
             it.address is Inet4Address || it.address.isLinkLocalAddress
         }
 
-        /** Randomised per network. The WiFi service only answers the shell for the [primary] one. */
-        private fun mac(iface: String, info: WifiInfo?, primary: Boolean): String {
+        /** Randomised per network. The WiFi service only answers the shell for the phone's main one. */
+        private fun mac(iface: String, info: WifiInfo?, ssid: String?, primary: Boolean): String {
             val lookup = MacLookup.through(
                 "sysfs" to { sysfsMac(iface) },
                 "app" to { info?.macAddress },
                 "interface" to { hardwareMac(iface) },
-                "service" to { if (primary) Shell.wifiMac() else null },
+                "service" to { Shell.wifiMac(ssid.takeUnless { primary }) },
                 "dump" to { Shell.interfaceMac(iface) },
             )
             Reports.log("Phone's WiFi address, ${if (primary) "primary" else "second"} network: ${lookup.summary()}")
@@ -88,12 +88,14 @@ class AccessoryWifi(context: Context, private val handler: Handler) {
     private var locks = emptyList<WifiManager.WifiLock>()
     private var callback: ConnectivityManager.NetworkCallback? = null
     private var pending: Result? = null
+    private var joining: String? = null
     private var primarySsid: String? = null
 
     /** [result] is called once, on the handler. */
     fun join(ssid: String, passphrase: String?, bssid: String?, result: Result) {
         leave()
         pending = result
+        joining = ssid
         @Suppress("DEPRECATION")
         if (!wifi.isWifiEnabled) wifi.isWifiEnabled = true
         SHELL.execute {
@@ -181,7 +183,7 @@ class AccessoryWifi(context: Context, private val handler: Handler) {
         locks = listOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF).map { mode ->
             wifi.createWifiLock(mode, "slipstream").apply { setReferenceCounted(false); acquire() }
         }
-        answer(iface, mac(iface, caps.transportInfo as? WifiInfo, primarySsid != null))
+        answer(iface, mac(iface, caps.transportInfo as? WifiInfo, joining, primarySsid != null))
     }
 
     private fun answer(iface: String?, detail: String) {

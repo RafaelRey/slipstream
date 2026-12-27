@@ -365,6 +365,12 @@ pub async fn run_video_stream(
     // Units give up if SETUP doesn't follow promptly.
     let mut screen_guard = tx.setup_screen(latency).await?;
 
+    let first_frame = wait_for_first_keyframe(&mut video_rx, &keyframe_tx).await?;
+
+    tx.record().await?;
+    tracing::info!("RECORD sent, streaming video");
+
+    // As a phone does: the audio stream is set up during the session, after RECORD.
     let _audio_guard = match (media_audio, audio_rx) {
         (Some(audio), Some(audio_rx)) => match tx.setup_audio(
             requested_audio_latency(audio.latency),
@@ -402,11 +408,6 @@ pub async fn run_video_stream(
         }
         (None, _) => None,
     };
-
-    let first_frame = wait_for_first_keyframe(&mut video_rx, &keyframe_tx).await?;
-
-    tx.record().await?;
-    tracing::info!("RECORD sent, streaming video");
 
     let mut sent_keyframe = false;
     // One request per stall, or the encoder ends up all-IDR.

@@ -42,6 +42,8 @@ pub struct AirPlayTransmitterImpl {
     teardown_error: Option<RtspError>,
 
     next_feedback: Instant,
+    /// Set once RECORD is accepted: audio set up later is sent at once.
+    recorded: bool,
 }
 
 #[derive(EventSleeper, EventReconciler, AsyncShutdown)]
@@ -63,9 +65,6 @@ struct MediaStreams {
     #[shutdown]
     alt_audio: StreamState<RtpReceiver>,
 }
-
-/// Media volume sent with SET_PARAMETER after RECORD, in dB (0 is full scale).
-const MEDIA_VOLUME_DB: f32 = -11.0;
 
 impl Default for MediaStreams {
     fn default() -> Self {
@@ -92,6 +91,7 @@ impl AirPlayTransmitterImpl {
             teardown_queue_tx,
             teardown_error: Default::default(),
             next_feedback: Instant::now(),
+            recorded: false,
         }
     }
 
@@ -179,10 +179,7 @@ impl AirPlayTransmitterImpl {
     pub async fn do_record(&mut self) -> RtspResult<()> {
         let client = self.streams.client.as_ref().unwrap();
         client.record(0, 0).await?;
-        // Volume is sent after RECORD; a refusal is logged and does not end the session.
-        if let Err(err) = client.set_volume(MEDIA_VOLUME_DB).await {
-            warn!("Couldn't set the media volume: {err:?}");
-        }
+        self.recorded = true;
         // Audio goes out only once the unit has accepted RECORD.
         for stream in [&self.media.main_audio, &self.media.alt_audio] {
             if let StreamState::Stream { stream, .. } = stream {
@@ -284,6 +281,10 @@ impl AirPlayTransmitterImpl {
             resp,
             (encoder, recorder),
         )?;
+
+        if self.recorded {
+            rtp.start_sending();
+        }
 
         stream.connect(rtp, latency);
         Ok(guard)

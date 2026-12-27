@@ -10,10 +10,6 @@ use crate::{
     rtsp_frame::RtspError,
 };
 
-/// RTP payload type of the audio packets on the wire. The spec's audio data uses 96; the stream
-/// type 102 is only what the SETUP negotiates.
-const AUDIO_RTP_PAYLOAD_TYPE: u8 = 96;
-
 pub struct RtpRecorder<T: AudioEncoder> {
     ring: RingConsumer<T::Sample>,
 
@@ -184,7 +180,7 @@ impl<T: AudioEncoder> RtpRecorder<T> {
                 if marker {
                     log::info!("First audio packet after RECORD: ts={} seq={} marker set", ts.0, seq.0);
                 }
-                Self::prepare_packet(&mut self.cipher, &mut self.encoder, frames, buffer, AUDIO_RTP_PAYLOAD_TYPE, ts, seq, marker)?;
+                Self::prepare_packet(&mut self.cipher, &mut self.encoder, frames, buffer, self.stream_type as _, ts, seq, marker)?;
                 let ts_jump = packet_samples / self.frame_size_in_samples.get();
                 ts = ts + ModSeq(ts_jump as u32);
                 seq = seq + ModSeq(1);

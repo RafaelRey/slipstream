@@ -1,7 +1,7 @@
 //! One CarPlay connection, the app's side behind [`Platform`].
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,7 +11,7 @@ use eyre::{Result, eyre};
 use iap2_proto::error::Iap2Error;
 use iap2_proto::iap2::Iap2;
 use libslipstream::access_unit::{NAL_SIZE_LEN, split_access_unit};
-use libslipstream::airplay::{AirPlayConnection, EncodedFrame, VideoCodec};
+use libslipstream::airplay::{AirPlayConnection, EncodedFrame, MediaAudioConfig, VideoCodec};
 use libslipstream::carplay_ctrl::wait_for_carplay_ctrl_probe;
 use libslipstream::carplay_init::{
     Accessory, CarplayInit, DeviceIdentity, TouchEvent, WifiCredentials,
@@ -50,6 +50,9 @@ pub trait Platform: Send + Sync + 'static {
     fn identified(&self, accessory: &Accessory);
     /// Join the accessory's AP, answering through [`SessionCtl::wifi_joined`].
     fn join_wifi(&self, creds: &WifiCredentials);
+    /// Ask the platform to capture media playback and feed samples to [`SessionCtl::push_audio`].
+    fn start_audio(&self, audio: &MediaAudioConfig);
+    fn stop_audio(&self);
     /// Start encoding at the accessory's size, feeding [`SessionCtl::push_frame`].
     fn start_video(&self, video: &VideoConfig);
     fn request_keyframe(&self);
@@ -91,6 +94,8 @@ struct FrameSink {
 pub struct SessionCtl {
     wifi: Mutex<Option<oneshot::Sender<Result<JoinedWifi, String>>>>,
     video: Mutex<Option<FrameSink>>,
+    audio: Mutex<Option<mpsc::Sender<Vec<i16>>>>,
+    dropped_audio_chunks: AtomicU64,
     pub cancel: CancellationToken,
 }
 
@@ -99,6 +104,44 @@ impl SessionCtl {
         if let Some(tx) = self.wifi.lock().unwrap().take() {
             let _ = tx.send(result);
         }
+    }
+
+    fn prepare_audio_capture(&self) -> mpsc::Receiver<Vec<i16>> {
+        let (audio_tx, audio_rx) = mpsc::channel(16);
+        *self.audio.lock().unwrap() = Some(audio_tx);
+        audio_rx
+    }
+
+    pub fn audio_capture_status(&self, result: Result<(), String>) {
+        match result {
+            Ok(()) => tracing::info!("Android media playback capture started"),
+            Err(e) => tracing::warn!("Android media playback capture unavailable: {e}"),
+        }
+    }
+
+    pub fn push_audio(&self, samples: &[i16]) {
+        let Some(tx) = self.audio.lock().unwrap().as_ref().cloned() else {
+            return;
+        };
+        match tx.try_send(samples.to_vec()) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                let dropped = self.dropped_audio_chunks.fetch_add(1, Ordering::Relaxed) + 1;
+                if dropped == 1 || dropped.is_multiple_of(100) {
+                    tracing::warn!(
+                        dropped,
+                        "Dropping captured audio chunks to keep stream latency bounded"
+                    );
+                }
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                tracing::debug!("Audio capture stopped: receiver closed");
+            }
+        }
+    }
+
+    fn stop_audio_capture(&self) {
+        self.audio.lock().unwrap().take();
     }
 
     /// One encoder output buffer, Annex-B. Blocks while the stream is backed up, which is the
@@ -333,6 +376,31 @@ pub async fn run(
     };
     tracing::info!(?video, "Streaming to the accessory");
 
+    let audio_rx = if let Some(audio) = conn.media_audio {
+        let audio_rx = ctl.prepare_audio_capture();
+        platform.start_audio(&audio);
+        Some(audio_rx)
+    } else {
+        tracing::info!("Accessory has no supported media audio format");
+        None
+    };
+
+    let mut audio_setup_tx = None;
+    let mut _audio_setup_guard = None;
+    if audio_rx.is_some() {
+        let (tx, mut rx) = mpsc::unbounded_channel::<Result<(), String>>();
+        audio_setup_tx = Some(tx);
+        _audio_setup_guard = Some(AbortOnDropHandle::new(tokio::spawn({
+            let platform = platform.clone();
+            async move {
+                if let Some(Err(error)) = rx.recv().await {
+                    tracing::warn!("CarPlay media audio setup failed: {error}");
+                    platform.stop_audio();
+                }
+            }
+        })));
+    }
+
     let (video_tx, video_rx) = mpsc::channel::<EncodedFrame>(4);
     let (keyframe_tx, mut keyframe_rx) = mpsc::channel::<()>(1);
     let (touch_tx, mut touch_rx) = mpsc::channel::<TouchEvent>(64);
@@ -384,6 +452,8 @@ pub async fn run(
         conn,
         codec,
         video_rx,
+        audio_rx,
+        audio_setup_tx,
         touch_tx,
         Some(key_tx),
         keyframe_tx,
@@ -405,6 +475,8 @@ pub async fn run(
         }
     };
     ctl.video.lock().unwrap().take();
+    ctl.stop_audio_capture();
+    platform.stop_audio();
     // Once streaming, an end is the accessory's.
     result.map_err(|e| Ended(e.to_string()).into())
 }

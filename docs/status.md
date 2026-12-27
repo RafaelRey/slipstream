@@ -1,8 +1,22 @@
 # Where things stand
 
-**Last updated: 2026-11-17.** This is the living document - if it disagrees with
+**Last updated: 2026-12-27.** This is the living document - if it disagrees with
 [investigation-log.md](investigation-log.md), this one wins. Durable facts about how the code
 works belong in `CLAUDE.md`, not here.
+
+## Media audio plays through the head unit (2026-12-27)
+
+Heard on a CFMOTO unit (`FA85`): the shell server records the phone's output (`REMOTE_SUBMIX`,
+which also silences the phone), and it goes to the unit as AAC-LC 44.1 kHz on `MainHighAudio`.
+
+- The audio stream is set up **after** `RECORD`. Set up before it, the unit accepted `SETUP` and
+  took RTP, but its feedback stayed at `sample_time: 0` and nothing was heard.
+- The controller takes `mainAudio`, which this unit otherwise owns.
+- The RTP payload type is the stream type (102). `SET_PARAMETER volume` is refused.
+- catplay needs an AAC encoder, which the pinned revision lacks.
+
+Not handled yet: releasing `mainAudio` when paused, stopping when the unit borrows it (calls,
+voice), and capture on the platform and Linux builds.
 
 ## A VirtualDevice's display stays awake and unlocked with the phone locked (2026-11-17)
 

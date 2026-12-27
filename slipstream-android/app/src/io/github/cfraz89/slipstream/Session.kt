@@ -49,6 +49,8 @@ class Session(
     private var opened: Video? = null
     private var layout: Navbar.Layout? = null
     private var stream: ScreenStream? = null
+    private var audioCapture: ShellAudioCapture? = null
+    @Volatile private var audioCaptureRequested = false
     @Volatile private var touch: Touch? = null
     @Volatile private var identity: DeviceIdentity? = null
     /** Video started at some point. */
@@ -147,6 +149,30 @@ class Session(
                 }
             })
         }
+    }
+
+    override fun startAudio(sampleRate: Int, channels: Int) {
+        audioCaptureRequested = true
+        val posted = handler.post {
+            if (handle == 0L || !audioCaptureRequested) return@post
+            audioCapture?.stop()
+            val capture = ShellAudioCapture(handle, sampleRate, channels)
+            val error = capture.start()
+            audioCapture = capture.takeIf { error == null }
+            Native.audioCaptureReady(handle, error == null, error)
+        }
+        if (!posted) Native.audioCaptureReady(handle, false, "Session handler is no longer available")
+    }
+
+    override fun stopAudio() {
+        audioCaptureRequested = false
+        if (!handler.post(::stopAudioCapture)) stopAudioCapture()
+    }
+
+    private fun stopAudioCapture() {
+        audioCaptureRequested = false
+        audioCapture?.stop()
+        audioCapture = null
     }
 
     override fun startVideo(
@@ -307,6 +333,7 @@ class Session(
         streaming(false)
         status("Session ended")
         val cleanup = Runnable {
+            stopAudioCapture()
             if (current === this) current = null
             handler.removeCallbacks(still)
             video = null

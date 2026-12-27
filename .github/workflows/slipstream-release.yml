@@ -1,8 +1,8 @@
 # Slipstream built in slipstream-android/Containerfile, signed with the release key and published as a
 # GitHub release, where the app's update check picks it up. Started by pushing a slipstream-v<versionName> tag:
-# `just slipstream-release`. A push to main replaces the slipstream-dev pre-release; `just slipstream-beta`
-# rebuilds a dev build as a <version>-beta.<n> pre-release, keeping its build number. `just slipstream-test`
-# publishes any pushed commit as a pre-release the app never offers, without the emulator tests. Run by
+# `just slipstream-release stable`. A push to main replaces the slipstream-dev pre-release; the `beta` stream
+# rebuilds a dev build as a <version>-beta.<n> pre-release, keeping its build number. Any other stream
+# publishes a pushed commit as a pre-release the app never offers, without the emulator tests. Run by
 # hand, it only builds, the APK kept as the run's artifact.
 #
 # Secrets: SLIPSTREAM_KEYSTORE (release.jks, base64), SLIPSTREAM_KEYSTORE_PASS, SENTRY_DSN, and

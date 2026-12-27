@@ -134,12 +134,16 @@ _gradle +tasks:
         run=$(gh run list -R cfraz89/slipstream -w slipstream-release.yml -L 1 --json number --jq '.[0].number' 2>/dev/null || true)
         export SLIPSTREAM_BUILD=${run:+$((100 + run))}
     fi
+    if [ -z "${SLIPSTREAM_VERSION:-}" ]; then
+        version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' slipstream-android/gradle/slipstream/build.gradle.kts)
+        export SLIPSTREAM_VERSION=${version%%-*}-local
+    fi
     keys=~/.config/slipstream
     mkdir -p ~/.gradle ~/.cargo
     podman run --rm --userns=keep-id --security-opt label=disable \
         -v {{justfile_directory()}}:/src -w /src/slipstream-android \
         -v ~/.gradle:/gradle -e GRADLE_USER_HOME=/gradle -v ~/.cargo:/cargo -e CARGO_HOME=/cargo \
-        $([ -d $keys ] && echo "-v $keys:/keys:ro -e SLIPSTREAM_KEYS=/keys") -e SENTRY_DSN -e SLIPSTREAM_BUILD \
+        $([ -d $keys ] && echo "-v $keys:/keys:ro -e SLIPSTREAM_KEYS=/keys") -e SENTRY_DSN -e SLIPSTREAM_BUILD -e SLIPSTREAM_VERSION \
         localhost/slipstream-android-build gradle --no-daemon -q {{tasks}}
     # Symbols for Sentry's native crash reports, where sentry-cli is set up (~/.sentryclirc).
     if [[ "{{tasks}}" == *assembleRelease* ]] && command -v sentry-cli >/dev/null && [ -f ~/.sentryclirc ]; then
@@ -198,7 +202,26 @@ slipstream-release:
     git push -q origin "$tag"
     echo "Pushed $tag: https://github.com/cfraz89/slipstream/actions"
 
-# Slipstream beta: dev build [build] (the latest by default) rebuilt by GitHub Actions as
+# The pushed HEAD released by GitHub Actions as test build <version>-<name>.<n>, with the notes in file [notes].
+[script('bash')]
+slipstream-test name notes:
+    set -euo pipefail
+    name="{{name}}"
+    [[ "$name" =~ ^[a-z0-9-]+$ ]] || { echo "Name it in lowercase letters, digits and dashes" >&2; exit 1; }
+    [ -s "{{notes}}" ] || { echo "No release notes in {{notes}}" >&2; exit 1; }
+    [ -z "$(git status --porcelain)" ] || { echo "slipstream has uncommitted changes" >&2; exit 1; }
+    commit=$(git rev-parse HEAD)
+    git branch -r --contains "$commit" | grep -q . || { echo "HEAD isn't pushed" >&2; exit 1; }
+    # GitHub runs the workflow as it is in the tagged commit.
+    grep -q '"slipstream-test-\*"' .github/workflows/slipstream-release.yml \
+        || { echo "This branch's release workflow doesn't build test tags: merge main" >&2; exit 1; }
+    last=$(git ls-remote --tags --refs origin "refs/tags/slipstream-test-$name.*" | sed 's/.*\.//' | sort -n | tail -1)
+    tag=slipstream-test-$name.$(( ${last:-0} + 1 ))
+    git tag -a "$tag" "$commit" --cleanup=verbatim -F "{{notes}}"
+    git push -q origin "$tag"
+    echo "Pushed $tag from ${commit:0:7}: https://github.com/cfraz89/slipstream/actions"
+
+# Slipstream beta: dev build [build](the latest by default) rebuilt by GitHub Actions as
 # <version>-beta.<n>, keeping its build number, for the beta channel.
 [script('bash')]
 slipstream-beta build="":

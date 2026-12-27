@@ -76,7 +76,7 @@ android {
         targetSdk = 36
         versionCode = 20
         versionName = "0.10.0-dev"
-        // CI's build number, and a version other than versionName for dev and beta builds.
+        // CI's build number, and a version other than versionName for dev, beta, test and local builds.
         System.getenv("SLIPSTREAM_BUILD")?.takeIf { it.isNotEmpty() }?.let { versionCode = it.toInt() }
         System.getenv("SLIPSTREAM_VERSION")?.takeIf { it.isNotEmpty() }?.let { versionName = it }
         ndk.abiFilters += rootProject.extra["abi"] as String

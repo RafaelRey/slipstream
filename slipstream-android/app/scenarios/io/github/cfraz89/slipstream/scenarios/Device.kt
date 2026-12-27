@@ -168,6 +168,13 @@ object Device {
     /** As ServerStarter.setPaired keeps it. */
     fun setPaired() = writePrefs("adb", "<boolean name=\"paired\" value=\"true\" />")
 
+    /** As BlockAndroidAutoSwitch keeps it; global only once there's a profile. */
+    fun setBlockAndroidAuto() = writePrefs(
+        "slipstream",
+        "<string name=\"vehicles\">[{&quot;id&quot;:&quot;1&quot;,&quot;name&quot;:&quot;Profile 1&quot;}]</string>" +
+            "<boolean name=\"block_android_auto\" value=\"true\" />",
+    )
+
     /** A server started with this install's token, connected. */
     fun connectedServer() {
         val token = UUID.randomUUID().toString()

@@ -157,7 +157,7 @@ The process restart check does not exercise a phone reboot.
 
 - [x] The waiting card offers every nearby disabled or unpaired device. Disabled devices have
   distinct notification identities and connect actions. [NearbyDevicesTest], [DeviceNoticeTest]
-- [x] With Block wireless Android Auto on, as by default, Android Auto can't use Bluetooth while
+- [x] Block wireless Android Auto is off by default. With it on, Android Auto can't use Bluetooth while
   Slipstream listens in Slipstream mode, linked or not, even after Android resets its permissions. It
   can again as soon as Slipstream is disabled, or a minute after it dies or is uninstalled.
   [BlockAndroidAutoTest]
@@ -170,7 +170,7 @@ The process restart check does not exercise a phone reboot.
   listens, or the warning shows. With Disable permission monitoring on, only its Bluetooth is blocked.
 - [ ] **Android Auto unblocked** Android Auto can use Bluetooth again once the switch is off or the
   profile is in Android Auto mode.
-- [ ] **Android Auto allowed** With the block off, a linked disabled device that takes Android Auto is
+- [ ] **Android Auto allowed** With the block off, or refused by the phone, a linked disabled device that takes Android Auto is
   left to it, and Slipstream pauses.
 - [x] A paused device stays eligible until its hold expires. Projection renews the hold and
   the stored hold survives an app restart. [HoldTest], [HoldStoreTest]

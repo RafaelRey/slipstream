@@ -10,6 +10,7 @@ import io.github.cfraz89.slipstream.scenarios.Device.freshInstall
 import io.github.cfraz89.slipstream.scenarios.Device.mark
 import io.github.cfraz89.slipstream.scenarios.Device.ok
 import io.github.cfraz89.slipstream.scenarios.Device.openApp
+import io.github.cfraz89.slipstream.scenarios.Device.setBlockAndroidAuto
 import io.github.cfraz89.slipstream.scenarios.Device.sh
 import io.github.cfraz89.slipstream.scenarios.Device.ui
 import io.github.cfraz89.slipstream.scenarios.Device.waitFor
@@ -20,7 +21,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Android Auto is kept off Bluetooth while Slipstream listens, and only then. */
+/** With the setting on, Android Auto is kept off Bluetooth while Slipstream listens, and only then. */
 @RunWith(AndroidJUnit4::class)
 class BlockAndroidAutoTest : Scenario() {
     @Before
@@ -37,10 +38,18 @@ class BlockAndroidAutoTest : Scenario() {
     }
 
     @Test
-    fun blockedUntilUninstalled() {
+    fun offByDefault() {
         connectedServer()
         openApp()
-        waitFor("Android Auto blocked") { blocked() }
+        waitFor("Slipstream to listen") { "isForeground=true" in sh("dumpsys activity services $PKG/.SlipstreamService") }
+        // The service blocks as it starts, and every 2 s after.
+        Thread.sleep(5_000)
+        assertFalse("blocked", blocked())
+    }
+
+    @Test
+    fun blockedUntilUninstalled() {
+        listenBlocking()
         mark()
         sh("pm uninstall $PKG")
         awaitLog("$ANDROID_AUTO's BLUETOOTH_CONNECT to allow", LINGER_MS)
@@ -50,9 +59,7 @@ class BlockAndroidAutoTest : Scenario() {
     /** Well before the server would lift it for a dead app. */
     @Test
     fun unblockedWhileDisabled() {
-        connectedServer()
-        openApp()
-        waitFor("Android Auto blocked") { blocked() }
+        listenBlocking()
         toggleSlipstream()
         waitFor("Android Auto unblocked", 10_000) { !blocked() }
         openApp()
@@ -60,23 +67,28 @@ class BlockAndroidAutoTest : Scenario() {
         waitFor("Android Auto blocked again") { blocked() }
     }
 
+    /** As Android does when it syncs permissions. */
+    @Test
+    fun blockedAgainAfterAReset() {
+        listenBlocking()
+        repeat(3) {
+            sh("appops set --uid $ANDROID_AUTO BLUETOOTH_CONNECT allow")
+            waitFor("Android Auto blocked again", 5_000) { blocked() }
+        }
+    }
+
+    private fun listenBlocking() {
+        setBlockAndroidAuto()
+        connectedServer()
+        openApp()
+        waitFor("Android Auto blocked") { blocked() }
+    }
+
     private fun toggleSlipstream() = waitFor("the Enabled switch") {
         try {
             ui.findObject(By.desc("Enabled"))?.click() != null
         } catch (_: StaleObjectException) {
             false
-        }
-    }
-
-    /** As Android does when it syncs permissions. */
-    @Test
-    fun blockedAgainAfterAReset() {
-        connectedServer()
-        openApp()
-        waitFor("Android Auto blocked") { blocked() }
-        repeat(3) {
-            sh("appops set --uid $ANDROID_AUTO BLUETOOTH_CONNECT allow")
-            waitFor("Android Auto blocked again", 5_000) { blocked() }
         }
     }
 

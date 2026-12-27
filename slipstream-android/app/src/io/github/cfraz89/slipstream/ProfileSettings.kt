@@ -328,8 +328,8 @@ fun BlockAndroidAutoRow(context: Context) {
                                 "\n\nThis phone only lets Slipstream turn Android Auto off altogether, so it won't " +
                                     "work over USB either."
                             AndroidAutoBlock.REFUSED ->
-                                "\n\nThis phone won't let Slipstream block it. The warning on the home screen says " +
-                                    "what to change."
+                                "\n\nThis phone won't let Slipstream block it. While this is on, a warning on the " +
+                                    "home screen says what to change."
                             AndroidAutoBlock.BLUETOOTH, null -> ""
                         },
                 )

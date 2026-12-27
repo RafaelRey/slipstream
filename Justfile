@@ -134,12 +134,16 @@ _gradle +tasks:
         run=$(gh run list -R cfraz89/slipstream -w slipstream-release.yml -L 1 --json number --jq '.[0].number' 2>/dev/null || true)
         export SLIPSTREAM_BUILD=${run:+$((100 + run))}
     fi
+    if [ -z "${SLIPSTREAM_VERSION:-}" ]; then
+        version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' slipstream-android/gradle/slipstream/build.gradle.kts)
+        export SLIPSTREAM_VERSION=${version%%-*}-local
+    fi
     keys=~/.config/slipstream
     mkdir -p ~/.gradle ~/.cargo
     podman run --rm --userns=keep-id --security-opt label=disable \
         -v {{justfile_directory()}}:/src -w /src/slipstream-android \
         -v ~/.gradle:/gradle -e GRADLE_USER_HOME=/gradle -v ~/.cargo:/cargo -e CARGO_HOME=/cargo \
-        $([ -d $keys ] && echo "-v $keys:/keys:ro -e SLIPSTREAM_KEYS=/keys") -e SENTRY_DSN -e SLIPSTREAM_BUILD \
+        $([ -d $keys ] && echo "-v $keys:/keys:ro -e SLIPSTREAM_KEYS=/keys") -e SENTRY_DSN -e SLIPSTREAM_BUILD -e SLIPSTREAM_VERSION \
         localhost/slipstream-android-build gradle --no-daemon -q {{tasks}}
     # Symbols for Sentry's native crash reports, where sentry-cli is set up (~/.sentryclirc).
     if [[ "{{tasks}}" == *assembleRelease* ]] && command -v sentry-cli >/dev/null && [ -f ~/.sentryclirc ]; then
@@ -177,50 +181,62 @@ slipstream-emulator-test *suites: (_gradle "-Pemulator" ":slipstream:assembleDeb
         target/gradle/slipstream/outputs/apk/androidTest/debug/slipstream-debug-androidTest.apk \
         target/gradle/scenarios/outputs/apk/debug/scenarios-debug.apk {{suites}}
 
-# Slipstream released: tags HEAD slipstream-v<versionName> and pushes the tag, and GitHub Actions
-# (.github/workflows/slipstream-release.yml) builds, signs and publishes it, where the app's update
-# check picks it up. Set versionName in slipstream-android/gradle/slipstream/build.gradle.kts to the
-# release's (0.10.0, no -dev) first; commit and push. CI numbers the build.
+# Tags a Slipstream release, which .github/workflows/slipstream-release.yml builds, signs and publishes:
+#   stable          HEAD as its versionName, first set to the release's (0.10.0, no -dev)
+#   beta [build]    a dev build, the latest by default, as <version>-beta.<n>
+#   <name> <notes>  HEAD as test build <version>-<name>.<n>, with the release notes in a file
+# Dev builds come from pushes to main.
 [script('bash')]
-slipstream-release:
-    set -euo pipefail
-    [ -z "$(git status --porcelain)" ] || { echo "slipstream has uncommitted changes" >&2; exit 1; }
-    commit=$(git rev-parse HEAD)
-    git branch -r --contains "$commit" | grep -q . || { echo "HEAD isn't pushed" >&2; exit 1; }
-    version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' slipstream-android/gradle/slipstream/build.gradle.kts)
-    case "$version" in *-*) echo "versionName $version isn't a release: drop its suffix" >&2; exit 1 ;; esac
-    tag=slipstream-v$version
-    if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
-        echo "$tag is already released: bump the version" >&2
-        exit 1
-    fi
-    git tag "$tag" "$commit"
-    git push -q origin "$tag"
-    echo "Pushed $tag: https://github.com/cfraz89/slipstream/actions"
-
-# Slipstream beta: dev build [build] (the latest by default) rebuilt by GitHub Actions as
-# <version>-beta.<n>, keeping its build number, for the beta channel.
-[script('bash')]
-slipstream-beta build="":
+slipstream-release stream from="":
     set -euo pipefail
     repo=cfraz89/slipstream
-    build="{{build}}"
-    if [ -z "$build" ]; then
-        build=$(gh release view slipstream-dev -R $repo --json name --jq .name | sed -n 's/.*(build \([0-9]*\))$/\1/p')
-        [ -n "$build" ] || { echo "No dev build to make a beta of" >&2; exit 1; }
-    fi
-    commit=$(gh api "repos/$repo/actions/workflows/slipstream-release.yml/runs?event=push&branch=main&per_page=100" \
-        --jq ".workflow_runs[] | select(.run_number == $((build - 100)) and .conclusion == \"success\") | .head_sha")
-    [ -n "$commit" ] || { echo "No successful dev build $build" >&2; exit 1; }
-    git fetch -q origin main --tags
-    version=$(git show "$commit:slipstream-android/gradle/slipstream/build.gradle.kts" | sed -n 's/^ *versionName = "\(.*\)"/\1/p')
-    case "$version" in *-*) ;; *) echo "Build $build is $version, released already" >&2; exit 1 ;; esac
-    base=${version%%-*}
-    last=$(git tag -l "slipstream-v$base-beta.*" | sed 's/.*-beta\.//' | sort -n | tail -1)
-    tag=slipstream-v$base-beta.$(( ${last:-0} + 1 ))
-    git tag -a "$tag" "$commit" -m "build $build"
+    stream="{{stream}}"
+    from="{{from}}"
+    fail() { echo "$1" >&2; exit 1; }
+    version_at() { git show "$1:slipstream-android/gradle/slipstream/build.gradle.kts" | sed -n 's/^ *versionName = "\(.*\)"/\1/p'; }
+    next() { echo $(( $(git ls-remote --tags --refs origin "refs/tags/$1.*" | sed 's/.*\.//' | sort -n | tail -1) + 1 )); }
+    pushed_head() {
+        [ -z "$(git status --porcelain)" ] || fail "slipstream has uncommitted changes"
+        [ -n "$(git branch -r --contains HEAD)" ] || fail "HEAD isn't pushed"
+        git rev-parse HEAD
+    }
+    case "$stream" in
+        stable)
+            commit=$(pushed_head)
+            version=$(version_at "$commit")
+            case "$version" in *-*) fail "versionName $version isn't a release: drop its suffix" ;; esac
+            tag=slipstream-v$version
+            [ -z "$(git ls-remote --tags origin "refs/tags/$tag")" ] || fail "$tag is already released: bump the version"
+            git tag "$tag" "$commit"
+            ;;
+        beta)
+            build=${from:-$(gh release view slipstream-dev -R $repo --json name --jq .name | sed -n 's/.*(build \([0-9]*\))$/\1/p')}
+            [[ "$build" =~ ^[0-9]+$ ]] || fail "No dev build to make a beta of"
+            commit=$(gh api "repos/$repo/actions/workflows/slipstream-release.yml/runs?event=push&branch=main&per_page=100" \
+                --jq ".workflow_runs[] | select(.run_number == $((build - 100)) and .conclusion == \"success\") | .head_sha")
+            [ -n "$commit" ] || fail "No successful dev build $build"
+            git fetch -q origin main
+            version=$(version_at "$commit")
+            case "$version" in *-*) ;; *) fail "Build $build is $version, released already" ;; esac
+            tag=slipstream-v${version%%-*}-beta
+            tag=$tag.$(next "$tag")
+            git tag -a "$tag" "$commit" -m "build $build"
+            ;;
+        dev) fail "Dev builds come from pushes to main" ;;
+        *)
+            [[ "$stream" =~ ^[a-z0-9-]+$ ]] || fail "Name the stream in lowercase letters, digits and dashes"
+            [ -s "$from" ] || fail "Test stream $stream needs a file of release notes"
+            commit=$(pushed_head)
+            # GitHub runs the workflow as it is in the tagged commit.
+            grep -q '"slipstream-test-\*"' .github/workflows/slipstream-release.yml \
+                || fail "This branch's release workflow doesn't build test tags: merge main"
+            tag=slipstream-test-$stream
+            tag=$tag.$(next "$tag")
+            git tag -a "$tag" "$commit" --cleanup=verbatim -F "$from"
+            ;;
+    esac
     git push -q origin "$tag"
-    echo "Pushed $tag, build $build from ${commit:0:7}: https://github.com/$repo/actions"
+    echo "Pushed $tag from ${commit:0:7}: https://github.com/$repo/actions"
 
 install-cuda-dmabuf-deps:
     {{toolbox_build}}sudo dnf install -y libEGL-devel libgbm-devel gstreamer1-plugins-bad-free-devel

@@ -38,7 +38,7 @@ enum class Action(val title: String) {
     NONE("Nothing"),
 }
 
-/** Physical layout of a unit's inputs, for drawing a mapping. */
+/** Physical layout of a device's inputs, for drawing a mapping. */
 data class Pad(
     val up: Input,
     val down: Input,
@@ -66,8 +66,8 @@ data class Mapping(
     fun action(input: Input) = actions[input] ?: Action.NONE
 }
 
-/** As the unit identified itself. */
-data class HeadUnit(
+/** As the device identified itself. */
+data class DeviceIdentity(
     val bluetoothName: String?,
     val name: String?,
     val model: String?,
@@ -80,15 +80,15 @@ data class HeadUnit(
         address?.let { Devices.title(context, it, bluetoothName ?: it) } ?: bluetoothName
 }
 
-/** Built-in mappings per unit model, plus custom ones. Each unit defaults to its model's first. */
+/** Built-in mappings per device model, plus custom ones. Each device defaults to its model's first. */
 object Mappings {
     private const val TAG = "slipstream"
     private const val PREF_CUSTOM = "profiles_custom"
     /** Profile prefs, read only by [carryOver]. */
     private const val PREF_CHOSEN = "mapping"
-    private const val PREF_UNIT = "unit"
+    private const val PREF_DEVICE = "unit"
     private const val PREF_CHOICES = "switchgear_choices"
-    private const val PREF_UNITS = "switchgear_units"
+    private const val PREF_DEVICES = "switchgear_units"
     private const val PREF_LAST = "switchgear_last_unit"
     private const val PREF_CARRIED = "switchgear_per_unit"
 
@@ -104,15 +104,15 @@ object Mappings {
         true, "Unmapped: each input as its nearest Android key",
     )
 
-    private class BuiltIn(val mapping: Mapping, val matches: (HeadUnit) -> Boolean, val pad: Pad = Pad.STANDARD)
+    private class BuiltIn(val mapping: Mapping, val matches: (DeviceIdentity) -> Boolean, val pad: Pad = Pad.STANDARD)
 
     /** The 1000MT-X dash. */
-    private fun cfmoto(unit: HeadUnit) = unit.model.equals("FA85", ignoreCase = true)
+    private fun cfmoto(device: DeviceIdentity) = device.model.equals("FA85", ignoreCase = true)
 
     /** Its d-pad sends back for left, select for right and voice for the middle. */
     private val cfmotoPad = Pad(Input.UP, Input.DOWN, Input.BACK, Input.SELECT, Input.VOICE, emptyList())
 
-    /** A unit's first match is its default. */
+    /** A device's first match is its default. */
     private val builtIns = listOf(
         BuiltIn(
             Mapping(
@@ -143,59 +143,59 @@ object Mappings {
         ),
     )
 
-    /** Keyed by unit address. */
+    /** Keyed by device address. */
     @Volatile private var cached: Pair<String, Mapping>? = null
 
-    fun identified(context: Context, unit: HeadUnit) {
-        Log.i(TAG, "Head unit: $unit")
-        val address = unit.address?.uppercase() ?: return
+    fun identified(context: Context, device: DeviceIdentity) {
+        Log.i(TAG, "Device: $device")
+        val address = device.address?.uppercase() ?: return
         carryOver(context)
-        val units = readMap(context, PREF_UNITS)
-        units.put(
+        val devices = readMap(context, PREF_DEVICES)
+        devices.put(
             address,
             JSONObject().apply {
-                put("bluetooth", unit.bluetoothName)
-                put("name", unit.name)
-                put("model", unit.model)
-                put("manufacturer", unit.manufacturer)
-                put("vehicle", unit.vehicle)
+                put("bluetooth", device.bluetoothName)
+                put("name", device.name)
+                put("model", device.model)
+                put("manufacturer", device.manufacturer)
+                put("vehicle", device.vehicle)
                 put("address", address)
             },
         )
-        Profiles.global(context).edit().putString(PREF_UNITS, units.toString()).putString(PREF_LAST, address).apply()
+        Profiles.global(context).edit().putString(PREF_DEVICES, devices.toString()).putString(PREF_LAST, address).apply()
         cached = null
     }
 
     /** As [address] last identified itself. */
-    fun unit(context: Context, address: String): HeadUnit? {
+    private fun identity(context: Context, address: String): DeviceIdentity? {
         carryOver(context)
-        val o = readMap(context, PREF_UNITS).optJSONObject(address.uppercase()) ?: return null
-        return HeadUnit(
+        val o = readMap(context, PREF_DEVICES).optJSONObject(address.uppercase()) ?: return null
+        return DeviceIdentity(
             o.optStringOrNull("bluetooth"), o.optStringOrNull("name"), o.optStringOrNull("model"),
             o.optStringOrNull("manufacturer"), o.optStringOrNull("vehicle"), o.optStringOrNull("address"),
         )
     }
 
-    /** The unit connected, or last connected. Cheap: read for every key. */
+    /** The device connected, or last connected. Cheap: read for every key. */
     fun active(context: Context): Mapping {
-        val address = Profiles.activeUnitAddress()?.uppercase()
+        val address = Profiles.activeDeviceAddress()?.uppercase()
             ?: Profiles.global(context).getString(PREF_LAST, null) ?: return direct
         cached?.let { (at, mapping) -> if (at == address) return mapping }
         return of(context, address).also { cached = address to it }
     }
 
     /** Built-ins for [address]'s model, default first. */
-    fun forUnit(context: Context, address: String): List<Mapping> {
-        val unit = unit(context, address) ?: return emptyList()
-        return builtIns.filter { it.matches(unit) }.map { it.mapping }
+    fun forDevice(context: Context, address: String): List<Mapping> {
+        val device = identity(context, address) ?: return emptyList()
+        return builtIns.filter { it.matches(device) }.map { it.mapping }
     }
 
-    fun automatic(context: Context, address: String): Mapping = forUnit(context, address).firstOrNull() ?: direct
+    fun automatic(context: Context, address: String): Mapping = forDevice(context, address).firstOrNull() ?: direct
 
-    /** The selected unit's physical controls, independent of the chosen action mapping. */
+    /** [address]'s physical controls, independent of the chosen action mapping. */
     fun padFor(context: Context, address: String): Pad {
-        val unit = unit(context, address) ?: return Pad.STANDARD
-        return builtIns.firstOrNull { it.matches(unit) }?.pad ?: Pad.STANDARD
+        val device = identity(context, address) ?: return Pad.STANDARD
+        return builtIns.firstOrNull { it.matches(device) }?.pad ?: Pad.STANDARD
     }
 
     fun of(context: Context, address: String): Mapping {
@@ -222,27 +222,27 @@ object Mappings {
     private fun readMap(context: Context, key: String): JSONObject =
         Profiles.global(context).getString(key, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
 
-    /** Once: copies each profile's stored choice and unit to its units. */
+    /** Once: copies each profile's stored choice and device to its devices. */
     @Synchronized
     private fun carryOver(context: Context) {
         val global = Profiles.global(context)
         if (global.getBoolean(PREF_CARRIED, false)) return
         val choices = readMap(context, PREF_CHOICES)
-        val units = readMap(context, PREF_UNITS)
+        val devices = readMap(context, PREF_DEVICES)
         val assigned = Profiles.devices(context).map { it.address.uppercase() }.toSet()
         val unassigned = Devices.all(context).map { it.address.uppercase() }.filter { it !in assigned }
         val default = Profiles.default(context).id
         for (profile in Profiles.all(context)) {
             val prefs = Profiles.prefsOf(context, profile.id)
-            prefs.getString(PREF_UNIT, null)?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { unit ->
-                unit.optStringOrNull("address")?.uppercase()?.let { if (!units.has(it)) units.put(it, unit) }
+            prefs.getString(PREF_DEVICE, null)?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { device ->
+                device.optStringOrNull("address")?.uppercase()?.let { if (!devices.has(it)) devices.put(it, device) }
             }
             val chosen = prefs.getString(PREF_CHOSEN, null) ?: continue
             val addresses = Profiles.devicesOf(context, profile.id).map { it.address.uppercase() } +
                 if (profile.id == default) unassigned else emptyList()
             for (address in addresses) if (!choices.has(address)) choices.put(address, chosen)
         }
-        global.edit().putString(PREF_CHOICES, choices.toString()).putString(PREF_UNITS, units.toString())
+        global.edit().putString(PREF_CHOICES, choices.toString()).putString(PREF_DEVICES, devices.toString())
             .putBoolean(PREF_CARRIED, true).apply()
     }
 

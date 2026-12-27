@@ -48,6 +48,9 @@ building anything like it again.
 6. **SystemUI won't draw its own header here.** Desktop windowing notices tasks on our display but
    logs "null caption controller, skipping". So the system's app header (title, maximise, close)
    never appears, which is why we drew our own.
+7. **It only works for caption bars.** Android gives freeform windows no navigation bar insets: on 16
+   and 17, a `navigationBars()` source sits on the task but the app sees 0. The navbar used one until
+   2026-12-23, so apps drew under it; they now end where it starts.
 
 ## Why it went
 

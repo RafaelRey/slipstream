@@ -7,7 +7,7 @@
 //!
 //! Deliberately does NOT touch Bluetooth, NetworkManager or the accessory. It exercises the
 //! compositor -> capture half of the pipeline only, which is the half you can verify without a
-//! head unit (and without knocking this machine's WiFi over - see `just test-run`).
+//! device (and without knocking this machine's WiFi over - see `just test-run`).
 //!
 //! Run it via the wrapper (handles the toolbox and env):
 //!     .claude/skills/run-slipstream/shot.sh --out /tmp/slipstream.png

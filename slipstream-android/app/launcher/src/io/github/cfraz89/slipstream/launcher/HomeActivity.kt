@@ -1,6 +1,7 @@
 package io.github.cfraz89.slipstream.launcher
 
 import android.app.WallpaperManager
+import io.github.cfraz89.slipstream.launcher.HomeBars.PaneLook
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.animation.ValueAnimator
@@ -39,9 +40,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.runtime.SideEffect
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -58,7 +61,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -133,34 +135,17 @@ class HomeActivity : ComponentActivity() {
         const val STATE_DRAWER = "drawer"
         const val WEATHER_REFRESH_MS = 15 * 60 * 1000L
         const val PARTS_REFRESH_MS = 2_000L
-        /** The overview puts its modules in a row from this wide, while shorter than [OVERVIEW_ROW_MAX_HEIGHT]. */
-        val OVERVIEW_ROW_WIDTH = 480.dp
-        val OVERVIEW_ROW_MAX_HEIGHT = 200.dp
-        /** Narrower, its weather goes under the clock. */
-        val OVERVIEW_STACK_WIDTH = 280.dp
-        /** It's at full size from this wide and tall, scaling down to [MIN_SCALE] below. */
-        val OVERVIEW_FULL_WIDTH = 360.dp
-        val OVERVIEW_FULL_HEIGHT = 220.dp
-        /** The least widgets scale to. */
         const val MIN_SCALE = 0.55f
-        /** A caption line, at full size. */
-        val OVERVIEW_LINE = 22.dp
-        val OVERVIEW_MEDIA_HEIGHT = 52.dp
-        /** The smallest the time or temperature is shown. */
-        val OVERVIEW_MIN_TEXT = 24.dp
         /** Of a line's height, its text. */
         const val FIT = 0.85f
         /** Shorter, notifications scroll across. */
         val NOTIFICATIONS_ACROSS_HEIGHT = 180.dp
         /** A notification card at full size. */
         val NOTIFICATIONS_FULL_WIDTH = 320.dp
-        const val DRAWER_MS = 280
         const val FLATTEN_MS = 250
         /** Material's focus state layer opacity. */
         const val FOCUS_WASH = 0.12f
         const val FOCUS_SCRIM = 0.5f
-        /** The navbar's tint over the wallpaper's darkest gradient stop. */
-        const val COVERED_ALPHA = 0xe8
         const val DRAWER_START_SCALE = 1.12f
         /** A label line's height over its font size. */
         const val LABEL_LINE = 1.3f
@@ -369,7 +354,7 @@ class HomeActivity : ComponentActivity() {
         val bars = HomeBars.current?.takeIf { it.displayId == display.displayId }
         // With bars, the drawer has a window of its own.
         val open = drawerOpen && bars == null
-        val blur by animateDpAsState(if (open) 24.dp else 0.dp, tween(DRAWER_MS), label = "blur")
+        val blur by animateDpAsState(if (open) 24.dp else 0.dp, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "blur")
         val clear = bars?.insets?.let { i ->
             with(LocalDensity.current) { PaddingValues(i.left.toDp(), i.top.toDp(), i.right.toDp(), i.bottom.toDp()) }
         } ?: PaddingValues()
@@ -384,7 +369,7 @@ class HomeActivity : ComponentActivity() {
                 val toggle = { runOnUiThread { if (drawerOpen) closeDrawer() else openDrawer() } }
                 HomeBars.toggleDrawer = toggle
                 onDispose {
-                    panels.forEach { it.dismiss() }
+                    panels.forEach { close -> close() }
                     if (HomeBars.toggleDrawer === toggle) HomeBars.toggleDrawer = null
                 }
             }
@@ -401,7 +386,7 @@ class HomeActivity : ComponentActivity() {
                         right -= bars.insets.right + gap
                         bottom -= bars.insets.bottom + gap
                     }
-                    val drawer = floating(
+                    val close = floating(
                         HomeBars.Panel(area, resources.getDimension(R.dimen.sheet_corner_radius), getColor(R.color.picker)) {
                             LauncherTheme { Drawer(sheet = false) }
                         },
@@ -409,7 +394,7 @@ class HomeActivity : ComponentActivity() {
                         R.style.SlipstreamAnimation_Drawer,
                         overlay = true,
                     )
-                    onDispose { drawer.dismiss() }
+                    onDispose { close() }
                 }
             }
         }
@@ -417,44 +402,36 @@ class HomeActivity : ComponentActivity() {
 
     /**
      * In a window of its own, so the system blurs home under it; keys stay with the apps. An
-     * [overlay] sits over apps too, where it's allowed.
+     * [overlay] sits over apps too, where it's allowed. Returns what closes it.
      */
-    private fun floating(panel: HomeBars.Panel, blur: Int, animation: Int? = null, overlay: Boolean = false) = ComponentDialog(this, R.style.SlipstreamTheme_Panel).apply {
+    private fun floating(panel: HomeBars.Panel, blur: Int, animation: Int? = null, overlay: Boolean = false): () -> Unit = ComponentDialog(this, R.style.SlipstreamTheme_Panel).run {
         // Padded to keep the content on [panel.rect] as the window grows to [panel.flat].
-        val frame = FrameLayout(context).apply { addView(ComposeView(context).apply { setContent { panel.content() } }) }
+        val content = ComposeView(context)
+        val frame = FrameLayout(context).apply { addView(content) }
         setContentView(frame)
+        // A touch lifted outside a dialog cancels it.
+        setCancelable(false)
         val background = GradientDrawable()
-        setUpPanel(overlay, blur, background)
+        setUpPanel(overlay, background)
         if (!panel.touchable) window?.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
         animation?.let { window?.setWindowAnimations(it) }
         val flat = panel.flat
         val tintAlpha = android.graphics.Color.alpha(panel.tint)
-        // How far to [flat], and to opaque.
         var shape = if (panel.flattened.value) 1f else 0f
-        var fill = if (panel.opaque.value) 1f else 0f
+        var collapse = if (panel.collapsed.value) 1f else 0f
         fun place() {
-            val grip = panel.grip?.takeIf { panel.collapsed.value }
-            if (grip != null) {
-                background.cornerRadius = 0f
-                background.setColor(panel.tint or (0xff shl 24))
-                frame.setPadding(0, 0, 0, 0)
-                window?.attributes = window?.attributes?.apply {
-                    x = grip.left
-                    y = grip.top
-                    width = grip.width()
-                    height = grip.height()
-                }
-                return
-            }
-            val r = if (flat == null) panel.rect else Rect(
-                lerp(panel.rect.left, flat.left, shape), lerp(panel.rect.top, flat.top, shape),
-                lerp(panel.rect.right, flat.right, shape), lerp(panel.rect.bottom, flat.bottom, shape),
-            )
-            background.cornerRadius = panel.corner * (1 - shape)
-            // Flattened over an app, it's as dark as on home's darkened wallpaper.
-            val alpha = lerp(lerp(tintAlpha, COVERED_ALPHA, shape), 255, fill)
+            val expanded = if (flat == null) panel.rect else interpolate(panel.rect, flat, shape)
+            val r = panel.grip?.let { interpolate(expanded, it, collapse) } ?: expanded
+            background.cornerRadius = panel.corner * (1 - shape) * (1 - collapse)
+            val alpha = lerp(tintAlpha, 255, maxOf(shape, collapse))
             background.setColor((panel.tint and 0xffffff) or (alpha shl 24))
-            frame.setPadding(panel.rect.left - r.left, panel.rect.top - r.top, r.right - panel.rect.right, r.bottom - panel.rect.bottom)
+            // The system blurs under opaque windows too.
+            window?.setBackgroundBlurRadius(if (alpha == 255) 0 else blur)
+            val inset = 1f - collapse
+            frame.setPadding(
+                ((panel.rect.left - expanded.left) * inset).roundToInt(), ((panel.rect.top - expanded.top) * inset).roundToInt(),
+                ((expanded.right - panel.rect.right) * inset).roundToInt(), ((expanded.bottom - panel.rect.bottom) * inset).roundToInt(),
+            )
             window?.attributes = window?.attributes?.apply {
                 x = r.left
                 y = r.top
@@ -468,6 +445,25 @@ class HomeActivity : ComponentActivity() {
         } catch (e: WindowManager.InvalidDisplayException) {
             android.util.Log.w("slipstream", "Panel's display is gone", e)
         }
+        content.setContent {
+            if (panel.grip == null) {
+                panel.content(false)
+            } else {
+                val motion = remember { MotionScheme.expressive() }
+                val progress by animateFloatAsState(
+                    if (panel.collapsed.value) 1f else 0f, motion.fastSpatialSpec(), label = "navbar collapse",
+                )
+                val fraction = progress.coerceIn(0f, 1f)
+                SideEffect {
+                    if (fraction != collapse) {
+                        collapse = fraction
+                        frame.alpha = kotlin.math.abs(2f * fraction - 1f)
+                        place()
+                    }
+                }
+                panel.content(fraction >= 0.5f)
+            }
+        }
         place()
         if (!panel.hidden.value) showIfDisplayed()
         var animator: ValueAnimator? = null
@@ -475,36 +471,29 @@ class HomeActivity : ComponentActivity() {
             launch {
                 snapshotFlow { panel.hidden.value }.collect { if (it) hide() else showIfDisplayed() }
             }
-            if (panel.grip != null) launch {
-                snapshotFlow { panel.collapsed.value }.collect { place() }
-            }
-            if (flat != null) snapshotFlow { panel.flattened.value to panel.opaque.value }.collect { (flattened, opaque) ->
+            if (flat != null) snapshotFlow { panel.flattened.value }.collect { flattened ->
                 animator?.cancel()
-                val fromShape = shape
-                val fromFill = fill
-                val toShape = if (flattened) 1f else 0f
-                val toFill = if (opaque) 1f else 0f
-                animator = ValueAnimator.ofFloat(0f, 1f).apply {
+                animator = ValueAnimator.ofFloat(shape, if (flattened) 1f else 0f).apply {
                     duration = FLATTEN_MS.toLong()
                     interpolator = DecelerateInterpolator()
                     addUpdateListener {
-                        val t = it.animatedValue as Float
-                        shape = fromShape + (toShape - fromShape) * t
-                        fill = fromFill + (toFill - fromFill) * t
+                        shape = it.animatedValue as Float
                         place()
                     }
                     start()
                 }
             }
         }
-        setOnDismissListener {
+        // Dialogs never shown ignore dismissal.
+        return@run {
             job.cancel()
             animator?.cancel()
+            dismiss()
         }
     }
 
     /** Untouched keys, placed from the top start. */
-    private fun ComponentDialog.setUpPanel(overlay: Boolean, blur: Int, background: GradientDrawable) {
+    private fun ComponentDialog.setUpPanel(overlay: Boolean, background: GradientDrawable) {
         window?.run {
             if (overlay && android.provider.Settings.canDrawOverlays(context)) {
                 setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
@@ -521,10 +510,14 @@ class HomeActivity : ComponentActivity() {
                     WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             )
-            setBackgroundBlurRadius(blur)
             setGravity(Gravity.TOP or Gravity.START)
         }
     }
+
+    private fun interpolate(from: Rect, to: Rect, fraction: Float) = Rect(
+        lerp(from.left, to.left, fraction), lerp(from.top, to.top, fraction),
+        lerp(from.right, to.right, fraction), lerp(from.bottom, to.bottom, fraction),
+    )
 
     private fun lerp(from: Int, to: Int, f: Float) = from + ((to - from) * f).roundToInt()
 
@@ -573,9 +566,6 @@ class HomeActivity : ComponentActivity() {
         return focusProperties { onExit = { if (entered) cancelFocusChange() } }.focusRequester(requester).focusGroup()
     }
 
-    /** How the d-pad's focus shows on a pane. */
-    private enum class PaneLook { NONE, HIGHLIGHTED, ENTERED, DIMMED }
-
     /**
      * Over [side]'s app: the focus indicator while the d-pad has it, washed until entered, and a
      * scrim while another pane is entered.
@@ -587,19 +577,13 @@ class HomeActivity : ComponentActivity() {
         val radius = dimensionResource(R.dimen.corner_radius) / 2
         val look = remember(side.index) {
             derivedStateOf {
-                val focus = HomeBars.focus as? HomeBars.Focus.Pane
-                when {
-                    covered.value || focus == null -> PaneLook.NONE
-                    focus.index == side.index -> if (focus.entered) PaneLook.ENTERED else PaneLook.HIGHLIGHTED
-                    focus.entered -> PaneLook.DIMMED
-                    else -> PaneLook.NONE
-                }
+                HomeBars.paneLook(HomeBars.focus, side.index, covered.value)
             }
         }
         val hidden = remember(look) { derivedStateOf { look.value == PaneLook.NONE } }
         DisposableEffect(side.rect, out) {
             val outer = Rect(side.rect).apply { inset(-out, -out) }
-            val window = floating(HomeBars.Panel(outer, 0f, 0, hidden = hidden, touchable = false) {
+            val close = floating(HomeBars.Panel(outer, 0f, 0, hidden = hidden, touchable = false) {
                 val shape = RoundedCornerShape(radius)
                 val accent = Palette.accent
                 val wash = Palette.text.copy(alpha = FOCUS_WASH)
@@ -613,7 +597,7 @@ class HomeActivity : ComponentActivity() {
                     },
                 )
             }, 0, overlay = true)
-            onDispose { window.dismiss() }
+            onDispose { close() }
         }
     }
 
@@ -648,7 +632,7 @@ class HomeActivity : ComponentActivity() {
                     }
                 }, 0, overlay = true)
             }
-            onDispose { windows.forEach { it.dismiss() } }
+            onDispose { windows.forEach { close -> close() } }
         }
     }
 
@@ -658,12 +642,11 @@ class HomeActivity : ComponentActivity() {
             Box(Modifier.fillMaxSize().then(if (blur > 0.dp) Modifier.blur(blur) else Modifier)) {
                 HomeContent(bars)
             }
+            val motion = MaterialTheme.motionScheme
             AnimatedVisibility(
                 open,
-                enter = fadeIn(tween(DRAWER_MS)) +
-                    scaleIn(tween(DRAWER_MS, easing = FastOutSlowInEasing), initialScale = DRAWER_START_SCALE),
-                exit = fadeOut(tween(DRAWER_MS)) +
-                    scaleOut(tween(DRAWER_MS, easing = FastOutSlowInEasing), targetScale = DRAWER_START_SCALE),
+                enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = DRAWER_START_SCALE),
+                exit = fadeOut(motion.defaultEffectsSpec()) + scaleOut(motion.defaultSpatialSpec(), targetScale = DRAWER_START_SCALE),
             ) {
                 // Over the shortcuts it was opened from: an app may have the rest.
                 val shortcuts = bars?.split?.firstOrNull { it.value == Prefs.SHORTCUTS }
@@ -738,68 +721,45 @@ class HomeActivity : ComponentActivity() {
         }
     }
 
-    /** Clock, weather and media in a row when wide and short, else media under the rest; shrinking, then shedding parts. */
     @Composable
     private fun Overview(modifier: Modifier) {
+        val visible = HomePart.entries.filter { part ->
+            part in parts && when (part) {
+                HomePart.CLOCK -> true
+                HomePart.WEATHER -> weather is Loadable.Loaded
+                HomePart.MEDIA -> nowPlaying.track != null
+            }
+        }
+        if (visible.isEmpty()) return
         BoxWithConstraints(modifier.clipToBounds()) {
-            val scale = minOf(maxWidth / OVERVIEW_FULL_WIDTH, maxHeight / OVERVIEW_FULL_HEIGHT).coerceIn(MIN_SCALE, 1f)
-            val pad = dimensionResource(R.dimen.status_padding) * scale
-            val gap = dimensionResource(R.dimen.status_icon_gap) * scale
-            val w = maxWidth - pad * 2
-            val h = maxHeight - pad * 2
-            val full = dimensionResource(R.dimen.status_clock_height) * scale
-            val line = OVERVIEW_LINE * scale
-            val clock = HomePart.CLOCK in parts
-            val media = HomePart.MEDIA in parts && nowPlaying.track != null
-            var showWeather = HomePart.WEATHER in parts && weather is Loadable.Loaded
-            Box(Modifier.fillMaxSize().padding(pad)) {
-                if (w >= OVERVIEW_ROW_WIDTH && h < OVERVIEW_ROW_MAX_HEIGHT) {
-                    val details = h >= full + line
-                    val height = minOf(full, h - if (details) line else 0.dp)
-                    // Spare width split evenly between the modules, each at least [pad] apart.
+            val pad = minOf(dimensionResource(R.dimen.status_padding), minOf(maxWidth, maxHeight) * 0.08f)
+            val gap = dimensionResource(R.dimen.status_icon_gap)
+            val clock = dimensionResource(R.dimen.status_clock_height)
+            val layout = overviewLayout(
+                visible, (maxWidth - pad * 2).value, (maxHeight - pad * 2).value,
+                clock.value, dimensionResource(R.dimen.playing_button_size).value, gap.value,
+            )
+            val scale = layout.scale
+            // Enlarging the controls must leave room for the skip buttons.
+            val mediaScale = minOf(scale, maxOf(1f, (maxWidth - pad * 2).value / HomePart.MEDIA.overviewWidth))
+            Column(Modifier.fillMaxSize().padding(pad), verticalArrangement = Arrangement.SpaceEvenly) {
+                layout.rows.forEach { row ->
                     Row(
-                        Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(gap * scale),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val apart = Modifier.padding(start = pad)
-                        if (clock) Clock(Modifier.width(IntrinsicSize.Max), height, details, scale, fitWidth = false)
-                        if (showWeather) Box(if (clock) apart else Modifier) { Weather(Alignment.Start, height, details, scale) }
-                        if (media) {
-                            NowPlayingRow(
-                                nowPlaying,
-                                Modifier.weight(1f, fill = false).then(if (clock || showWeather) apart else Modifier),
-                                scale,
-                                fill = false,
-                            )
+                        row.forEach { part ->
+                            val cell = Modifier.weight(part.overviewWidth)
+                            when (part) {
+                                HomePart.CLOCK -> Clock(cell, clock * scale, layout.captions, scale, Alignment.CenterHorizontally)
+                                HomePart.WEATHER -> Box(cell, contentAlignment = Alignment.Center) {
+                                    Weather(Alignment.CenterHorizontally, clock * scale, layout.captions, scale)
+                                }
+                                HomePart.MEDIA -> NowPlayingRow(nowPlaying, cell, mediaScale)
+                            }
                         }
                     }
-                    return@Box
-                }
-                val avail = h - if (media) OVERVIEW_MEDIA_HEIGHT * scale + gap else 0.dp
-                // Side by side unless too narrow; stacked, they need twice the height.
-                var stacked = clock && showWeather && w < OVERVIEW_STACK_WIDTH
-                if (stacked && (avail - gap) / 2 < OVERVIEW_MIN_TEXT) {
-                    showWeather = false
-                    stacked = false
-                }
-                val rows = if (stacked) 2 else 1
-                val details = (avail - gap * (rows - 1)) / rows >= OVERVIEW_MIN_TEXT + line
-                val height = minOf(full, (avail - gap * (rows - 1)) / rows - if (details) line else 0.dp)
-                val status = (clock || showWeather) && height >= OVERVIEW_MIN_TEXT
-                Column(Modifier.fillMaxSize()) {
-                    if (status && stacked) {
-                        Clock(Modifier.fillMaxWidth(), height, details, scale)
-                        Spacer(Modifier.height(gap))
-                        Weather(Alignment.Start, height, details, scale)
-                    } else if (status) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (clock) Clock(Modifier.weight(1f), height, details, scale) else Spacer(Modifier.weight(1f))
-                            if (showWeather) Weather(Alignment.End, height, details, scale)
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (media) NowPlayingRow(nowPlaying, Modifier.fillMaxWidth(), scale)
                 }
             }
         }
@@ -874,7 +834,7 @@ class HomeActivity : ComponentActivity() {
         }
     }
 
-    /** On the head unit, where it's tapped. */
+    /** On the device, where it's tapped. */
     private fun open(item: Notifications.Item, displayId: Int) {
         val intent = item.open ?: return
         val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
@@ -985,8 +945,7 @@ class HomeActivity : ComponentActivity() {
         height: Dp = dimensionResource(R.dimen.status_clock_height),
         date: Boolean = true,
         scale: Float = 1f,
-        /** Shrinks to fit the width; else as wide as the text, which auto-sizing never is. */
-        fitWidth: Boolean = true,
+        alignment: Alignment.Horizontal = Alignment.Start,
     ) {
         val now = rememberMinute()
         val context = LocalContext.current
@@ -1000,14 +959,14 @@ class HomeActivity : ComponentActivity() {
         val day = SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, "EEEEdMMMM"), locale)
             .format(Date(now))
         // The full size where there's room, down to fit [height].
-        val max = minOf(sp(R.dimen.status_clock_max).value, with(LocalDensity.current) { (height * FIT).toSp().value })
+        val max = minOf(sp(R.dimen.status_clock_max).value * scale, with(LocalDensity.current) { (height * FIT).toSp().value })
         val min = minOf(sp(R.dimen.status_clock_min).value, max)
-        Column(modifier) {
+        Column(modifier, horizontalAlignment = alignment) {
             BasicText(
                 time,
                 style = hudText(max.sp, FontWeight.SemiBold),
                 maxLines = 1,
-                autoSize = if (fitWidth) TextAutoSize.StepBased(min.sp, max.sp) else null,
+                autoSize = TextAutoSize.StepBased(min.sp, max.sp),
                 modifier = Modifier
                     .height(height)
                     .wrapContentHeight(Alignment.CenterVertically),
@@ -1032,7 +991,7 @@ class HomeActivity : ComponentActivity() {
         captionScale: Float = 1f,
     ) {
         val locale = Locale.getDefault()
-        val scale = (height / dimensionResource(R.dimen.status_clock_height)).coerceAtMost(1f)
+        val scale = height / dimensionResource(R.dimen.status_clock_height)
         Column(horizontalAlignment = alignment) {
             weather.getOrNull()?.let { now ->
                 Row(

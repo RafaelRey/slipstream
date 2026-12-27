@@ -40,7 +40,7 @@ async fn main() -> Result<()> {
 
     if config.bluetooth_device().is_none() {
         tracing::info!(
-            "No head unit configured; taking any CarPlay unit in range. Pick one from the config \
+            "No device configured; taking any CarPlay device in range. Pick one from the config \
              portal, or set [bluetooth] device in config.toml"
         );
     }
@@ -99,7 +99,7 @@ async fn shutdown_requested() {
     }
 }
 
-/// Failures against a named unit before falling back to `auto`.
+/// Failures against a named device before falling back to `auto`.
 const AUTO_FALLBACK_AFTER: u32 = 3;
 
 fn after_failure(target: Target, failures: &mut u32) -> Target {
@@ -112,8 +112,8 @@ fn after_failure(target: Target, failures: &mut u32) -> Target {
         Target::Selector(selector) => {
             tracing::warn!(
                 %selector,
-                "Head unit has not answered in {AUTO_FALLBACK_AFTER} attempts; falling back to \
-                 any CarPlay unit in range for the rest of this run"
+                "Device has not answered in {AUTO_FALLBACK_AFTER} attempts; falling back to \
+                 any CarPlay device in range for the rest of this run"
             );
             *failures = 0;
             Target::Auto
@@ -273,7 +273,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_named_unit_gives_way_to_auto_after_enough_failures() {
+    fn a_named_device_gives_way_to_auto_after_enough_failures() {
         let mut failures = 0;
         let mut target = Target::Selector("MYCAR-1234".into());
         for _ in 1..AUTO_FALLBACK_AFTER {

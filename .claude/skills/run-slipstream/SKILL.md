@@ -3,7 +3,7 @@ name: run-slipstream
 description: Build, run, test, and screenshot slipstream, the wireless CarPlay bridge. Use when asked to start or run slipstream, build it, run its tests, capture/screenshot what it streams to the accessory, or verify the compositor and encode pipeline.
 ---
 
-slipstream streams a Wayland desktop to an accessory head unit over CarPlay. It has **no window** — its
+slipstream streams a Wayland desktop to a device over CarPlay. It has **no window** — its
 entire visual output is the frame its internal Smithay compositor composites and hands to the H264
 encoder. So "screenshot slipstream" means "pull a frame off that stream", and the handle for that is
 `.claude/skills/run-slipstream/shot.sh`, which brings the compositor up on the real GPU, runs a
@@ -155,7 +155,7 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; fini
 ## Live run (needs the accessory — NOT run here)
 
 `just run` and `just test-run [timeout]` start the **whole** app: Bluetooth → WiFi → AirPlay to a
-real head unit. **These were deliberately not executed in this session** — no head unit was
+real device. **These were deliberately not executed in this session** — no device was
 present, and they mutate host state. Two hard blockers an agent will hit:
 
 - They run `sudo setcap` on the `slipstream-wireless-helper` sidecar. With no cached sudo credential
@@ -205,7 +205,7 @@ ends.
 - **`rust-lld: error: unable to find library -lgstreamer-1.0`** (and `-lgstbase-1.0`, `-ldrm`,
   `-lglib-2.0`): you ran bare `cargo` on the host. The `-devel` libs are only in the toolbox — use
   `just build` / `just test <name>` / `shot.sh`, which re-exec into it.
-- **`no head unit configured`**: `[bluetooth] device` is unset. Required since device
+- **`no device configured`**: `[bluetooth] device` is unset. Required since device
   auto-selection was removed. Set it in `~/.config/slipstream/config.toml`, or pass
   `--bt-device <MAC|NAME>`, or set `SLIPSTREAM.BLUETOOTH.DEVICE` (`.env` already sets it).
 - **Screenshot is black / `sample-sum=0` with a client**: the client failed to start under Wayland.

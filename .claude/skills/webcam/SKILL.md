@@ -1,9 +1,9 @@
 ---
 name: webcam
-description: Capture a still from this machine's webcam with fswebcam. Use to see what a head unit's screen is actually displaying - whether the accessory shows the CarPlay picture, a black screen, or its own UI - and for anything else that needs eyes on the physical hardware rather than on a log.
+description: Capture a still from this machine's webcam with fswebcam. Use to see what a CarPlay device's screen is actually displaying - whether the accessory shows the CarPlay picture, a black screen, or its own UI - and for anything else that needs eyes on the physical hardware rather than on a log.
 ---
 
-slipstream's logs cannot tell a decoded stream from an ignored one: a head unit ACKs the setup, feeds
+slipstream's logs cannot tell a decoded stream from an ignored one: a device ACKs the setup, feeds
 back at 30 fps and shows black either way. The webcam is the only way to close that loop from here.
 
 ## Capture
@@ -33,6 +33,6 @@ toolbox run fswebcam -d /dev/video2 -r 1280x720 -S 20 --no-banner /tmp/shot.jpg
 
 ## What it cannot do
 
-The camera points wherever it was left. It sees the head unit only if someone aimed it there, so
+The camera points wherever it was left. It sees the device only if someone aimed it there, so
 ask before trusting an empty frame - "the screen is black" and "the screen is not in shot" look
 identical.

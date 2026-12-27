@@ -1,6 +1,7 @@
 package io.github.cfraz89.slipstream.launcher
 
 import android.os.Bundle
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
@@ -14,6 +15,9 @@ class AllAppsActivity : ComponentActivity() {
     companion object {
         @Volatile private var showing = WeakReference<AllAppsActivity>(null)
 
+        /** Whether [close] would close it. */
+        val isShowing get() = showing.get() != null
+
         /** False where it isn't showing. */
         fun close(): Boolean {
             val activity = showing.get() ?: return false
@@ -26,8 +30,10 @@ class AllAppsActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, R.anim.drawer_enter, 0)
-        overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, R.anim.drawer_exit)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, R.anim.drawer_enter, 0)
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, R.anim.drawer_exit)
+        }
         window.setDecorFitsSystemWindows(false)
         Thread({
             val all = Loadable.of { AppRepository.launchableApps(this) }

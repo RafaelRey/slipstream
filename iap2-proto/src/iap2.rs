@@ -100,7 +100,7 @@ const INITIAL_SEQ: u8 = 0x9D;
 pub const LINK_SESSION_ID: u8 = 0;
 
 impl<S: Stream> Iap2<S> {
-    /// From the accessory's SYN; units differ, and other IDs are silently dropped.
+    /// From the accessory's SYN; accessories differ, and other IDs are silently dropped.
     pub async fn control_session_id(&self) -> Result<u8, Iap2Error> {
         self.session_table
             .lock()
@@ -864,7 +864,7 @@ mod tests {
             .expect("a late SYN should still complete the handshake");
     }
 
-    /// A silent RFCOMM channel is the wrong one; retrying it loses the unit.
+    /// A silent RFCOMM channel is the wrong one; retrying it loses the accessory.
     #[tokio::test(start_paused = true)]
     async fn a_silent_channel_is_abandoned_without_retrying() {
         use crate::ops::syn::Syn;

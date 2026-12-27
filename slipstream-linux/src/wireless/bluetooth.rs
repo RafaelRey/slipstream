@@ -1,4 +1,4 @@
-//! BlueZ profiles, pairing, and paging a unit into opening its iAP channel.
+//! BlueZ profiles, pairing, and paging a device into opening its iAP channel.
 
 use std::{sync::Arc, time::Duration};
 
@@ -22,7 +22,7 @@ use crate::wireless::hfp;
 
 const IAP_CHANNEL: u16 = 1;
 
-/// Leaves a window between inquiries for the unit to page us.
+/// Leaves a window between inquiries for the device to page us.
 const DISCOVERY_RESTART_DELAY: Duration = Duration::from_secs(5);
 
 const DEVICE_LIST_POLL: Duration = Duration::from_secs(2);
@@ -58,7 +58,7 @@ fn device_profile() -> rfcomm::Profile {
     }
 }
 
-/// Registered only so its UUID appears in EIR, which units check while bonding.
+/// Registered only so its UUID appears in EIR, which devices check while bonding.
 fn carplay_profile() -> rfcomm::Profile {
     advertised_profile(CARPLAY_DEVICE_UUID, "CarPlay")
 }
@@ -149,7 +149,7 @@ impl IapHost {
             }
             Err(e) => tracing::warn!(
                 ?e,
-                "Could not register the hands-free gateway; another process holds it, so the unit's \
+                "Could not register the hands-free gateway; another process holds it, so the device's \
                  identity probe will go unanswered"
             ),
         }
@@ -171,8 +171,8 @@ fn page_timed_out(res: &Result<(), bluer::Error>) -> bool {
         .is_err_and(|e| e.message.contains("page-timeout"))
 }
 
-/// Cycles the link so the unit opens a fresh iAP channel. `Connect()` blocks until every profile
-/// has been tried.
+/// Cycles the link so the device opens a fresh iAP channel. `Connect()` blocks until every
+/// profile has been tried.
 pub(crate) async fn relink(device: &Device, gate: &Arc<Semaphore>) {
     // A second disconnect cancels an in-flight connect.
     let Ok(permit) = gate.clone().try_acquire_owned() else {
@@ -196,7 +196,7 @@ pub(crate) async fn relink(device: &Device, gate: &Arc<Semaphore>) {
         if page_timed_out(&res) {
             tracing::warn!(
                 address = %device.address(),
-                "Head unit did not answer {PAGE_ATTEMPTS} pages; it is off, asleep or out of range"
+                "Device did not answer {PAGE_ATTEMPTS} pages; it is off, asleep or out of range"
             );
         } else {
             tracing::debug!(?res, "Connection result")
@@ -212,7 +212,7 @@ pub(crate) async fn request_is_target(
 ) -> bool {
     match target {
         Target::Auto => match adapter.device(from) {
-            // Only CarPlay units dial our iAP profile, so unresolved SDP is fine.
+            // Only CarPlay devices dial our iAP profile, so unresolved SDP is fine.
             Ok(device) => match device.uuids().await {
                 Ok(Some(uuids)) => uuids.contains(&IAP_ACCESSORY_UUID),
                 Ok(None) | Err(_) => true,
@@ -255,7 +255,7 @@ async fn is_present(device: &Device) -> bool {
 async fn scan_for_target(adapter: &Adapter, target: &Target) -> Result<Option<Address>> {
     // Set per attempt: bluer refuses while the previous session is still tearing down.
     //
-    // No UUID filter: during inquiry BlueZ only has EIR UUIDs, which many units leave empty.
+    // No UUID filter: during inquiry BlueZ only has EIR UUIDs, which many devices leave empty.
     adapter
         .set_discovery_filter(DiscoveryFilter {
             discoverable: true,
@@ -275,7 +275,7 @@ async fn scan_for_target(adapter: &Adapter, target: &Target) -> Result<Option<Ad
             continue;
         };
         if matches_target(&device, target).await {
-            tracing::info!(?target, ?addr, "Discovered head unit");
+            tracing::info!(?target, ?addr, "Discovered device");
             return Ok(Some(addr));
         }
     }
@@ -294,7 +294,7 @@ async fn known_target(adapter: &Adapter, target: &Target) -> Result<Option<Devic
             }
         };
         if matched {
-            tracing::info!(?target, ?addr, "Found the head unit in BlueZ's device list");
+            tracing::info!(?target, ?addr, "Found the device in BlueZ's device list");
             return Ok(Some(device));
         }
     }
@@ -318,18 +318,18 @@ pub(crate) async fn find_target_device(adapter: &Adapter, target: &Target) -> Re
         return prepare_device(device).await;
     }
 
-    tracing::info!(?target, "Looking for the head unit");
+    tracing::info!(?target, "Looking for the device");
 
     let found = loop {
-        // A unit dialling in mid-scan emits no DeviceAdded.
+        // A device dialling in mid-scan emits no DeviceAdded.
         tokio::select! {
             device = await_known_target(adapter, target) => return prepare_device(device).await,
             res = scan_for_target(adapter, target) => match res {
                 Ok(Some(addr)) => break addr,
-                // The unit may not be powered yet.
+                // The device may not be powered yet.
                 Ok(None) => tracing::debug!(
                     ?target,
-                    "Discovery ended without the head unit; scanning again"
+                    "Discovery ended without the device; scanning again"
                 ),
                 Err(e) => tracing::warn!(?e, ?target, "Bluetooth discovery failed; scanning again"),
             },
@@ -358,7 +358,7 @@ async fn prepare_device(device: Device) -> Result<Device> {
         rssi,
         class = class.map(|c| format!("{c:#08x}")),
         was_paired,
-        "Preparing configured head unit"
+        "Preparing configured device"
     );
 
     if !was_paired {

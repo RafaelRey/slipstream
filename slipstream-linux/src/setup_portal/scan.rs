@@ -1,4 +1,4 @@
-//! Head unit and uplink WiFi scans for the portal.
+//! CarPlay device and uplink WiFi scans for the portal.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -21,7 +21,7 @@ use crate::wifi_connect::networkmanager::{get_network_manager, role_device};
 const SCAN_WINDOW: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeadUnit {
+pub struct CarPlayDevice {
     pub address: String,
     pub name: String,
     pub rssi: i16,
@@ -35,7 +35,7 @@ pub struct Network {
 }
 
 /// Strongest first. Requires RSSI, which BlueZ leaves unset for known devices out of range.
-pub async fn head_units(adapter: &Adapter) -> Result<Vec<HeadUnit>> {
+pub async fn carplay_devices(adapter: &Adapter) -> Result<Vec<CarPlayDevice>> {
     adapter
         .set_discovery_filter(DiscoveryFilter {
             uuids: HashSet::from([IAP_ACCESSORY_UUID]),
@@ -81,13 +81,13 @@ pub async fn head_units(adapter: &Adapter) -> Result<Vec<HeadUnit>> {
             .ok()
             .filter(|a| !a.is_empty())
             .unwrap_or_else(|| address.to_string());
-        found.push(HeadUnit {
+        found.push(CarPlayDevice {
             address: address.to_string(),
             name,
             rssi,
         });
     }
-    found.sort_by_key(|unit| std::cmp::Reverse(unit.rssi));
+    found.sort_by_key(|device| std::cmp::Reverse(device.rssi));
     Ok(found)
 }
 

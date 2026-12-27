@@ -5,7 +5,7 @@ import android.view.Display
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 
-/** Hides the system bars on the head unit until swiped in. */
+/** Hides the system bars on the device until swiped in. */
 object SystemBars {
     fun onPhone(activity: Activity) = activity.display?.displayId == Display.DEFAULT_DISPLAY
 

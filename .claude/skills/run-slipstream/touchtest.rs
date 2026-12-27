@@ -1,6 +1,6 @@
 //! slipstream driver: inject a synthetic edge swipe and see whether the client reacted.
 //!
-//! Answers one question without a head unit: does a touch that starts at the very bottom row of
+//! Answers one question without a device: does a touch that starts at the very bottom row of
 //! the compositor reach the client and trigger Android's swipe-up-for-home? The accessory's HID
 //! logical maximum is the pixel *count*, so the bike's bottom edge arrives as y == height, one
 //! row past the surface - and an out-of-bounds DOWN latches no focus, dropping the whole gesture.

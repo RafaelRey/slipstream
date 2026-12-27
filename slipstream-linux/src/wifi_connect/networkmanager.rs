@@ -99,7 +99,7 @@ async fn connect_to_accessory_wifi(
             let (conn, active) = match accessory_connection(nm, &profile).await {
                 Some(existing) => {
                     tracing::info!(path = ?existing.object_path(), "Reusing this accessory's wifi profile");
-                    // The unit may have renamed its network.
+                    // The device may have renamed its network.
                     existing.update(&profile).await?;
                     let active = nm
                         .activate_connection(
@@ -167,7 +167,8 @@ pub(crate) async fn connection_by_uuid(
     None
 }
 
-/// Deletes stale profiles along the way. Keyed by UUID since some units pick a new SSID each boot.
+/// Deletes stale profiles along the way. Keyed by UUID since some devices pick a new SSID each
+/// boot.
 async fn accessory_connection(
     nm: &NetworkManagerProxy<'_>,
     profile: &ConnectionProfile,
@@ -271,7 +272,7 @@ fn accessory_profile(
                 .key_mgmt(WirelessSecurityKeyMgmt::WpaPsk)
                 .psk(passphrase),
         )
-        // The unit offers a default route with no internet behind it.
+        // The device offers a default route with no internet behind it.
         .ipv4(
             Ipv4Setting::default()
                 .method(Ipv4Method::Auto)
@@ -667,13 +668,10 @@ mod tests {
     fn the_uuid_follows_the_accessory_not_the_ssid() {
         let first = profile("bench-1234", Some("AA:BB:CC:DD:EE:FF"));
         let renamed = profile("bench-5678", Some("aa:bb:cc:dd:ee:ff"));
-        let other_unit = profile("bench-1234", Some("11:22:33:44:55:66"));
+        let other = profile("bench-1234", Some("11:22:33:44:55:66"));
 
         assert_eq!(super::profile_uuid(&first), super::profile_uuid(&renamed));
-        assert_ne!(
-            super::profile_uuid(&first),
-            super::profile_uuid(&other_unit)
-        );
+        assert_ne!(super::profile_uuid(&first), super::profile_uuid(&other));
         assert_eq!(super::accessory_tag(&first), Some("AA:BB:CC:DD:EE:FF"));
     }
 
@@ -704,7 +702,7 @@ mod tests {
     fn other_accessories_are_left_alone_unless_they_hold_the_ssid() {
         let want = profile("bench-5678", Some("AA:BB:CC:DD:EE:FF"));
         assert!(!super::superseded_by(
-            &profile("other-unit", Some("11:22:33:44:55:66")),
+            &profile("other-device", Some("11:22:33:44:55:66")),
             &want
         ));
         assert!(super::superseded_by(

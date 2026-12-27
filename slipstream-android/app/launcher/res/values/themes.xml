@@ -19,6 +19,12 @@
         <item name="android:windowSplashScreenBackground">@color/background</item>
     </style>
 
+    <!-- Zooms out of settings, which shows behind it meanwhile. -->
+    <style name="SlipstreamTheme.Preview">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+
     <!-- Over the app beneath, dimmed and, where the system allows it, blurred. -->
     <!-- A bar floating over home: sized and placed by code, its blur and tint set there too. -->
     <style name="SlipstreamTheme.Panel" parent="android:Theme.DeviceDefault.Dialog.NoActionBar">

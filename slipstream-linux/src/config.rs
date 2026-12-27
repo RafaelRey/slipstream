@@ -20,7 +20,7 @@ pub struct Config {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct Portal {
-    /// Also the setup AP. Anyone who reaches the portal can change the head unit and network.
+    /// Also the setup AP. Anyone who reaches the portal can change the device and network.
     pub enabled: bool,
 }
 
@@ -55,7 +55,7 @@ impl Wifi {
     }
 }
 
-/// Answers to the unit's AT identity probe; defaults are an iPhone's.
+/// Answers to the device's AT identity probe; defaults are an iPhone's.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct Hfp {
@@ -85,7 +85,7 @@ pub struct Bluetooth {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
-    /// Strongest unit in range.
+    /// Strongest device in range.
     Auto,
     /// MAC or advertised name.
     Selector(String),
@@ -282,7 +282,7 @@ impl AppService {
 
 /// Flags override env vars, which override the file.
 #[derive(Debug, Clone, clap::Parser)]
-#[command(about = "Wireless CarPlay bridge - streams a Wayland desktop to an accessory head unit")]
+#[command(about = "Wireless CarPlay bridge - streams a Wayland desktop to a CarPlay device")]
 pub struct Cli {
     /// Config file to load (default: ~/.config/slipstream/config.toml, falling back to
     /// /etc/slipstream/config.toml under the systemd service).
@@ -321,7 +321,7 @@ pub struct Cli {
     #[arg(long, action = clap::ArgAction::Set, value_name = "BOOL")]
     pub resizable: Option<bool>,
 
-    /// Override [bluetooth] device: "auto", or the head unit's MAC or advertised name.
+    /// Override [bluetooth] device: "auto", or the device's MAC or advertised name.
     #[arg(long, value_name = "AUTO|MAC|NAME")]
     pub bt_device: Option<String>,
 }
@@ -728,7 +728,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_is_a_target_not_a_unit_name() {
+    fn auto_is_a_target_not_a_device_name() {
         assert_eq!(
             parse_toml("[bluetooth]\ndevice = \"auto\"\n").bluetooth_device(),
             Some(Target::Auto)

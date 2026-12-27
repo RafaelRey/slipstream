@@ -10,12 +10,15 @@ object Native {
 
     /** Called from the core's threads; none may block for long. */
     interface Callbacks {
-        /** Called just before [joinWifi]. */
-        fun identified(name: String?, model: String?, manufacturer: String?, vehicle: String?)
+        /** Called before the device authenticates. */
+        fun identified(
+            name: String, model: String?, manufacturer: String?, vehicle: String?, firmware: String?,
+            hardware: String?,
+        )
 
         fun joinWifi(ssid: String, passphrase: String?, bssid: String?)
 
-        /** [dpi] is 0 when the unit doesn't report its size. */
+        /** [dpi] is 0 when the device doesn't report its size. */
         fun startVideo(
             width: Int, height: Int, fps: Int, viewX: Int, viewY: Int, viewWidth: Int,
             viewHeight: Int, hevc: Boolean, dpi: Float,
@@ -28,6 +31,9 @@ object Native {
 
         /** Android key code. */
         fun key(code: Int, down: Boolean)
+
+        /** The device couldn't prove itself a CarPlay accessory. Called just before [ended]. */
+        fun authenticationFailed()
 
         /** [error] is null for a clean end. */
         fun ended(error: String?)

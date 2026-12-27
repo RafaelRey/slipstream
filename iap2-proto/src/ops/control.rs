@@ -329,9 +329,11 @@ impl ParameterId {
     pub const AUTH_CHALLENGE: Self = Self(0x0001);
     pub const AUTH_DATA: Self = Self(0x0000);
     pub const ACCESSORY_NAME: Self = Self(0x0000);
-    /// `IdentificationInformation` parameters 1 and 2.
+    /// `IdentificationInformation` parameters 1, 2, 4 and 5.
     pub const MODEL_IDENTIFIER: Self = Self(0x0001);
     pub const MANUFACTURER: Self = Self(0x0002);
+    pub const FIRMWARE_VERSION: Self = Self(0x0004);
+    pub const HARDWARE_VERSION: Self = Self(0x0005);
     /// A group.
     pub const VEHICLE_INFORMATION: Self = Self(0x0014);
     pub const VEHICLE_DISPLAY_NAME: Self = Self(0x0006);
@@ -656,7 +658,7 @@ impl ControlMessage {
         )
     }
 
-    /// Otherwise the unit asks over HFP (`AT+CCLK?`).
+    /// Otherwise the accessory asks over HFP (`AT+CCLK?`).
     pub fn device_time_update(unix_seconds: u64, offset_minutes: u16, dst: u8) -> Self {
         Self::new(
             ControlMessageId::DeviceTimeUpdate,

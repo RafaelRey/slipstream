@@ -79,7 +79,7 @@ const VPS_CONSTRAINT_BYTE: usize = 2 + 4 + 5;
 const SPS_CONSTRAINT_BYTE: usize = 2 + 1 + 5;
 
 /// Sets the progressive and frame-only flags on a VPS or SPS. Some encoders leave them clear,
-/// and some units then show nothing.
+/// and some accessories then show nothing.
 fn mark_progressive(nal: &[u8]) -> Vec<u8> {
     let at = match nal.first().map(|h| (h >> 1) & 0x3f) {
         Some(32) => VPS_CONSTRAINT_BYTE,

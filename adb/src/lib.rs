@@ -256,6 +256,8 @@ fn open(key: &Key, host: &str, port: u16) -> Result<Box<dyn Stream>> {
             ensure!(reply.command == A_CNXN, "not paired");
             Ok(Box::new(plain))
         }
+        // adbd without auth (ro.adb.secure=0), as on emulators.
+        A_CNXN => Ok(Box::new(plain)),
         other => Err(eyre!("unexpected adb reply {other:#x}")),
     }
 }

@@ -15,7 +15,9 @@ use jni::objects::{GlobalRef, JByteBuffer, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jint, jlong};
 use jni::{JNIEnv, JavaVM};
 use libslipstream::airplay::VideoCodec;
-use libslipstream::carplay_init::{DeviceIdentity, TouchEvent, TouchEventType, WifiCredentials};
+use libslipstream::carplay_init::{
+    Accessory, DeviceIdentity, TouchEvent, TouchEventType, WifiCredentials,
+};
 
 use crate::session::{JoinedWifi, Platform, SessionCtl, SessionParams, VideoConfig};
 
@@ -77,18 +79,22 @@ impl JavaPlatform {
 }
 
 impl Platform for JavaPlatform {
-    fn join_wifi(&self, creds: &WifiCredentials) {
-        let accessory = &creds.accessory;
+    fn identified(&self, accessory: &Accessory) {
         self.call_strings(
             "identified",
-            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
             &[
-                accessory.name.as_deref(),
+                Some(&accessory.name),
                 accessory.model.as_deref(),
                 accessory.manufacturer.as_deref(),
                 accessory.vehicle.as_deref(),
+                accessory.firmware.as_deref(),
+                accessory.hardware.as_deref(),
             ],
         );
+    }
+
+    fn join_wifi(&self, creds: &WifiCredentials) {
         self.call_strings(
             "joinWifi",
             "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
@@ -229,6 +235,10 @@ pub extern "system" fn Java_io_github_cfraz89_slipstream_Native_startSession(
         // A failure to connect is an error, reported; the accessory going away isn't.
         match &result {
             Err(e) if e.is::<session::Ended>() => tracing::warn!("Session ended: {e}"),
+            Err(e) if e.is::<session::Unauthenticated>() => {
+                tracing::warn!("Session ended: {e}");
+                platform.call("authenticationFailed", "()V", &[]);
+            }
             Err(e) => tracing::error!("Session ended: {e}"),
             Ok(()) => {}
         }

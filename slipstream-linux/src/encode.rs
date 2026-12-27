@@ -193,7 +193,7 @@ pub fn resolve_backend(
     }
 }
 
-/// `auto` sends HEVC only when declared: some undeclared units show black for it.
+/// `auto` sends HEVC only when declared: some undeclared devices show black for it.
 pub fn resolve_codec(choice: CodecChoice, accessory_declares_hevc: bool) -> VideoCodec {
     let wanted = match choice {
         CodecChoice::H264 => VideoCodec::H264,
@@ -727,7 +727,7 @@ async fn drive_video_pipeline(
 
     let parser = mk(parser_name, parser_name)?;
     parser.set_property("config-interval", -1i32);
-    // A unit asking for a keyframe has lost its decoder and needs the config again.
+    // A device asking for a keyframe has lost its decoder and needs the config again.
     let answer_with_config = Arc::new(AtomicBool::new(true));
 
     // An upstream force-key-unit works on every backend.

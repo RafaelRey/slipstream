@@ -1,4 +1,4 @@
-// Slipstream: the generic app, on the public SDK, for any phone with wireless debugging.
+// Slipstream, on the public SDK, for any phone with wireless debugging.
 import java.security.KeyStore
 
 plugins {
@@ -26,7 +26,7 @@ fun gitCommit(): String {
 }
 
 // Sentry's DSN, kept out of the repo: from the environment (the Justfile loads slipstream's .env).
-// It replaces the empty one in generic/res, as a build type's resources override main's.
+// It replaces the empty one in app/res, as a build type's resources override main's.
 val sentryRes = layout.buildDirectory.dir("generated/sentry-res").get().asFile
 sentryRes.resolve("values").mkdirs()
 sentryRes.resolve("values/sentry.xml").writeText(
@@ -60,6 +60,12 @@ val aaProto = tasks.register<Exec>("aaProto") {
 val keys = File(System.getenv("SLIPSTREAM_KEYS") ?: "${System.getProperty("user.home")}/.config/slipstream")
 val releaseKey = keys.resolve("release.jks").takeIf { it.exists() }
 
+val robolectricImage = configurations.create("robolectricImage") { isTransitive = false }
+val robolectricAndroid = tasks.register<Sync>("robolectricAndroid") {
+    from(robolectricImage)
+    into(layout.buildDirectory.dir("robolectric"))
+}
+
 android {
     namespace = "io.github.cfraz89.slipstream"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -70,10 +76,11 @@ android {
         targetSdk = 36
         versionCode = 20
         versionName = "0.10.0-dev"
-        // CI's build number, and a version other than versionName for dev and beta builds.
+        // CI's build number, and a version other than versionName for dev, beta, test and local builds.
         System.getenv("SLIPSTREAM_BUILD")?.takeIf { it.isNotEmpty() }?.let { versionCode = it.toInt() }
         System.getenv("SLIPSTREAM_VERSION")?.takeIf { it.isNotEmpty() }?.let { versionName = it }
-        ndk.abiFilters += "arm64-v8a"
+        ndk.abiFilters += rootProject.extra["abi"] as String
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures {
         compose = true
@@ -82,12 +89,29 @@ android {
     // raw/aa_privkey is the head unit key every open Android Auto receiver ships, public already.
     lint { disable += "PackagedPrivateKey" }
     sourceSets["main"].apply {
-        manifest.srcFile(app.resolve("generic/AndroidManifest.xml"))
-        kotlin.directories += listOf(app.resolve("src").path, app.resolve("src-generic").path)
-        aidl.directories += app.resolve("src-generic").path
+        manifest.srcFile(app.resolve("AndroidManifest.xml"))
+        kotlin.directories += app.resolve("src").path
+        aidl.directories += app.resolve("src").path
         java.directories += aaProtoOut.path
-        res.directories += app.resolve("generic/res").path
+        res.directories += app.resolve("res").path
         jniLibs.directories += (rootProject.extra["nativeLibs"] as File).path
+    }
+    // Run on an emulator: slipstream-android/emulator-tests.
+    sourceSets["androidTest"].kotlin.directories += app.resolve("android-test").path
+    sourceSets["androidTest"].manifest.srcFile(app.resolve("android-test/AndroidManifest.xml"))
+    // On the JVM: just slipstream-unit-test.
+    sourceSets["test"].kotlin.directories += app.resolve("unit-test").path
+    testOptions.unitTests.isIncludeAndroidResources = true
+    testOptions.unitTests.all {
+        // Robolectric's own download has no retries.
+        it.dependsOn(robolectricAndroid)
+        it.systemProperty("robolectric.offline", "true")
+        it.systemProperty("robolectric.dependency.dir", robolectricAndroid.get().destinationDir.path)
+        // CI runs gradle -q.
+        it.testLogging.quiet {
+            events(org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED)
+            exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
     }
     sourceSets["debug"].res.directories += sentryRes.path
     sourceSets["release"].res.directories += sentryRes.path
@@ -126,4 +150,12 @@ dependencies {
     implementation(libs.androidx.lifecycle.lifecycle.process)
     implementation(libs.protobuf.javalite)
     protoc("com.google.protobuf:protoc:${libs.versions.protobuf.get()}:linux-x86_64@exe")
+
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    robolectricImage(libs.robolectric.android)
 }

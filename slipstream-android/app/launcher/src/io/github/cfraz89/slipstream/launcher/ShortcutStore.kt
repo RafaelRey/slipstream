@@ -9,7 +9,7 @@ object ShortcutStore {
 
     private fun key(index: Int) = "shortcut_$index"
 
-    /** Keeps the head unit and phone remote in sync. */
+    /** Keeps the device and phone remote in sync. */
     val listeners: MutableSet<() -> Unit> = CopyOnWriteArraySet()
 
     private fun get(context: Context, index: Int): ComponentName? =

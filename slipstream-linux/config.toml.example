@@ -1,18 +1,18 @@
 source = "app"
 
 [bluetooth]
-#   device = "auto"                # whichever CarPlay unit is in range, strongest signal first
+#   device = "auto"                # whichever CarPlay device is in range, strongest signal first
 #   device = "AA:BB:CC:DD:EE:FF"   # by MAC
 #   device = "MYCAR-1234"          # by advertised name
-# "auto" scans for units hosting the iAP accessory service and takes the strongest, so it picks the
-# unit in this car over one parked next door. The unit that last ran a session through to AirPlay
-# wins outright when it is in range, which also skips the scan window.
+# "auto" scans for devices hosting the iAP accessory service and takes the strongest, so it picks
+# the one in this car over one parked next door. The device that last ran a session through to
+# AirPlay wins outright when it is in range, which also skips the scan window.
 device = "auto"
 
 [portal]
 # The config portal, and the setup access point it is reached on. Off means slipstream runs on this
 # file alone - worth setting on a board that is configured and installed, since anyone who reaches
-# the portal can change the head unit and the WiFi network.
+# the portal can change the device and the WiFi network.
 # The AP ships on the password "slipstream1"; the portal makes you change it before it does anything
 # else, and the new one is kept in the state dir, not here.
 enabled = true
@@ -41,11 +41,11 @@ zerocopy = "auto"
 # Which codec the screen stream carries:
 #   "auto"   - HEVC if the accessory declares it (`hevcInfo` or the multi-codec feature bit),
 #              otherwise H264
-#   "hevc"   - HEVC whatever the accessory declares. An iPhone sends HEVC to units that declare
+#   "hevc"   - HEVC whatever the accessory declares. An iPhone sends HEVC to devices that declare
 #              nothing, so this is worth trying on one that shows black
 #   "h264"   - H264 always
-# A unit that declares no HEVC may still decode it - or may show a black screen while accepting
-# every frame without complaint, which is what the bench unit does. Falls back to H264 if the
+# A device that declares no HEVC may still decode it - or may show a black screen while accepting
+# every frame without complaint, which is what the bench one does. Falls back to H264 if the
 # machine has no HEVC encoder installed.
 codec = "auto"
 

@@ -102,7 +102,7 @@ object Weather {
 
     /**
      * Likeliest first: VPNs and restricted networks last. The process default can't be used: during
-     * a session it's the head unit's WiFi.
+     * a session it's the device's WiFi.
      */
     fun internet(context: Context): List<Network> {
         val connectivity = context.getSystemService(ConnectivityManager::class.java)

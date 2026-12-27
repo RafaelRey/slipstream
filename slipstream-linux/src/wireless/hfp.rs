@@ -1,4 +1,4 @@
-//! A hands-free gateway answering AT identity probes as an iPhone, which units require before
+//! A hands-free gateway answering AT identity probes as an iPhone, which devices require before
 //! treating the bond as CarPlay-capable.
 
 use bluer::rfcomm::{self, ProfileHandle, Role};
@@ -15,7 +15,7 @@ const HFP_CHANNEL: u16 = 8;
 const OK: &str = "OK";
 const ERROR: &str = "ERROR";
 
-/// The unit indexes `+CIND?` by this order.
+/// The device indexes `+CIND?` by this order.
 const INDICATORS: &str = concat!(
     r#"+CIND: ("service",(0-1)),("call",(0-1)),("callsetup",(0-3)),"#,
     r#"("battchg",(0-5)),("signal",(0-5)),("roam",(0-1)),("callheld",(0-2))"#
@@ -130,7 +130,7 @@ mod tests {
 
     /// A CFMOTO's commands, with an iPhone's answers.
     #[test]
-    fn answers_the_units_identity_probe_as_a_phone() {
+    fn answers_the_devices_identity_probe_as_a_phone() {
         let identity = Hfp {
             number: Some(String::from("61420838810")),
             operator: Some(String::from("Belong")),

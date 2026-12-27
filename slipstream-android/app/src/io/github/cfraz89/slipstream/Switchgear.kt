@@ -7,7 +7,7 @@ import android.view.KeyEvent
 
 /** Switchgear keys in Slipstream mode, through the profile's mapping. */
 object Switchgear {
-    /** The unit releases select within a few ms, too fast for the press to show. */
+    /** The device releases select within a few ms, too fast for the press to show. */
     private const val SELECT_HOLD_MS = 150L
     /** As long a hold as the switchgear's. */
     private const val CENTRE_HOLD_MS = 600L
@@ -26,7 +26,7 @@ object Switchgear {
             this.context = context.applicationContext
             val input = Input.of(code)
             if (input == null) {
-                Variant.key(context, code, down)
+                DeviceDisplay.key(context, code, down)
             } else {
                 presses.press(Mappings.active(context), input, down)
             }
@@ -51,8 +51,8 @@ object Switchgear {
                 KeyEvent.KEYCODE_HOME -> Action.HOME
                 else -> null
             }
-            if (action != null && Variant.homeKey(context, action, down)) return@post
-            Variant.key(context, code, down)
+            if (action != null && HomeFocus.claims(context, action, down)) return@post
+            DeviceDisplay.key(context, code, down)
         }
     }
 
@@ -65,38 +65,38 @@ object Switchgear {
             centreHold = Runnable {
                 centreHold = null
                 centreHeld = true
-                Variant.homeKey(context, Action.NAVBAR, true)
-                Variant.homeKey(context, Action.NAVBAR, false)
+                HomeFocus.claims(context, Action.NAVBAR, true)
+                HomeFocus.claims(context, Action.NAVBAR, false)
             }.also { handler.postDelayed(it, CENTRE_HOLD_MS) }
             return
         }
         if (centreHeld) return
-        if (Variant.homeKey(context, Action.SELECT, true)) {
-            Variant.homeKey(context, Action.SELECT, false)
+        if (HomeFocus.claims(context, Action.SELECT, true)) {
+            HomeFocus.claims(context, Action.SELECT, false)
             return
         }
         select(context, false)
     }
 
     private fun perform(context: Context, action: Action, down: Boolean) {
-        if (Variant.homeKey(context, action, down)) return
+        if (HomeFocus.claims(context, action, down)) return
         when (action) {
             // Tab reaches everything in order, wrapping; arrows only reach neighbours.
-            Action.NEXT -> Variant.inject(KeyEvent.KEYCODE_TAB, down, 0)
-            Action.PREVIOUS -> Variant.inject(
+            Action.NEXT -> DeviceDisplay.inject(KeyEvent.KEYCODE_TAB, down, 0)
+            Action.PREVIOUS -> DeviceDisplay.inject(
                 KeyEvent.KEYCODE_TAB, down, KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON,
             )
-            Action.UP -> Variant.key(context, KeyEvent.KEYCODE_DPAD_UP, down)
-            Action.DOWN -> Variant.key(context, KeyEvent.KEYCODE_DPAD_DOWN, down)
-            Action.LEFT -> Variant.key(context, KeyEvent.KEYCODE_DPAD_LEFT, down)
-            Action.RIGHT -> Variant.key(context, KeyEvent.KEYCODE_DPAD_RIGHT, down)
+            Action.UP -> DeviceDisplay.key(context, KeyEvent.KEYCODE_DPAD_UP, down)
+            Action.DOWN -> DeviceDisplay.key(context, KeyEvent.KEYCODE_DPAD_DOWN, down)
+            Action.LEFT -> DeviceDisplay.key(context, KeyEvent.KEYCODE_DPAD_LEFT, down)
+            Action.RIGHT -> DeviceDisplay.key(context, KeyEvent.KEYCODE_DPAD_RIGHT, down)
             Action.SELECT -> select(context, down)
             Action.BACK -> {
                 if (down) ScreenStream.current?.cue(true)
-                Variant.key(context, KeyEvent.KEYCODE_BACK, down)
+                DeviceDisplay.key(context, KeyEvent.KEYCODE_BACK, down)
             }
-            Action.HOME -> Variant.key(context, KeyEvent.KEYCODE_HOME, down)
-            Action.VOICE -> Variant.key(context, KeyEvent.KEYCODE_VOICE_ASSIST, down)
+            Action.HOME -> DeviceDisplay.key(context, KeyEvent.KEYCODE_HOME, down)
+            Action.VOICE -> DeviceDisplay.key(context, KeyEvent.KEYCODE_VOICE_ASSIST, down)
             Action.NAVBAR, Action.NONE -> {}
         }
     }
@@ -105,7 +105,7 @@ object Switchgear {
     private fun select(context: Context, down: Boolean) {
         if (down) return
         ScreenStream.current?.cue(false)
-        Variant.key(context, KeyEvent.KEYCODE_DPAD_CENTER, true)
-        handler.postDelayed({ Variant.key(context, KeyEvent.KEYCODE_DPAD_CENTER, false) }, SELECT_HOLD_MS)
+        DeviceDisplay.key(context, KeyEvent.KEYCODE_DPAD_CENTER, true)
+        handler.postDelayed({ DeviceDisplay.key(context, KeyEvent.KEYCODE_DPAD_CENTER, false) }, SELECT_HOLD_MS)
     }
 }

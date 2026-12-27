@@ -1,13 +1,13 @@
 # slipstream for Linux
 
-Turns a Linux machine into a wireless CarPlay source. slipstream pairs with the head unit over
-Bluetooth, joins its WiFi, and streams a screen to it over AirPlay, with the head unit's touchscreen
+Turns a Linux machine into a wireless CarPlay source. slipstream pairs with a CarPlay device over
+Bluetooth, joins its WiFi, and streams a screen to it over AirPlay, with the device's touchscreen
 and buttons coming back as input. What it streams is either an app running in slipstream's own
 headless compositor (Waydroid by default) or your existing Wayland desktop.
 
 ## Requirements
 
-- Bluetooth through **BlueZ**, and a WiFi adapter that can join the head unit's access point, both
+- Bluetooth through **BlueZ**, and a WiFi adapter that can join the device's access point, both
   managed by **NetworkManager**. A second adapter can keep the machine's own uplink.
 - **PipeWire/WirePlumber**, configured to leave the hands-free gateway role to slipstream (below).
 - **GStreamer** 1.24+ with an H.264 or HEVC encoder: VA-API, V4L2, NVENC, x264/x265 or
@@ -26,7 +26,7 @@ just deb              # an arm64 .deb, built in a Debian container
 
 ## Setup
 
-1. Hand the hands-free gateway over from PipeWire, which otherwise answers the head unit's identity
+1. Hand the hands-free gateway over from PipeWire, which otherwise answers the device's identity
    check with an error:
 
    ```sh
@@ -37,9 +37,9 @@ just deb              # an arm64 .deb, built in a Debian container
    into the `[General]` section of `/etc/bluetooth/main.conf` and restart `bluetooth`.
 
 3. Copy [`config.toml.example`](config.toml.example) to `~/.config/slipstream/config.toml` and adjust
-   it. The defaults take any CarPlay unit in range and run Waydroid.
+   it. The defaults take any CarPlay device in range and run Waydroid.
 
-4. Pair the machine with the head unit from the head unit's phone menu, as you would an iPhone.
+4. Pair the machine with the device from the device's phone menu, as you would an iPhone.
 
 ## Run
 
@@ -52,14 +52,14 @@ With the `.deb`, the service is installed but left disabled: enable it with
 `systemctl --user enable --now slipstream`. It reads `/etc/slipstream/config.toml` when the user has no
 config of their own.
 
-slipstream then waits for the head unit, starts a session when it connects, and retries on its own when a
+slipstream then waits for the device, starts a session when it connects, and retries on its own when a
 session drops.
 
 ### Config portal
 
 Unless `[portal] enabled = false`, slipstream raises a setup access point, **`slipstream-setup`**, with
 the password `slipstream1`, and serves a config page at `http://10.42.0.1/`. It asks for a new AP
-password first, then lets you pick the head unit and the WiFi uplink from a phone. Turn it off on
+password first, then lets you pick the device and the WiFi uplink from a phone. Turn it off on
 a machine that's set up and installed: anyone who reaches it can change both.
 
 ### Options
@@ -73,7 +73,7 @@ variable); flags win.
 | `--source <app\|desktop>` | Stream an app in slipstream's compositor, or the existing desktop |
 | `--command <CMD>` | `[app] command`, the app to run |
 | `--resizable <BOOL>` | `[app] resizable` |
-| `--bt-device <auto\|MAC\|NAME>` | `[bluetooth] device`, the head unit to use |
+| `--bt-device <auto\|MAC\|NAME>` | `[bluetooth] device`, the device to use |
 | `--drm-device <DEVICE>` | `[graphics] drm_device`: `auto`, a driver, a render node or an index |
 | `--zerocopy <auto\|true\|false>` | `[graphics] zerocopy` |
 | `--bitrate <KBPS>` | `[graphics] bitrate` |

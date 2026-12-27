@@ -27,6 +27,11 @@ Side effects: the shell holds the `COMPANION_DEVICE_APP_STREAMING` role; a "virt
 appears under connection preferences, and clearing it closes the display at once; apps on the
 display have a clipboard of their own. Whether the association survives a reboot isn't yet known.
 
+Android 13 has no `setDevicePolicy`, so it always takes the fallback. There the association is also
+harmful: when the shell's package changes, the companion service tries to give it a network policy,
+which uid 2000 can't have, and the system crashes. So Android 13 gets no association, and the
+server clears one an earlier version made.
+
 So the dashboard's sleep mode, proximity blanking, keep-screen-on and lock screen handling are
 gone; it's an ordinary screen.
 

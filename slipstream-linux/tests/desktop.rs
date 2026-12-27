@@ -83,7 +83,7 @@ async fn desktop_pipewire_encodes() -> Result<()> {
     }));
     let count = Arc::new(AtomicU64::new(0));
     let keyframes = Arc::new(AtomicU64::new(0));
-    // RECORD waits for it, and units give up within seconds.
+    // RECORD waits for it, and devices give up within seconds.
     let first_keyframe_ms = Arc::new(AtomicU64::new(0));
     let started = std::time::Instant::now();
     let (count2, kf2, kf_at) = (count.clone(), keyframes.clone(), first_keyframe_ms.clone());

@@ -1,5 +1,6 @@
 package io.github.cfraz89.slipstream
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaCodec
@@ -11,6 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import java.io.File
@@ -24,9 +26,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
-/** Encodes the [Variant]'s display for the core. */
+/** Encodes [DeviceDisplay] for the core. */
 class ScreenStream(
     private val context: Context,
     private val session: Long,
@@ -37,9 +41,9 @@ class ScreenStream(
             private set
 
         private const val TAG = "slipstream"
-        /** Every unit's at scale 1; reported physical sizes are too often wrong to go by. */
+        /** Every device's at scale 1; reported physical sizes are too often wrong to go by. */
         const val DENSITY = 240
-        /** Android Auto's at scale 1, which suits its larger UI. */
+        /** Android Auto's at scale 1, which suits its larger UI, where that leaves it a keyboard. */
         const val AA_DENSITY = 200
         const val REPEAT_FRAME_US = 100_000L
         const val DEFAULT_BITRATE = 8_000_000
@@ -48,8 +52,7 @@ class ScreenStream(
         const val HEVC_BITRATE = 3_000_000
         const val STALL_MS = 10_000L
         const val WATCHDOG_INTERVAL_MS = 2_000L
-        const val FIRST_PREVIEW_MS = 6_000L
-        const val PREVIEW_INTERVAL_MS = 60_000L
+        const val STATS_INTERVAL_MS = 5_000L
         /** Fractions of the view's height. */
         const val CUE_FRACTION = 0.14f
         const val LABEL_FRACTION = 0.09f
@@ -61,7 +64,7 @@ class ScreenStream(
         const val SAMPLE_PREFIX = "stream-"
 
         /** The session's stream is on a software encoder because the hardware ones refused it. */
-        var softwareFallback by mutableStateOf(false)
+        var softwareFallback by shared { mutableStateOf(false) }
             private set
 
         /** Percent of the automatic density. */
@@ -70,18 +73,18 @@ class ScreenStream(
         const val KEY_DENSITY = "density"
 
         /** [address]'s [KEY_SCALE], ignoring the legacy density. */
-        fun scale(context: Context, address: String? = UnitSettings.current(context)): Int =
-            UnitSettings.get(context, address, KEY_SCALE, "").toIntOrNull() ?: 100
+        fun scale(context: Context, address: String? = DevicePrefs.current(context)): Int =
+            DevicePrefs.get(context, address, KEY_SCALE, "").toIntOrNull() ?: 100
 
         /** [scale] overrides [address]'s setting. */
-        fun density(context: Context, address: String? = UnitSettings.current(context), scale: Int? = null): Int {
-            (scale ?: UnitSettings.get(context, address, KEY_SCALE, "").toIntOrNull())?.let { return DENSITY * it / 100 }
-            return UnitSettings.get(context, address, KEY_DENSITY, "").toIntOrNull() ?: DENSITY
+        fun density(context: Context, address: String? = DevicePrefs.current(context), scale: Int? = null): Int {
+            (scale ?: DevicePrefs.get(context, address, KEY_SCALE, "").toIntOrNull())?.let { return DENSITY * it / 100 }
+            return DevicePrefs.get(context, address, KEY_DENSITY, "").toIntOrNull() ?: DENSITY
         }
 
         /**
          * HEVC Main VBR, or H.264 Constrained Baseline CBR. Phone encoders default to High, which
-         * head units stop reading.
+         * devices stop reading.
          */
         fun applyProfile(
             format: MediaFormat, caps: MediaCodecInfo.CodecCapabilities, hevc: Boolean,
@@ -114,7 +117,7 @@ class ScreenStream(
             }
         }
 
-        /** The lowest level whose limits fit; head units may not read higher. */
+        /** The lowest level whose limits fit; devices may not read higher. */
         fun level(hevc: Boolean, width: Int, height: Int, fps: Int, bitrate: Int): Int {
             val (size, levels) = if (hevc) {
                 width.toLong() * height to HEVC_LEVELS
@@ -166,11 +169,104 @@ class ScreenStream(
             return sized.sortedBy { if (it.isHardwareAccelerated) 0 else 1 }.map { it.name }
         }
 
-        /** Tuning some encoders refuse; the profile head units need stays. */
-        private val OPTIONAL_KEYS = listOf(
+        /** Tuning some encoders refuse; the profile devices need stays. */
+        internal val OPTIONAL_KEYS = listOf(
             MediaFormat.KEY_VIDEO_QP_I_MIN, MediaFormat.KEY_VIDEO_QP_P_MIN, MediaFormat.KEY_MAX_FPS_TO_ENCODER,
             MediaFormat.KEY_PRIORITY, MediaFormat.KEY_BITRATE_MODE,
         )
+
+        fun format(mime: String, width: Int, height: Int, fps: Int, bitrate: Int): MediaFormat =
+            MediaFormat.createVideoFormat(mime, width, height).apply {
+                setInteger(
+                    MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface,
+                )
+                setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps.toFloat())
+                // The accessory requests keyframes; at ~250 KB each, frequent ones swamp the link.
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10)
+                // A still screen still has to answer keyframe requests.
+                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, REPEAT_FRAME_US)
+                setInteger(MediaFormat.KEY_PRIORITY, 0)
+                // Caps a frame's size, whose bursts back up the link.
+                setInteger(MediaFormat.KEY_VIDEO_QP_I_MIN, QP_MIN)
+                setInteger(MediaFormat.KEY_VIDEO_QP_P_MIN, QP_MIN)
+            }
+
+        /**
+         * Configured with as much of [format]'s tuning as an encoder takes: on a refusal, drops
+         * [OPTIONAL_KEYS] one at a time, then moves to the next encoder.
+         */
+        internal fun configured(
+            format: MediaFormat, mime: String, width: Int, height: Int, hevc: Boolean,
+            callback: MediaCodec.Callback, handler: Handler,
+        ): MediaCodec {
+            val names = encoders(mime, width, height).ifEmpty { listOf(null) }
+            var failure: RuntimeException? = null
+            val refused = mutableListOf<String>()
+            fun chose(c: MediaCodec): MediaCodec {
+                val hardware = c.codecInfo.isHardwareAccelerated
+                softwareFallback = !hardware && refused.isNotEmpty()
+                Reports.context(
+                    "encoder",
+                    mapOf("name" to c.name, "hardware" to hardware, "refused" to refused.joinToString().ifEmpty { null }),
+                )
+                return c
+            }
+            for (name in names) {
+                val tried = MediaFormat(format)
+                var dropped = 0
+                while (true) {
+                    val c = if (name != null) MediaCodec.createByCodecName(name) else MediaCodec.createEncoderByType(mime)
+                    if (dropped == 0) applyProfile(tried, c.codecInfo.getCapabilitiesForType(mime), hevc)
+                    try {
+                        c.setCallback(callback, handler)
+                        c.configure(tried, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                        if (dropped > 0) Log.w(TAG, "${c.name} configured without ${OPTIONAL_KEYS.take(dropped)}")
+                        return chose(c)
+                    } catch (e: IllegalStateException) {
+                        failure = e
+                    } catch (e: IllegalArgumentException) {
+                        failure = e
+                    }
+                    val refuser = c.name
+                    if (dropped == 0) {
+                        val error = (failure as? MediaCodec.CodecException)
+                            ?.let { "${it.diagnosticInfo} (${it.errorCode})" } ?: failure?.message
+                        Log.w(TAG, "$refuser refused $tried: $error; ${describe(c.codecInfo, mime, width, height)}")
+                        if (c.codecInfo.isHardwareAccelerated) refused += refuser
+                    }
+                    c.release()
+                    val key = OPTIONAL_KEYS.getOrNull(dropped++) ?: break
+                    Log.w(TAG, "$refuser refused the format; trying without $key")
+                    tried.removeKey(key)
+                }
+            }
+            throw failure!!
+        }
+
+        /** What [info] claims to support, for diagnosing a refusal. */
+        internal fun describe(info: MediaCodecInfo, mime: String, width: Int, height: Int): String {
+            val caps = info.getCapabilitiesForType(mime)
+            val video = caps.videoCapabilities
+            val encoder = caps.encoderCapabilities
+            val modes = mapOf(
+                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CQ to "CQ",
+                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR to "VBR",
+                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR to "CBR",
+                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR_FD to "CBR_FD",
+            ).filterKeys { encoder?.isBitrateModeSupported(it) == true }.values
+            val rates = try {
+                "${video?.getSupportedFrameRatesFor(width, height)}, achievable ${video?.getAchievableFrameRatesFor(width, height)}"
+            } catch (e: IllegalArgumentException) {
+                "size unsupported"
+            }
+            return "hardware=${info.isHardwareAccelerated} " +
+                "profiles=${caps.profileLevels.joinToString { "%x/%x".format(it.profile, it.level) }} " +
+                "modes=$modes widths=${video?.supportedWidths} heights=${video?.supportedHeights} " +
+                "align=${video?.widthAlignment}x${video?.heightAlignment} bitrates=${video?.bitrateRange} " +
+                "fps@${width}x$height=$rates colors=${caps.colorFormats.joinToString { "%x".format(it) }}"
+        }
     }
 
     private val thread = HandlerThread("slipstream-encoder")
@@ -181,81 +277,12 @@ class ScreenStream(
     /** Off the encoder thread, which it watches. */
     private val watchdogHandler = Handler(Looper.getMainLooper())
     @Volatile private var lastOutput = 0L
+    val stats = StreamStats(SystemClock.uptimeMillis())
+    private val statsLog = Executors.newSingleThreadScheduledExecutor()
     private var backCue: Bitmap? = null
     private var selectCue: Bitmap? = null
     private var sampled = 0
     private var sample: FileOutputStream? = null
-
-    /**
-     * Configured with as much of [format]'s tuning as an encoder takes: on a refusal, drops
-     * [OPTIONAL_KEYS] one at a time, then moves to the next encoder.
-     */
-    private fun configured(format: MediaFormat, mime: String, width: Int, height: Int, hevc: Boolean): MediaCodec {
-        val names = encoders(mime, width, height).ifEmpty { listOf(null) }
-        var failure: RuntimeException? = null
-        val refused = mutableListOf<String>()
-        fun chose(c: MediaCodec): MediaCodec {
-            val hardware = c.codecInfo.isHardwareAccelerated
-            softwareFallback = !hardware && refused.isNotEmpty()
-            Variant.reportContext(
-                "encoder", mapOf("name" to c.name, "hardware" to hardware, "refused" to refused.joinToString().ifEmpty { null }),
-            )
-            return c
-        }
-        for (name in names) {
-            val tried = MediaFormat(format)
-            var dropped = 0
-            while (true) {
-                val c = if (name != null) MediaCodec.createByCodecName(name) else MediaCodec.createEncoderByType(mime)
-                if (dropped == 0) applyProfile(tried, c.codecInfo.getCapabilitiesForType(mime), hevc)
-                try {
-                    c.setCallback(callback, Handler(thread.looper))
-                    c.configure(tried, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                    if (dropped > 0) Log.w(TAG, "${c.name} configured without ${OPTIONAL_KEYS.take(dropped)}")
-                    return chose(c)
-                } catch (e: IllegalStateException) {
-                    failure = e
-                } catch (e: IllegalArgumentException) {
-                    failure = e
-                }
-                val refuser = c.name
-                if (dropped == 0) {
-                    val error = (failure as? MediaCodec.CodecException)
-                        ?.let { "${it.diagnosticInfo} (${it.errorCode})" } ?: failure?.message
-                    Log.w(TAG, "$refuser refused $tried: $error; ${describe(c.codecInfo, mime, width, height)}")
-                    if (c.codecInfo.isHardwareAccelerated) refused += refuser
-                }
-                c.release()
-                val key = OPTIONAL_KEYS.getOrNull(dropped++) ?: break
-                Log.w(TAG, "$refuser refused the format; trying without $key")
-                tried.removeKey(key)
-            }
-        }
-        throw failure!!
-    }
-
-    /** What [info] claims to support, for diagnosing a refusal. */
-    private fun describe(info: MediaCodecInfo, mime: String, width: Int, height: Int): String {
-        val caps = info.getCapabilitiesForType(mime)
-        val video = caps.videoCapabilities
-        val encoder = caps.encoderCapabilities
-        val modes = mapOf(
-            MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CQ to "CQ",
-            MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR to "VBR",
-            MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR to "CBR",
-            MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR_FD to "CBR_FD",
-        ).filterKeys { encoder?.isBitrateModeSupported(it) == true }.values
-        val rates = try {
-            "${video?.getSupportedFrameRatesFor(width, height)}, achievable ${video?.getAchievableFrameRatesFor(width, height)}"
-        } catch (e: IllegalArgumentException) {
-            "size unsupported"
-        }
-        return "hardware=${info.isHardwareAccelerated} " +
-            "profiles=${caps.profileLevels.joinToString { "%x/%x".format(it.profile, it.level) }} " +
-            "modes=$modes widths=${video?.supportedWidths} heights=${video?.supportedHeights} " +
-            "align=${video?.widthAlignment}x${video?.heightAlignment} bitrates=${video?.bitrateRange} " +
-            "fps@${width}x$height=$rates colors=${caps.colorFormats.joinToString { "%x".format(it) }}"
-    }
 
     /** The display and the system bar share the view rectangle of the panel as [layout] splits it. */
     fun start(width: Int, height: Int, fps: Int, layout: Navbar.Layout, hevc: Boolean) {
@@ -266,27 +293,11 @@ class ScreenStream(
         val viewHeight = layout.display.height()
 
         val mime = if (hevc) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
-        val format = MediaFormat.createVideoFormat(mime, width, height).apply {
-            setInteger(
-                MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface,
-            )
-            setInteger(
-                MediaFormat.KEY_BIT_RATE, intSetting("bitrate", if (hevc) HEVC_BITRATE else DEFAULT_BITRATE),
-            )
-            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps.toFloat())
-            // The accessory requests keyframes; at ~250 KB each, frequent ones swamp the link.
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10)
-            // A still screen still has to answer keyframe requests.
-            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, REPEAT_FRAME_US)
-            setInteger(MediaFormat.KEY_PRIORITY, 0)
-            // Caps a frame's size, whose bursts back up the link.
-            setInteger(MediaFormat.KEY_VIDEO_QP_I_MIN, QP_MIN)
-            setInteger(MediaFormat.KEY_VIDEO_QP_P_MIN, QP_MIN)
-        }
+        val bitrate = intSetting("bitrate", if (hevc) HEVC_BITRATE else DEFAULT_BITRATE)
+        val format = format(mime, width, height, fps, bitrate)
 
         thread.start()
-        val c = configured(format, mime, width, height, hevc)
+        val c = configured(format, mime, width, height, hevc, callback, Handler(thread.looper))
         codec = c
         Log.i(
             TAG,
@@ -297,18 +308,17 @@ class ScreenStream(
         c.start()
 
         // The relay also keeps a still screen sending.
-        val bar = layout.bar.takeUnless { Variant.barsInDisplay(context) }
-        val strip = bar?.let { Navbar.strip(context, it) }
-        val overlays = listOfNotNull(
-            strip?.let { Relay.Overlay(it, Bitmap.createBitmap(it.width(), it.height(), Bitmap.Config.ARGB_8888)) },
-        )
-        val r = Relay(input, width, height, layout.display, overlays, fps)
+        val bars = if (DeviceDisplay.barsInDisplay(context)) emptyList() else layout.bars.map { it to Navbar.strip(context, it) }
+        val overlays = bars.map { (_, strip) ->
+            Relay.Overlay(strip, Bitmap.createBitmap(strip.width(), strip.height(), Bitmap.Config.ARGB_8888))
+        }
+        val r = Relay(input, width, height, layout.display, overlays, fps) { stats.drawn(SystemClock.uptimeMillis()) }
         relay = r
         r.start()
-        if (bar != null && strip != null) {
-            showBar = { Variant.relayBar(context, strip, bar) { r.overlay(0, it) } }
-            relayBar = showBar?.invoke()
+        showBars = {
+            bars.withIndex().associate { (i, bar) -> bar.first.kind to PresentedBar(context, bar.second, bar.first) { r.overlay(i, it) } }
         }
+        relayBars = showBars()
         val cueSize = (viewHeight * CUE_FRACTION).roundToInt()
         backCue = Cues.back(cueSize)
         selectCue = Cues.select(cueSize)
@@ -322,13 +332,13 @@ class ScreenStream(
             // A fresh surface: Android Auto's decoder may still hold the last one.
             // Fresh, for a scale changed since.
             val now = density(context)
-            closeDisplay = Variant.openDisplay(context, viewWidth, viewHeight, now, r.newInputSurface())
-            if (closeDisplay != null) closeBars = Variant.showBars(context, layout)
+            closeDisplay = DeviceDisplay.open(context, viewWidth, viewHeight, now, r.newInputSurface())
+            if (closeDisplay != null) closeBars = DeviceDisplay.showBars(context, layout)
         }
         reshowBars = {
             if (closeDisplay != null) {
                 closeBars?.run()
-                closeBars = Variant.showBars(context, layout)
+                closeBars = DeviceDisplay.showBars(context, layout)
             }
         }
         // Set before opening: Android Auto crops through it on connect.
@@ -336,7 +346,18 @@ class ScreenStream(
         reopen?.invoke()
         lastOutput = SystemClock.uptimeMillis()
         watchdogHandler.postDelayed(watchdog, WATCHDOG_INTERVAL_MS)
-        watchdogHandler.postDelayed(preview, FIRST_PREVIEW_MS)
+        statsLog.scheduleWithFixedDelay(::logStats, STATS_INTERVAL_MS, STATS_INTERVAL_MS, TimeUnit.MILLISECONDS)
+    }
+
+    /** Asks the shell server, which may be slow. */
+    private fun logStats() {
+        val memory = ActivityManager.MemoryInfo().also(context.getSystemService(ActivityManager::class.java)::getMemoryInfo)
+        val thermal = context.getSystemService(PowerManager::class.java).currentThermalStatus
+        Reports.log(
+            "Stream: ${stats.take(SystemClock.uptimeMillis())}; ${Shell.workload() ?: "no shell display"}; " +
+                "thermal status $thermal, ${memory.availMem shr 20} of ${memory.totalMem shr 20} MB free" +
+                if (memory.lowMemory) ", low" else "",
+        )
     }
 
     private var reopen: (() -> Unit)? = null
@@ -366,20 +387,23 @@ class ScreenStream(
     }
 
     private var labelHeight = 0
-    private var showBar: (() -> RelayBar?)? = null
-    @Volatile private var relayBar: RelayBar? = null
+    private var showBars: () -> Map<Navbar.Kind, PresentedBar> = { emptyMap() }
+    /** Empty with the bars in the display. */
+    @Volatile private var relayBars = emptyMap<Navbar.Kind, PresentedBar>()
 
-    /** Rebuilt, for its parts. */
-    fun redrawBar() {
+    /** Rebuilt, for their parts. */
+    fun redrawBars() {
         watchdogHandler.post {
-            relayBar?.close()
-            relayBar = showBar?.invoke()
+            relayBars.values.forEach { it.close() }
+            relayBars = showBars()
         }
     }
 
-    /** Panel pixels in the bar's [Navbar.strip]. */
-    fun touchBar(action: Int, pointer: Int, panelX: Float, panelY: Float) {
-        relayBar?.touch(action, pointer, panelX, panelY)
+    /** Panel pixels in [bar]'s [Navbar.strip]. False without that bar. */
+    fun touchBar(bar: Navbar.Kind, action: Int, pointer: Int, panelX: Float, panelY: Float): Boolean {
+        val shown = relayBars[bar] ?: return false
+        shown.touch(action, pointer, panelX, panelY)
+        return true
     }
 
     fun flash(text: String) {
@@ -387,18 +411,8 @@ class ScreenStream(
         relay?.cue(Cues.label(text, labelHeight), FLASH_MS)
     }
 
-    /** Thumbnails for the on-connect picker. */
-    private val preview = object : Runnable {
-        override fun run() {
-            val r = relay ?: return
-            val app = Choices.current(context)
-            r.capture { Previews.save(context, app, it) }
-            watchdogHandler.postDelayed(this, PREVIEW_INTERVAL_MS)
-        }
-    }
-
     private fun intSetting(key: String, fallback: Int): Int =
-        Variant.setting(context, key, fallback.toString()).toIntOrNull() ?: fallback
+        Profiles.setting(context, key, fallback.toString()).toIntOrNull() ?: fallback
 
     /** The relay redraws a still screen twice a second, so silence means the pipeline is wedged. */
     private val watchdog = object : Runnable {
@@ -413,7 +427,7 @@ class ScreenStream(
         }
     }
 
-    /** The view and bar as the head unit shows them, scaled by [scale]. On the relay's thread. */
+    /** The view and bar as the device shows them, scaled by [scale]. On the relay's thread. */
     fun captureScreen(scale: Float, sink: (Bitmap) -> Unit) {
         relay?.captureScreen(scale, sink)
     }
@@ -429,10 +443,10 @@ class ScreenStream(
     fun stop() {
         if (current === this) current = null
         watchdogHandler.removeCallbacks(watchdog)
-        watchdogHandler.removeCallbacks(preview)
-        showBar = null
-        relayBar?.close()
-        relayBar = null
+        statsLog.shutdownNow()
+        showBars = { emptyMap() }
+        relayBars.values.forEach { it.close() }
+        relayBars = emptyMap()
         reopen = null
         reshowBars = null
         closeBars?.run()
@@ -490,6 +504,7 @@ class ScreenStream(
         override fun onOutputBufferAvailable(c: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
             if (c !== codec) return
             lastOutput = SystemClock.uptimeMillis()
+            if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) stats.encoded(lastOutput)
             try {
                 val keyframe = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
                 if (keyframe) Log.i(TAG, "Keyframe of ${info.size} bytes")

@@ -26,7 +26,7 @@ enum class DeviceIcon(val res: Int, val title: String) {
             "enfield", "indian", "benelli", "zontes", "voge", "gold wing", "goldwing", "scooter",
         )
 
-        /** From a head unit's names; every CarPlay unit that isn't a bike's is taken for a car's. */
+        /** From a device's names; any that isn't a bike's is taken for a car's. */
         fun guess(text: String): DeviceIcon {
             val lower = text.lowercase()
             return if (BIKE_WORDS.any { it in lower }) BIKE else CAR
@@ -45,7 +45,7 @@ interface ProfileEditor {
 }
 
 /**
- * Per-profile settings. A head unit belongs to at most one profile, else the default. [prefs] reads
+ * Per-profile settings. A device belongs to at most one profile, else the default. [prefs] reads
  * a [ProfileEditor]'s profile, else the session's, else the default's. Global state stays in
  * [global].
  */
@@ -53,7 +53,7 @@ object Profiles {
     const val EXTRA_PROFILE = "io.github.cfraz89.slipstream.PROFILE"
 
     private const val TAG = "slipstream"
-    private const val GLOBAL = Variant.PREFS
+    private const val GLOBAL = "slipstream"
     // Stored key names.
     private const val KEY_PROFILES = "vehicles"
     /** Unread, but listed in [GLOBAL_KEYS] so it isn't migrated into a profile. */
@@ -83,6 +83,9 @@ object Profiles {
 
     fun prefs(context: Context): SharedPreferences = prefsOf(context, currentId(context))
 
+    fun setting(context: Context, key: String, fallback: String): String =
+        prefs(context).getString(key, fallback) ?: fallback
+
     /** Cheap: read for every key. */
     fun currentId(context: Context): String = editorOf(context) ?: activeId ?: default(context).id
 
@@ -109,36 +112,36 @@ object Profiles {
     }
 
     /** Address and name. */
-    @Volatile private var activeUnit: Pair<String, String>? = null
+    @Volatile private var activeDevice: Pair<String, String>? = null
 
-    fun activeUnitAddress(): String? = activeUnit?.first
+    fun activeDeviceAddress(): String? = activeDevice?.first
 
-    fun activeUnitName(context: Context): String? = activeUnit?.let { (address, name) -> Devices.title(context, address, name) }
+    fun activeDeviceName(context: Context): String? = activeDevice?.let { (address, name) -> Devices.title(context, address, name) }
 
-    /** Switches the session's profile and assigns its head unit to it. */
+    /** Switches the session's profile and assigns its device to it. */
     fun activate(context: Context, id: String) {
         if (activeId == null) return
-        val unit = activeUnit
-        if (unit != null) assign(context, unit.first, unit.second, id) else switchTo(context, id)
+        val device = activeDevice
+        if (device != null) assign(context, device.first, device.second, id) else switchTo(context, id)
     }
 
-    /** Moves the session along if [address] is its head unit. */
+    /** Moves the session along if [address] is its device. */
     private fun follow(context: Context, address: String) {
-        if (activeId == null || activeUnit?.first?.equals(address, ignoreCase = true) != true) return
+        if (activeId == null || activeDevice?.first?.equals(address, ignoreCase = true) != true) return
         switchTo(context, profileOf(context, address)?.id ?: default(context).id)
     }
 
     private fun switchTo(context: Context, id: String) {
         if (id == activeId) return
         activeId = id
-        Log.i(TAG, "Profile for ${activeUnit?.second}: ${all(context).firstOrNull { it.id == id }?.name}")
+        Log.i(TAG, "Profile for ${activeDevice?.second}: ${all(context).firstOrNull { it.id == id }?.name}")
         Session.current?.profileChanged()
         global(context).edit().putString(KEY_ACTIVE, id).apply()
     }
 
     fun disconnected(context: Context) {
         activeId = null
-        activeUnit = null
+        activeDevice = null
         global(context).edit().remove(KEY_ACTIVE).apply()
     }
 
@@ -189,7 +192,7 @@ object Profiles {
         write(context, stored(context).map { if (it.id == id) it.copy(name = name.trim().ifEmpty { it.name }) else it })
     }
 
-    /** Their head units, and any session on one, fall back to the default, which can't be removed. */
+    /** Their devices, and any session on one, fall back to the default, which can't be removed. */
     fun remove(context: Context, ids: Set<String>) {
         val gone = ids - default(context).id
         if (gone.isEmpty()) return
@@ -199,7 +202,7 @@ object Profiles {
         if (activeId in gone) activate(context, default(context).id)
     }
 
-    /** For head units without a profile. The first unless set. */
+    /** For devices without a profile. The first unless set. */
     fun default(context: Context): Profile {
         val all = all(context)
         val id = global(context).getString(KEY_DEFAULT, null)
@@ -218,7 +221,7 @@ object Profiles {
                 ProfileDevice(address, d.optString("name").ifEmpty { address }, d.getString("profile"))
             }.filter { it.profile in profiles }.toList()
         } catch (e: Exception) {
-            Log.w(TAG, "Head units' profiles unreadable", e)
+            Log.w(TAG, "Devices' profiles unreadable", e)
             emptyList()
         }
     }
@@ -252,7 +255,7 @@ object Profiles {
         if (known != null && name != null && name != stored) assign(context, address, name, known.id)
         Log.i(TAG, "${name ?: address} connecting with profile ${profile.name}" + if (known == null) " (the default)" else "")
         activeId = profile.id
-        activeUnit = address to (name ?: address)
+        activeDevice = address to (name ?: address)
         global(context).edit().putString(KEY_ACTIVE, profile.id).apply()
         return profile
     }
@@ -298,7 +301,7 @@ object Profiles {
     }
 
     /**
-     * The head units accepted before [Devices]: bonded ones hosting iAP or in a profile, unless
+     * The devices accepted before [Devices]: bonded ones hosting iAP or in a profile, unless
      * their profile was disabled. Null while Bluetooth can't be read.
      */
     fun legacyAccepted(context: Context): List<KnownDevice>? {

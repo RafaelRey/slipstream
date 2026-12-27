@@ -105,7 +105,7 @@ mod tests {
     }
 
     #[test]
-    fn round_trips_a_head_unit() {
+    fn round_trips_a_device() {
         let settings = StoredSettings {
             bluetooth: Some(StoredBluetooth {
                 device: "auto".into(),

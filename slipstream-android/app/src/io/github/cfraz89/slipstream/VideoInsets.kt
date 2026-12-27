@@ -27,12 +27,12 @@ import androidx.compose.ui.unit.dp
 import io.github.cfraz89.slipstream.ui.R
 import kotlinx.coroutines.delay
 
-/** Head unit pixels hidden on each side, in place of what the head unit reports. */
+/** Pixels hidden on each side of the screen, in place of what the device reports. */
 data class Insets(val left: Int, val top: Int, val right: Int, val bottom: Int) {
     override fun toString() = "$left, $top, $right, $bottom"
 }
 
-/** Per head unit, by address; see [UnitSettings]. */
+/** Per device, by address; see [DevicePrefs]. */
 object VideoInsets {
     const val KEY = "video_insets"
     const val KEY_CUSTOM = "video_insets_custom"
@@ -44,17 +44,17 @@ object VideoInsets {
     )
 
     /** Null when off. */
-    fun selected(context: Context, address: String?): String? = UnitSettings.get(context, address, KEY, "").ifEmpty { null }
+    fun selected(context: Context, address: String?): String? = DevicePrefs.get(context, address, KEY, "").ifEmpty { null }
 
-    /** The connected unit's; null when off. */
-    fun current(context: Context, address: String? = UnitSettings.current(context)): Insets? =
+    /** The connected device's; null when off. */
+    fun current(context: Context, address: String? = DevicePrefs.current(context)): Insets? =
         when (val id = selected(context, address)) {
             CUSTOM -> custom(context, address)
             else -> PRESETS[id]?.second
         }
 
     fun custom(context: Context, address: String?): Insets {
-        val parts = UnitSettings.get(context, address, KEY_CUSTOM, "").split(',').map { it.trim().toIntOrNull() ?: 0 }
+        val parts = DevicePrefs.get(context, address, KEY_CUSTOM, "").split(',').map { it.trim().toIntOrNull() ?: 0 }
         return if (parts.size == 4) Insets(parts[0], parts[1], parts[2], parts[3]) else Insets(0, 0, 0, 0)
     }
 
@@ -64,9 +64,9 @@ object VideoInsets {
     }
 
     fun select(context: Context, address: String, id: String?, custom: Insets? = null) {
-        UnitSettings.put(context, address, KEY, id)
-        if (custom != null) UnitSettings.put(context, address, KEY_CUSTOM, custom.toString())
-        if (address.equals(Profiles.activeUnitAddress(), ignoreCase = true)) Session.current?.layoutChanged()
+        DevicePrefs.put(context, address, KEY, id)
+        if (custom != null) DevicePrefs.put(context, address, KEY_CUSTOM, custom.toString())
+        if (address.equals(Profiles.activeDeviceAddress(), ignoreCase = true)) Session.current?.layoutChanged()
     }
 }
 
@@ -82,7 +82,8 @@ fun VideoInsetsRow(address: String, onChange: () -> Unit) {
         leadingContent = { GlyphBadge(R.drawable.ic_sl_screen) },
         supportingContent = { Text("In case automatic negotiation fails") },
         trailingContent = { Text(VideoInsets.summary(context, address), style = MaterialTheme.typography.bodyMedium) },
-        colors = ListItemDefaults.onCard(),
+        shapes = ListItemDefaults.segmentShapes(),
+        colors = ListItemDefaults.segmentColors(),
     ) { Text("Override video insets") }
     if (choosing) {
         ChoiceDialog("Override video insets", names, ids.indexOf(selected), { choosing = false }) {
@@ -119,7 +120,7 @@ private fun CustomInsets(context: Context, address: String) {
     DisposableEffect(Unit) { onDispose { save() } }
     // A cross, each field on its side.
     Column(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+        Modifier.segment().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

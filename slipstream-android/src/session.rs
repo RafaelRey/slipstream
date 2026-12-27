@@ -8,11 +8,14 @@ use std::time::Duration;
 use backon::{ConstantBuilder, Retryable};
 use catplay_carplay::video::AvccConfig;
 use eyre::{Result, eyre};
+use iap2_proto::error::Iap2Error;
 use iap2_proto::iap2::Iap2;
 use libslipstream::access_unit::{NAL_SIZE_LEN, split_access_unit};
 use libslipstream::airplay::{AirPlayConnection, EncodedFrame, VideoCodec};
 use libslipstream::carplay_ctrl::wait_for_carplay_ctrl_probe;
-use libslipstream::carplay_init::{CarplayInit, DeviceIdentity, TouchEvent, WifiCredentials};
+use libslipstream::carplay_init::{
+    Accessory, CarplayInit, DeviceIdentity, TouchEvent, WifiCredentials,
+};
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -30,8 +33,21 @@ impl std::fmt::Display for Ended {
 
 impl std::error::Error for Ended {}
 
+/// The accessory couldn't sign our challenge, already reported as an error.
+#[derive(Debug)]
+pub struct Unauthenticated;
+
+impl std::fmt::Display for Unauthenticated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Accessory failed authentication")
+    }
+}
+
+impl std::error::Error for Unauthenticated {}
+
 /// What the app does for a session. Called from runtime threads; none of these may block.
 pub trait Platform: Send + Sync + 'static {
+    fn identified(&self, accessory: &Accessory);
     /// Join the accessory's AP, answering through [`SessionCtl::wifi_joined`].
     fn join_wifi(&self, creds: &WifiCredentials);
     /// Start encoding at the accessory's size, feeding [`SessionCtl::push_frame`].
@@ -94,7 +110,7 @@ impl SessionCtl {
             let au = split_access_unit(data, sink.codec);
             if !au.parameter_sets.is_empty() {
                 if au.parameter_sets != sink.parameter_sets {
-                    // To set against a reference stream when a unit shows nothing.
+                    // To set against a reference stream when a device shows nothing.
                     tracing::info!(sets = ?au.parameter_sets, "Encoder parameter sets");
                 }
                 sink.parameter_sets = au.parameter_sets;
@@ -198,10 +214,11 @@ async fn discover_airplay_endpoint(
 }
 
 /// Until the WiFi credentials arrive, any end of the CarPlay task ends the session.
-fn carplay_ended(result: Result<Result<()>, tokio::task::JoinError>) -> eyre::Report {
+fn carplay_ended(result: Result<Result<(), Iap2Error>, tokio::task::JoinError>) -> eyre::Report {
     match result {
         Ok(Ok(())) => Ended("CarPlay session ended before it was ready".into()).into(),
-        Ok(Err(e)) => Ended(format!("CarPlay session error: {e}")).into(),
+        Ok(Err(Iap2Error::AuthenticationFailed)) => Unauthenticated.into(),
+        Ok(Err(e)) => Ended(format!("CarPlay session error: {e:?}")).into(),
         Err(e) => eyre!("CarPlay task panicked: {e}"),
     }
 }
@@ -221,6 +238,7 @@ pub async fn run(
     iap: UnixStream,
     params: SessionParams,
 ) -> Result<()> {
+    let (accessory_tx, mut accessory_rx) = mpsc::channel::<Accessory>(4);
     let (creds_tx, mut creds_rx) = mpsc::channel::<WifiCredentials>(4);
     let (ready_tx, ready_rx) = oneshot::channel::<()>();
     let handover = CancellationToken::new();
@@ -234,10 +252,9 @@ pub async fn run(
         let identity = params.identity.clone();
         let handover = handover.clone();
         async move {
-            CarplayInit::new(iap2, creds_tx, ready_tx, identity, handover)
+            CarplayInit::new(iap2, accessory_tx, creds_tx, ready_tx, identity, handover)
                 .run()
                 .await
-                .map_err(|e| eyre!("{e:?}"))
         }
     }));
 
@@ -258,6 +275,8 @@ pub async fn run(
     loop {
         tokio::select! {
             biased;
+            // Ahead of the end, whose report carries it.
+            Some(accessory) = accessory_rx.recv() => platform.identified(&accessory),
             result = &mut carplay => return Err(carplay_ended(result)),
             Some(creds) = creds_rx.recv() => offer(creds, &mut join),
             _ = async { ready_rx.as_mut()?.await.ok() } => {
@@ -275,7 +294,7 @@ pub async fn run(
         };
         offer(creds, &mut join);
     }
-    // With the credentials in hand the join outlives the iAP link, which some units reset here.
+    // With the credentials in hand the join outlives the iAP link, which some devices reset here.
     let wifi = join
         .take()
         .ok_or_else(|| eyre!("No WiFi join started"))?
@@ -333,7 +352,7 @@ pub async fn run(
             while keyframe_rx.recv().await.is_some() {
                 answer_with_config.store(true, Ordering::Relaxed);
                 platform.request_keyframe();
-                // MediaCodec folds requests close together into one keyframe, and a unit that
+                // MediaCodec folds requests close together into one keyframe, and a device that
                 // asked twice waits for two; so the next request waits for this one's answer.
                 for _ in 0..KEYFRAME_ANSWER_POLLS {
                     if !answer_with_config.load(Ordering::Relaxed) {

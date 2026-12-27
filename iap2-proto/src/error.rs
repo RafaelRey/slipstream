@@ -21,6 +21,8 @@ pub enum Iap2Error {
     /// Needs a fresh SYN.
     #[error("Accessory reset the link")]
     LinkReset,
+    #[error("Accessory failed authentication")]
+    AuthenticationFailed,
     #[error("Packet seq {seq:#04x} unacknowledged after {retx} retransmissions")]
     RetransmitsExhausted { seq: u8, retx: u8 },
     /// Over the SYN's `max_length`; sending it would cost the link.

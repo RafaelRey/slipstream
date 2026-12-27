@@ -1,8 +1,6 @@
 /target
 /slipstream-android/.gradle
 /slipstream-android/.kotlin
-# From motopod's `just platform-sdk`.
-/slipstream-android/platform
 /armbian/build
 /armbian/cache
 /armbian/output

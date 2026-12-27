@@ -13,8 +13,9 @@ use iap2_proto::{
     stream::SessionType,
 };
 use std::net::{IpAddr, SocketAddr};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -80,15 +81,17 @@ pub struct WifiCredentials {
     pub airplay: Option<SocketAddr>,
     /// Lets us pair-verify with accessories that never send an invite.
     pub pairing_id: Option<Uuid>,
-    pub accessory: Accessory,
 }
 
-#[derive(Debug, Clone, Default)]
+/// As it identifies itself, before it authenticates.
+#[derive(Debug, Clone)]
 pub struct Accessory {
-    pub name: Option<String>,
+    pub name: String,
     pub model: Option<String>,
     pub manufacturer: Option<String>,
     pub vehicle: Option<String>,
+    pub firmware: Option<String>,
+    pub hardware: Option<String>,
 }
 
 fn group_string(data: &[u8], id: ParameterId) -> Option<String> {
@@ -110,6 +113,8 @@ fn group_string(data: &[u8], id: ParameterId) -> Option<String> {
 const DEFAULT_AIRPLAY_PORT: u16 = 7000;
 /// An accessory that keeps re-SYNing is better off with a fresh channel.
 const MAX_RESYNCS: u8 = 3;
+/// How long an accessory that signed nothing has to send its WiFi config; a bike takes about 3 s.
+const UNSIGNED_WIFI_CONFIG_WAIT: Duration = Duration::from_secs(10);
 
 /// The WiFi config carries the Bluetooth address, as an iPhone's does, not the WiFi MAC.
 #[derive(Debug, Clone)]
@@ -121,14 +126,16 @@ pub struct DeviceIdentity {
 enum SessionPhase {
     Auth,
     WaitingForWifiConfig,
+    /// Authentication fails if the wait ends without the config.
+    WaitingUnsigned { until: Instant },
     EaReady,
 }
 
 pub struct CarplayInit<S: Stream> {
     pub iap2: Iap2<S>,
     pub wifi_tx: mpsc::Sender<WifiCredentials>,
+    accessory_tx: mpsc::Sender<Accessory>,
     identity: DeviceIdentity,
-    accessory: Accessory,
     phase: SessionPhase,
     ea_session_id: u8,
     /// Empty means the older dialect.
@@ -145,6 +152,7 @@ pub struct CarplayInit<S: Stream> {
 impl<S: Stream> CarplayInit<S> {
     pub fn new(
         iap2: Iap2<S>,
+        accessory_tx: mpsc::Sender<Accessory>,
         wifi_tx: mpsc::Sender<WifiCredentials>,
         ready_tx: oneshot::Sender<()>,
         identity: DeviceIdentity,
@@ -153,8 +161,8 @@ impl<S: Stream> CarplayInit<S> {
         CarplayInit {
             iap2,
             wifi_tx,
+            accessory_tx,
             identity,
-            accessory: Accessory::default(),
             phase: SessionPhase::Auth,
             ea_session_id: 0,
             accepted_messages: Vec::new(),
@@ -176,7 +184,20 @@ impl<S: Stream> CarplayInit<S> {
         if !matches!(&result, Err(Iap2Error::LinkReset)) && !self.handover.is_cancelled() {
             let _ = self.iap2.send_reset().await;
         }
-        result
+        match result {
+            Err(e) if self.unsigned_deadline().is_some() => {
+                tracing::error!("Accessory signed nothing and sent no WiFi config ({e:?})");
+                Err(Iap2Error::AuthenticationFailed)
+            }
+            result => result,
+        }
+    }
+
+    fn unsigned_deadline(&self) -> Option<Instant> {
+        match self.phase {
+            SessionPhase::WaitingUnsigned { until } => Some(until),
+            _ => None,
+        }
     }
 
     async fn run_inner(&mut self) -> Result<(), Iap2Error> {
@@ -184,6 +205,7 @@ impl<S: Stream> CarplayInit<S> {
 
         let mut handed_over = false;
         loop {
+            let unsigned_deadline = self.unsigned_deadline();
             tokio::select! {
                 packet = self.iap2.receive_packet() => {
                     let packet = match packet {
@@ -197,7 +219,10 @@ impl<S: Stream> CarplayInit<S> {
                     };
                     if packet.header.control.syn {
                         // Before the EA session is up nothing depends on the old link.
-                        if self.ready_tx.is_none() || self.resyncs == MAX_RESYNCS {
+                        if self.ready_tx.is_none()
+                            || self.resyncs == MAX_RESYNCS
+                            || unsigned_deadline.is_some()
+                        {
                             tracing::warn!("Accessory re-sent SYN mid-session; ending");
                             return Err(Iap2Error::LinkReset);
                         }
@@ -214,6 +239,11 @@ impl<S: Stream> CarplayInit<S> {
                     if let Err(e) = self.dispatch_packet(packet).await {
                         tracing::warn!("Dispatch error: {e}");
                     }
+                }
+                _ = tokio::time::sleep_until(unsigned_deadline.unwrap_or_else(Instant::now)),
+                    if unsigned_deadline.is_some() =>
+                {
+                    return Err(Iap2Error::AuthenticationFailed);
                 }
                 // Only the wait is in the select, so maintain() is never cancelled midway.
                 _ = self.iap2.wait_for_link_work() => {
@@ -317,8 +347,26 @@ impl<S: Stream> CarplayInit<S> {
                     .find(|p| p.id == ParameterId::VEHICLE_INFORMATION)
                     .and_then(|p| group_string(&p.data, ParameterId::VEHICLE_DISPLAY_NAME));
                 let ids: Vec<u16> = msg.parameters.iter().map(|p| p.id.0).collect();
-                tracing::info!(?model, ?manufacturer, ?vehicle, ?ids, "Accessory identified: {}", name);
-                self.accessory = Accessory { name: Some(name), model, manufacturer, vehicle };
+                let firmware = msg.parameters.get_param::<String>(ParameterId::FIRMWARE_VERSION);
+                let hardware = msg.parameters.get_param::<String>(ParameterId::HARDWARE_VERSION);
+                tracing::info!(
+                    ?model,
+                    ?manufacturer,
+                    ?vehicle,
+                    ?firmware,
+                    ?hardware,
+                    ?ids,
+                    "Accessory identified: {}",
+                    name
+                );
+                let _ = self.accessory_tx.try_send(Accessory {
+                    name,
+                    model,
+                    manufacturer,
+                    vehicle,
+                    firmware,
+                    hardware,
+                });
                 self.accepted_messages = msg
                     .parameters
                     .get_param::<Vec<u16>>(ParameterId::MESSAGES_RECEIVED_FROM_DEVICE)
@@ -349,7 +397,7 @@ impl<S: Stream> CarplayInit<S> {
                     .get_param::<Vec<u8>>(ParameterId::AUTH_DATA)
                     .unwrap_or_default();
                 let len = challenge_len_for_certificate(&certificate);
-                tracing::debug!(
+                tracing::info!(
                     "Received authentication certificate ({} bytes, auth IC {}); challenging \
                      with {} bytes",
                     certificate.len(),
@@ -363,7 +411,6 @@ impl<S: Stream> CarplayInit<S> {
                 self.send_challenge(len).await?;
             }
             ControlMessageId::AuthenticationResponse => {
-                // Acknowledging an empty signature leaves the accessory silent.
                 let signature = msg
                     .parameters
                     .get_param::<Vec<u8>>(ParameterId::AUTH_DATA)
@@ -380,18 +427,22 @@ impl<S: Stream> CarplayInit<S> {
                         self.challenge_retried = true;
                         return self.send_challenge(other).await;
                     }
-                    tracing::error!(
+                    tracing::warn!(
                         "Accessory returned an empty AuthenticationResponse to {}- and {}-byte \
-                         challenges - it cannot sign them. Not sending AuthenticationSucceeded.",
+                         challenges; proceeding unsigned",
                         other_challenge_len(self.challenge_len),
                         self.challenge_len
                     );
-                    return Ok(());
+                    self.phase = SessionPhase::WaitingUnsigned {
+                        until: Instant::now() + UNSIGNED_WIFI_CONFIG_WAIT,
+                    };
+                } else {
+                    tracing::info!(
+                        "Authentication complete ({} byte signature)",
+                        signature.len()
+                    );
+                    self.phase = SessionPhase::WaitingForWifiConfig;
                 }
-                tracing::info!(
-                    "Authentication complete ({} byte signature)",
-                    signature.len()
-                );
                 self.send_ctrl(ControlMessage::authentication_succeeded())
                     .await?;
                 // Undeclared, it drops the session.
@@ -412,7 +463,6 @@ impl<S: Stream> CarplayInit<S> {
                     self.send_ctrl(ControlMessage::request_accessory_wifi_config())
                         .await?;
                 }
-                self.phase = SessionPhase::WaitingForWifiConfig;
             }
             ControlMessageId::RequestAppLaunch
             | ControlMessageId::StatusExternalAccessoryProtocolSession => {
@@ -487,7 +537,6 @@ impl<S: Stream> CarplayInit<S> {
                                 .get_param::<String>(ParameterId::WIFI_CONFIG_MAC),
                             airplay,
                             pairing_id,
-                            accessory: self.accessory.clone(),
                         })
                 } else {
                     // Parameters 3 and 4 here aren't a BSSID.
@@ -499,7 +548,6 @@ impl<S: Stream> CarplayInit<S> {
                             bssid: None,
                             airplay: None,
                             pairing_id: None,
-                            accessory: self.accessory.clone(),
                         })
                 };
                 if let Some(creds) = creds {
@@ -558,7 +606,6 @@ impl<S: Stream> CarplayInit<S> {
                         bssid,
                         airplay: None,
                         pairing_id: None,
-                        accessory: self.accessory.clone(),
                     };
                     let _ = self.wifi_tx.send(creds).await;
                 }
@@ -655,5 +702,177 @@ mod tests {
     #[test]
     fn missing_certificate_falls_back_to_the_shorter_challenge() {
         assert_eq!(challenge_len_for_certificate(&[]), SHA1_CHALLENGE_LEN);
+    }
+
+    /// What an accessory that can't sign does once told it authenticated.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Unsigned {
+        Silent,
+        HangsUp,
+        SendsWifi,
+    }
+
+    /// Identifies, then answers challenges unsigned; returns their lengths.
+    async fn accessory_that_cannot_sign(
+        mut link: tokio::io::DuplexStream,
+        then: Unsigned,
+    ) -> Vec<usize> {
+        use iap2_proto::packet::{Frame, Packet};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        // SYN at seq 0xa8, control session id 1.
+        link.write_all(&unhex("ff5a001780a8000068017fffff07d003e81e0601000299"))
+            .await
+            .unwrap();
+        let mut seq = 0xa8;
+        let mut challenges = Vec::new();
+        let mut unread = Vec::new();
+        let mut chunk = [0u8; 1024];
+        while let Ok(n @ 1..) = link.read(&mut chunk).await {
+            unread.extend_from_slice(&chunk[..n]);
+            while let Ok((frame, len)) = Frame::read(&unread) {
+                unread.drain(..len);
+                let Frame::Iap2(packet) = frame else { continue };
+                let message = if packet.payload.is_empty() || packet.header.control.syn {
+                    None
+                } else {
+                    Some(ControlMessage::from_bytes((&packet.payload, 0)).unwrap().1)
+                };
+                let reply = match message.as_ref().map(|m| m.message_id) {
+                    Some(ControlMessageId::StartIdentification) => Some(ControlMessage::new(
+                        ControlMessageId::IdentificationInformation,
+                        vec![
+                            Parameter::new(ParameterId::ACCESSORY_NAME, &b"Bike\0"[..]),
+                            Parameter::new(ParameterId::FIRMWARE_VERSION, &b"02.00.00\0"[..]),
+                            Parameter::new(
+                                ParameterId::MESSAGES_RECEIVED_FROM_DEVICE,
+                                &[0x4e, 0x09, 0x43, 0x00][..],
+                            ),
+                        ],
+                    )),
+                    Some(ControlMessageId::RequestAuthenticationCertificate) => {
+                        Some(ControlMessage::new(
+                            ControlMessageId::AuthenticationCertificate,
+                            vec![Parameter::new(
+                                ParameterId::AUTH_DATA,
+                                &unhex(ECC_CERTIFICATE_PREFIX)[..],
+                            )],
+                        ))
+                    }
+                    Some(ControlMessageId::RequestAuthenticationChallengeResponse) => {
+                        let challenge = message
+                            .unwrap()
+                            .parameters
+                            .get_param::<Vec<u8>>(ParameterId::AUTH_DATA)
+                            .unwrap();
+                        challenges.push(challenge.len());
+                        Some(ControlMessage::new(
+                            ControlMessageId::AuthenticationResponse,
+                            vec![],
+                        ))
+                    }
+                    Some(ControlMessageId::CarPlayAvailability) => match then {
+                        Unsigned::Silent => None,
+                        Unsigned::HangsUp => return challenges,
+                        Unsigned::SendsWifi => Some(ControlMessage::new(
+                            ControlMessageId::CarPlayStartSession,
+                            vec![Parameter::new(
+                                ParameterId::WIFI_CONFIG_GROUP,
+                                vec![Parameter::new(ParameterId::WIFI_CONFIG_SSID, "Bike")],
+                            )],
+                        )),
+                    },
+                    _ => None,
+                };
+                let (session, payload) = match reply {
+                    Some(reply) => {
+                        seq += 1;
+                        (1, reply.to_bytes().unwrap())
+                    }
+                    None if packet.header.control.syn => (0, vec![]),
+                    None => continue,
+                };
+                let packet =
+                    Packet::new(ControlByte::with_ack(), seq, packet.header.seq, session, payload);
+                link.write_all(&Frame::Iap2(packet).to_bytes().unwrap())
+                    .await
+                    .unwrap();
+            }
+        }
+        challenges
+    }
+
+    struct UnsignedRun {
+        /// None while still running, past the unsigned wait.
+        result: Option<Result<(), Iap2Error>>,
+        accessory: Accessory,
+        wifi: Option<WifiCredentials>,
+        challenges: Vec<usize>,
+    }
+
+    async fn run_unsigned(then: Unsigned) -> UnsignedRun {
+        let (ours, theirs) = tokio::io::duplex(8192);
+        let accessory = tokio::spawn(accessory_that_cannot_sign(theirs, then));
+        let (accessory_tx, mut accessory_rx) = mpsc::channel(1);
+        let (wifi_tx, mut wifi_rx) = mpsc::channel(1);
+        let limit = UNSIGNED_WIFI_CONFIG_WAIT + Duration::from_secs(5);
+        let result = tokio::time::timeout(limit, async {
+            let (ready_tx, _ready_rx) = oneshot::channel();
+            let identity = DeviceIdentity {
+                name: "phone".into(),
+                bluetooth_address: "00:11:22:33:44:55".into(),
+            };
+            let iap2 = Iap2::start(ours).await.unwrap();
+            CarplayInit::new(
+                iap2,
+                accessory_tx,
+                wifi_tx,
+                ready_tx,
+                identity,
+                CancellationToken::new(),
+            )
+            .run()
+            .await
+        })
+        .await
+        .ok();
+        UnsignedRun {
+            result,
+            accessory: accessory_rx.recv().await.expect("it identified itself"),
+            wifi: wifi_rx.recv().await,
+            challenges: accessory.await.unwrap(),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unsigned_accessory_that_stays_silent_fails_authentication() {
+        let run = run_unsigned(Unsigned::Silent).await;
+        assert_eq!(run.accessory.name, "Bike");
+        assert_eq!(run.accessory.firmware.as_deref(), Some("02.00.00"));
+        assert_eq!(run.accessory.hardware, None);
+        assert_eq!(run.challenges, [SHA256_CHALLENGE_LEN, SHA1_CHALLENGE_LEN]);
+        assert!(run.wifi.is_none());
+        assert!(
+            matches!(run.result, Some(Err(Iap2Error::AuthenticationFailed))),
+            "{:?}",
+            run.result
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unsigned_accessory_that_hangs_up_fails_authentication() {
+        let run = run_unsigned(Unsigned::HangsUp).await;
+        assert!(
+            matches!(run.result, Some(Err(Iap2Error::AuthenticationFailed))),
+            "{:?}",
+            run.result
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unsigned_accessory_that_sends_its_wifi_carries_on() {
+        let run = run_unsigned(Unsigned::SendsWifi).await;
+        assert_eq!(run.wifi.expect("credentials").ssid, "Bike");
+        assert!(run.result.is_none(), "{:?}", run.result);
     }
 }

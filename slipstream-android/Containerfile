@@ -34,3 +34,5 @@ RUN curl -fsSL https://sh.rustup.rs | CARGO_HOME=/opt/cargo sh -s -- -y --profil
     && mv /opt/cargo/bin/cargo-ndk /usr/local/bin/ \
     && chmod -R a+rX /opt/rustup /opt/cargo
 ENV PATH=/opt/cargo/bin:$PATH
+
+RUN rustup target add x86_64-linux-android && chmod -R a+rX /opt/rustup

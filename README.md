@@ -24,7 +24,7 @@ for a while, so it hasn't been updated recently.
 
 ## Features
 
-- **Slipstream mode:** the head unit becomes a second Android screen, separate from your phone's,
+- **Slipstream mode:** the device becomes a second Android screen, separate from your phone's,
   so you can run any app on it. It comes with a launcher made for the dash, with large app icons,
   what's playing, the weather, and a status bar showing signal, battery and temperature.
 - **Touchscreen and d-pad support:** you can choose what each button does.
@@ -88,7 +88,7 @@ dissector I wrote along the way.
 
 Licensed under either [Apache License 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.
 The exception is Slipstream's Android Auto receiver (`slipstream-android/app/aa-proto` and
-`slipstream-android/app/src-generic/io/github/cfraz89/slipstream/aa`). It's adapted from
+`slipstream-android/app/src/io/github/cfraz89/slipstream/aa`). It's adapted from
 [OpenCfMoto](https://github.com/zanderp/open-cfmoto) and
 [headunit-revived](https://github.com/andreknieriem/headunit-revived), and licensed under the
 [GNU AGPL v3](https://www.gnu.org/licenses/agpl-3.0.html). Because the Slipstream APK includes it,

@@ -1,4 +1,4 @@
-//! The config portal for picking a head unit and an uplink network. Plain forms, since it's often
+//! The config portal for picking a device and an uplink network. Plain forms, since it's often
 //! opened in iOS's captive-portal sheet.
 
 mod pages;
@@ -196,9 +196,9 @@ mod tests {
 
         let (status, html) = get(&router, "/").await;
         assert_eq!(status, 200);
-        assert!(html.contains("href=\"/unit\""), "{html}");
+        assert!(html.contains("href=\"/device\""), "{html}");
         assert!(html.contains("href=\"/wifi\""), "{html}");
-        assert!(html.contains("Head unit"), "{html}");
+        assert!(html.contains("<h2>Device</h2>"), "{html}");
 
         std::fs::remove_dir_all(&state_dir).ok();
     }

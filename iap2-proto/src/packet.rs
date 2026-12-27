@@ -148,7 +148,7 @@ impl Checksumable for Vec<u8> {
 mod tests {
     use super::*;
 
-    /// A real unit's bare ack.
+    /// A real accessory's bare ack.
     #[test]
     fn empty_packet_is_nine_bytes() {
         let packet = Packet::new(ControlByte::with_ack(), 0xe7, 0xa6, 0x00, Vec::new());
@@ -160,7 +160,7 @@ mod tests {
         );
     }
 
-    /// Bytes a unit accepted.
+    /// Bytes an accessory accepted.
     #[test]
     fn payload_packet_length_covers_its_checksum() {
         let packet = Packet::new(

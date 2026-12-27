@@ -6,14 +6,15 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.cfraz89.slipstream.shared
 import kotlin.math.roundToInt
 
 /** Supplied by the app: bars home floats over its edges on one display; main thread. */
 object HomeBars {
     /**
      * A bar in a window of its own over home and its apps, blurring what's under it; [rect] and
-     * [corner] in px. While [flattened], it fills [flat] instead, square; [opaque] while that is.
-     * While [collapsed], it shrinks to [grip], opaque. Touches pass through one not [touchable].
+     * [corner] in px. While [flattened], it fills [flat] instead, square and opaque. While
+     * [collapsed], it shrinks to [grip], opaque. Touches pass through one not [touchable].
      */
     class Panel(
         val rect: Rect,
@@ -21,12 +22,11 @@ object HomeBars {
         val tint: Int,
         val flat: Rect? = null,
         val flattened: State<Boolean> = mutableStateOf(false),
-        val opaque: State<Boolean> = flattened,
         val hidden: State<Boolean> = mutableStateOf(false),
         val grip: Rect? = null,
         val collapsed: State<Boolean> = mutableStateOf(false),
         val touchable: Boolean = true,
-        val content: @Composable () -> Unit,
+        val content: @Composable (showGrip: Boolean) -> Unit,
     )
 
     /** What the d-pad has on home. */
@@ -51,8 +51,17 @@ object HomeBars {
     /** [held]: keys whose press home took, so their releases are home's too. */
     data class FocusState(val focus: Focus? = null, val beforeNavbar: Focus? = null, val held: Set<Enum<*>> = emptySet())
 
+    enum class PaneLook { NONE, HIGHLIGHTED, ENTERED, DIMMED }
+
+    fun paneLook(focus: Focus?, index: Int, covered: Boolean) = when {
+        covered || focus !is Focus.Pane -> PaneLook.NONE
+        focus.index == index -> if (focus.entered) PaneLook.ENTERED else PaneLook.HIGHLIGHTED
+        focus.entered -> PaneLook.DIMMED
+        else -> PaneLook.NONE
+    }
+
     /** Written by the d-pad's thread. */
-    var focusState by mutableStateOf(FocusState())
+    var focusState by shared { mutableStateOf(FocusState()) }
 
     val focus get() = focusState.focus
 
@@ -82,10 +91,10 @@ object HomeBars {
         val view: Rect = Rect(),
     )
 
-    var current by mutableStateOf<Bars?>(null)
+    var current by shared { mutableStateOf<Bars?>(null) }
 
     /** Home's app drawer shows. */
-    var drawerOpen by mutableStateOf(false)
+    var drawerOpen by shared { mutableStateOf(false) }
 
     /** Set by home while it shows [current]: opens or closes its app drawer, from any thread. */
     @Volatile var toggleDrawer: (() -> Unit)? = null

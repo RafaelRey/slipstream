@@ -1,4 +1,4 @@
-// Material 3 widgets, theme and glyphs, for both apps' settings screens.
+// Material 3 widgets, theme and glyphs, for the settings screens.
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.compose)

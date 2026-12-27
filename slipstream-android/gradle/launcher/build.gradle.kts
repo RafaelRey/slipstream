@@ -1,4 +1,4 @@
-// The home screen Slipstream gives the head unit's display, from carjack-yocto's launcher.
+// The home screen Slipstream gives the device's display, from carjack-yocto's launcher.
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.compose)

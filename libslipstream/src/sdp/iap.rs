@@ -5,8 +5,8 @@ use btuuid::service_class::SERIAL_PORT;
 use crate::sdp::types::{attribute, SdpRecord, FULLY_AVAILABLE, SERIAL_PORT_VERSION_1_2};
 use crate::sdp::types::{SdpAttributeId::*, ENCODING_UTF8, LANGUAGE_EN};
 
-/// Matches an iPhone's record. Hand-built because units probe for the Serial Port profile
-/// descriptor, which BlueZ's generated record lacks.
+/// Matches an iPhone's record. Hand-built because accessories probe for the Serial Port
+/// profile descriptor, which BlueZ's generated record lacks.
 pub fn iap_service_record(iap_channel: u8) -> SdpRecord {
     SdpRecord {
         attribute: vec![

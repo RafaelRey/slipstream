@@ -9,8 +9,8 @@ use uuid::Uuid;
 /// Waits for the accessory's `ctrl-int/1/connect` invite and returns its AirPlay address and
 /// HomeKit pairing id from its `_airplay._tcp` record.
 ///
-/// Units that name their receiver over iAP2 do no Bonjour, so keep `timeout` short when there's an
-/// address to fall back on.
+/// Accessories that name their receiver over iAP2 do no Bonjour, so keep `timeout` short when
+/// there's an address to fall back on.
 pub async fn wait_for_carplay_ctrl_probe(
     iface: &str,
     bonjour_id: &str,

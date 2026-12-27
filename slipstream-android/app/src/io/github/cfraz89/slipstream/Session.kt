@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.content.Context
 import android.os.Handler
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.util.Log
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -49,12 +50,15 @@ class Session(
     private var layout: Navbar.Layout? = null
     private var stream: ScreenStream? = null
     @Volatile private var touch: Touch? = null
-    @Volatile private var headUnit: HeadUnit? = null
+    @Volatile private var identity: DeviceIdentity? = null
     /** Video started at some point. */
     @Volatile var streamed = false
         private set
     /** The core's reason it ended; null if it finished cleanly. */
     @Volatile var error: String? = null
+        private set
+    /** The device failed CarPlay authentication, which another try won't change. */
+    @Volatile var unauthenticated = false
         private set
     /** What went wrong, in the user's terms, where known. */
     @Volatile var failure: String? = null
@@ -94,27 +98,35 @@ class Session(
         Native.stopSession(handle)
     }
 
-    override fun identified(name: String?, model: String?, manufacturer: String?, vehicle: String?) {
+    override fun identified(
+        name: String, model: String?, manufacturer: String?, vehicle: String?, firmware: String?,
+        hardware: String?,
+    ) {
         val bluetoothName = try {
             socket.remoteDevice.name
         } catch (e: SecurityException) {
             null
         }
-        val unit = HeadUnit(bluetoothName, name, model, manufacturer, vehicle, socket.remoteDevice.address)
-        headUnit = unit
-        Mappings.identified(context, unit)
+        val device = DeviceIdentity(bluetoothName, name, model, manufacturer, vehicle, socket.remoteDevice.address)
+        identity = device
+        Mappings.identified(context, device)
         val address = socket.remoteDevice.address
         Devices.identified(
             context, address, bluetoothName ?: address, listOfNotNull(name, model, manufacturer, vehicle).joinToString(" "),
         )
-        Variant.reportContext(
-            "head_unit", mapOf("name" to name, "model" to model, "manufacturer" to manufacturer, "vehicle" to vehicle),
+        // Sentry's "device" is the phone.
+        Reports.context(
+            "connected_device",
+            mapOf(
+                "name" to name, "model" to model, "manufacturer" to manufacturer, "vehicle" to vehicle,
+                "firmware" to firmware, "hardware" to hardware,
+            ),
         )
     }
 
     /** After a mid-session profile switch. */
     fun profileChanged() {
-        headUnit?.let { Mappings.identified(context, it) }
+        identity?.let { Mappings.identified(context, it) }
         layoutChanged()
     }
 
@@ -125,7 +137,7 @@ class Session(
                 override fun joined(iface: String, mac: String) {
                     status("Starting the stream")
                     Native.wifiJoined(handle, iface, mac)
-                    Variant.accessoryWifiJoined(context)
+                    ServerStarter.startOverAccessoryWifi(context)
                 }
 
                 override fun failed(reason: String) {
@@ -143,19 +155,19 @@ class Session(
     ) {
         streamed = true
         Log.i(TAG, "Streaming at ${width}x$height, ${dpi.roundToInt()} dpi")
-        Variant.reportContext(
+        Reports.context(
             "display",
             mapOf(
                 "width" to width, "height" to height, "fps" to fps, "view_x" to viewX, "view_y" to viewY,
                 "view_width" to viewWidth, "view_height" to viewHeight, "hevc" to hevc, "dpi" to dpi,
             ),
         )
-        val unit = try {
+        val device = try {
             socket.remoteDevice.name
         } catch (e: SecurityException) {
             null
         } ?: socket.remoteDevice.address
-        status("Connected to $unit")
+        status("Connected to $device")
         streaming(true)
         val v = Video(width, height, fps, viewX, viewY, viewWidth, viewHeight, hevc, dpi)
         handler.post {
@@ -209,15 +221,16 @@ class Session(
 
     private fun touchFor(layout: Navbar.Layout): Touch {
         val d = layout.display
-        val display = Variant.touch(context, d.left, d.top, d.width(), d.height())
-        val bar = layout.bar.takeUnless { Variant.barsInDisplay(context) } ?: return display
-        val strip = Navbar.strip(context, bar)
-        // A pointer stays with whichever it went down on.
-        val onBar = BooleanArray(16)
+        val display = DeviceDisplay.touch(d.left, d.top, d.width(), d.height())
+        if (DeviceDisplay.barsInDisplay(context) || layout.bars.isEmpty()) return display
+        val strips = layout.bars.associate { it.kind to Navbar.strip(context, it) }
+        // A pointer stays with whichever it went down on, null for the display.
+        val on = arrayOfNulls<Navbar.Kind>(16)
         return Touch { action, pointer, x, y ->
-            val slot = Math.floorMod(pointer, onBar.size)
-            if (action == Touch.DOWN) onBar[slot] = strip.contains(x.toInt(), y.toInt())
-            if (onBar[slot]) stream?.touchBar(action, pointer, x, y) else display.touch(action, pointer, x, y)
+            val slot = Math.floorMod(pointer, on.size)
+            if (action == Touch.DOWN) on[slot] = strips.entries.firstOrNull { it.value.contains(x.toInt(), y.toInt()) }?.key
+            val bar = on[slot]
+            if (bar != null) stream?.touchBar(bar, action, pointer, x, y) == true else display.touch(action, pointer, x, y)
         }
     }
 
@@ -229,7 +242,7 @@ class Session(
             val l = barLayout(v)
             if (v == opened && l == layout) {
                 touch = touchFor(l)
-                stream?.redrawBar()
+                stream?.redrawBars()
                 stream?.reopen()
                 return@post
             }
@@ -244,14 +257,14 @@ class Session(
         handler.post { stream?.reshowBars() }
     }
 
-    fun navbarChanged() {
+    fun barsChanged() {
         handler.post {
             val raw = video ?: return@post
             val v = overridden(raw)
             val l = barLayout(v)
             if (v == opened && l == layout) {
                 touch = touchFor(l)
-                stream?.redrawBar()
+                stream?.redrawBars()
                 return@post
             }
             stream?.stop()
@@ -260,13 +273,12 @@ class Session(
         }
     }
 
-    /** Keeps the profile's preview still current from the head unit's screen. */
+    /** Keeps the profile's preview still current from the device's screen. */
     private val still = object : Runnable {
         override fun run() {
             val v = opened ?: return
-            val id = Profiles.currentId(context)
-            val panel = v.viewWidth to v.viewHeight
-            stream?.captureScreen(STILL_SCALE) { Variant.sessionStill(context, id, panel, it) }
+            val key = DisplayStills.key(context, Profiles.currentId(context), v.viewWidth to v.viewHeight)
+            stream?.captureScreen(STILL_SCALE) { DisplayStills.live(context, key, it) }
             handler.postDelayed(this, STILL_INTERVAL_MS)
         }
     }
@@ -276,11 +288,17 @@ class Session(
     }
 
     override fun touch(action: Int, pointer: Int, x: Float, y: Float) {
-        touch?.touch(action, pointer, x, y)
+        val from = SystemClock.uptimeMillis()
+        val delivered = touch?.touch(action, pointer, x, y) == true
+        stream?.stats?.touch(action, delivered, from, SystemClock.uptimeMillis())
     }
 
     override fun key(code: Int, down: Boolean) {
-        Variant.switchgear(context, code, down)
+        DeviceDisplay.switchgear(context, code, down)
+    }
+
+    override fun authenticationFailed() {
+        unauthenticated = true
     }
 
     override fun ended(error: String?) {

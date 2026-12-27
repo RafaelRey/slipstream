@@ -85,7 +85,7 @@ name = "screenshot"
 path = "../.claude/skills/run-slipstream/screenshot.rs"
 
 # Injects a synthetic edge swipe into the compositor and reports whether the client reacted -
-# the bottom-row gesture test that needs no head unit. Beside the skill, like `screenshot`.
+# the bottom-row gesture test that needs no device. Beside the skill, like `screenshot`.
 [[example]]
 name = "touchtest"
 path = "../.claude/skills/run-slipstream/touchtest.rs"
@@ -101,7 +101,7 @@ depends = "$auto, dnsmasq-base, nftables"
 section = "utility"
 priority = "optional"
 extended-description = """\
-Bridges an iPhone's CarPlay session over Bluetooth/WiFi to an in-car head unit: runs the CarPlay \
+Bridges an iPhone's CarPlay session over Bluetooth/WiFi to a CarPlay device: runs the CarPlay \
 UI in its own compositor and streams the encoded screen to the accessory over AirPlay."""
 assets = [
     ["target/release/slipstream", "usr/bin/", "755"],

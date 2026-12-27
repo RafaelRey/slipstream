@@ -104,7 +104,7 @@ async fn first_keyframe_arrives_before_the_accessory_gives_up() -> Result<()> {
         ("cache miss, real resize", (1280, 720), (800, 480), 30),
         ("accessory reported no fps", (1280, 720), (800, 480), 0),
         // An untidy width can get a different modifier.
-        ("head unit geometry", (1280, 720), (1080, 600), 30),
+        ("1000MT-X geometry", (1280, 720), (1080, 600), 30),
     ];
 
     let mut failures = Vec::new();
@@ -117,7 +117,7 @@ async fn first_keyframe_arrives_before_the_accessory_gives_up() -> Result<()> {
                     "  TIMING: backend={backend} first access unit at {first_frame:?}, first \
                      keyframe at {first_keyframe:?} ({frames} frames)"
                 );
-                // Units allow about two seconds.
+                // Devices allow about two seconds.
                 if first_keyframe >= Duration::from_millis(1500) {
                     failures.push(format!("{name}: first keyframe took {first_keyframe:?}"));
                 }

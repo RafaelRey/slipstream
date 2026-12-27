@@ -23,13 +23,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import io.github.cfraz89.slipstream.ui.R
 
-/** Picks an app: by default, the one to open on connect. */
+/** Picks an app, or one of the caller's widgets. */
 class AppPickerActivity : ComponentActivity(), ProfileEditor {
     override val editingProfile: String? get() = intent.getStringExtra(Profiles.EXTRA_PROFILE)
 
     companion object {
         const val EXTRA_PACKAGE = "package"
-        /** The package shown as chosen, when not the on-connect app. */
+        /** The package shown as chosen, if any. */
         const val EXTRA_CURRENT = "current"
         const val EXTRA_TITLE = "title"
         /** Choices listed ahead of the apps, returned as [EXTRA_PACKAGE]; with [EXTRA_WIDGET_LABELS] and [EXTRA_WIDGET_ICONS]. */
@@ -51,7 +51,7 @@ class AppPickerActivity : ComponentActivity(), ProfileEditor {
             val found = Loadable.of(::load)
             runOnUiThread { if (!isDestroyed) apps = found }
         }, "slipstream-apps").start()
-        val current = if (intent.hasExtra(EXTRA_CURRENT)) intent.getStringExtra(EXTRA_CURRENT) else Choices.current(this).split("/")[0]
+        val current = intent.getStringExtra(EXTRA_CURRENT)
         val widgets = intent.getStringArrayExtra(EXTRA_WIDGETS).orEmpty()
         val widgetLabels = intent.getStringArrayExtra(EXTRA_WIDGET_LABELS).orEmpty()
         val widgetIcons = intent.getIntArrayExtra(EXTRA_WIDGET_ICONS) ?: IntArray(0)
@@ -62,7 +62,7 @@ class AppPickerActivity : ComponentActivity(), ProfileEditor {
                 Page({ TopBar(title, onBack = { finish() }) }) {
                     if (widgets.isNotEmpty()) {
                         Heading("Widgets")
-                        SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
+                        SegmentedList {
                             widgets.forEachIndexed { i, value ->
                                 Choice(value, widgetLabels[i], value == current) { GlyphBadge(widgetIcons[i]) }
                             }
@@ -72,7 +72,7 @@ class AppPickerActivity : ComponentActivity(), ProfileEditor {
                     val favoured = list?.let { all -> favourites.mapNotNull { pkg -> all.firstOrNull { it.pkg == pkg } } }.orEmpty()
                     if (favoured.isNotEmpty()) {
                         Heading("Favourites")
-                        SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
+                        SegmentedList {
                             favoured.forEach { app ->
                                 Choice(app.pkg, app.label, app.pkg == current) { PictureBadge(app.icon) }
                             }
@@ -80,7 +80,7 @@ class AppPickerActivity : ComponentActivity(), ProfileEditor {
                     }
                     if (widgets.isNotEmpty() || favoured.isNotEmpty()) Heading("Apps") else Spacer(Modifier.height(12.dp))
                     Loaded(apps, Modifier.fillMaxWidth().padding(vertical = 32.dp)) { all ->
-                        SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
+                        SegmentedList {
                             all.forEach { app ->
                                 Choice(app.pkg, app.label, app.pkg == current) { PictureBadge(app.icon) }
                             }
@@ -110,7 +110,8 @@ class AppPickerActivity : ComponentActivity(), ProfileEditor {
             } else {
                 null
             },
-            colors = ListItemDefaults.onCard(),
+            shapes = ListItemDefaults.segmentShapes(choice = true),
+            colors = ListItemDefaults.segmentColors(choice = true),
         ) { Text(label) }
     }
 

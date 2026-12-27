@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AccessorySettings {
-    /// Some units disconnect over 802.11ax.
+    /// Some accessories disconnect over 802.11ax.
     pub disable_he: bool,
 }
 

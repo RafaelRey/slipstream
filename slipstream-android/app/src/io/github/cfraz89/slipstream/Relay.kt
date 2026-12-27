@@ -35,6 +35,8 @@ class Relay(
     /** The bars, updated through [overlay] by index. */
     private val overlays: List<Overlay>,
     fps: Int,
+    /** For each frame the display draws. On the relay's thread. */
+    private val onFrame: () -> Unit = {},
 ) {
     /** [image] is drawn at [rect], the same size. */
     class Overlay(val rect: Rect, val image: Bitmap)
@@ -92,7 +94,6 @@ void main() { gl_FragColor = texture2D(cue, uv) * alpha; }
         const val CUE_MS = 450L
         const val CUE_FRAME_MS = 33L
         const val IDLE_REDRAW_MS = 500L
-        const val CAPTURE_WIDTH = 480
 
         fun link(vertex: String, fragment: String): Int {
             val program = GLES20.glCreateProgram()
@@ -133,7 +134,6 @@ void main() { gl_FragColor = texture2D(cue, uv) * alpha; }
     private var haveFrame = false
     private var lastDrawMs = 0L
     private var lastTimestampNs = 0L
-    private var pendingCapture: ((Bitmap) -> Unit)? = null
     private var pendingScreen: ((Bitmap) -> Unit)? = null
     private var barProgram = 0
     private var cueProgram = 0
@@ -306,10 +306,11 @@ void main() { gl_FragColor = texture2D(cue, uv) * alpha; }
         t.updateTexImage()
         t.getTransformMatrix(matrix)
         haveFrame = true
+        onFrame()
         render(t.timestamp)
     }
 
-    /** The encoder only repeats a few frames, and units go black without frames. */
+    /** The encoder only repeats a few frames, and devices go black without frames. */
     private val idleRedraw = object : Runnable {
         override fun run() {
             if (texture == null) return
@@ -328,15 +329,6 @@ void main() { gl_FragColor = texture2D(cue, uv) * alpha; }
         }
     }
 
-    /** The next frame, scaled to [CAPTURE_WIDTH]. */
-    fun capture(sink: (Bitmap) -> Unit) {
-        handler.post {
-            if (texture == null || !haveFrame) return@post
-            pendingCapture = sink
-            render(System.nanoTime())
-        }
-    }
-
     /** The next frame with the bar, before any cue, scaled by [scale]. */
     fun captureScreen(scale: Float, sink: (Bitmap) -> Unit) {
         handler.post {
@@ -350,7 +342,7 @@ void main() { gl_FragColor = texture2D(cue, uv) * alpha; }
     private var screenScale = 1f
 
     /** Flipped: GL rows run bottom to top. */
-    private fun readView(scale: Float, area: Rect = display): Bitmap {
+    private fun readView(scale: Float, area: Rect): Bitmap {
         val w = area.width()
         val h = area.height()
         val pixels = ByteBuffer.allocateDirect(w * h * 4)
@@ -423,10 +415,6 @@ void main() { gl_FragColor = texture2D(cue, uv) * alpha; }
                 GLES20.glDisable(GLES20.GL_BLEND)
                 GLES20.glViewport(viewX, height - viewY - viewHeight, viewWidth, viewHeight)
             }
-        }
-        pendingCapture?.let {
-            it(readView(CAPTURE_WIDTH.toFloat() / viewWidth))
-            pendingCapture = null
         }
         EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, timestampNs)
         EGL14.eglSwapBuffers(eglDisplay, eglSurface)

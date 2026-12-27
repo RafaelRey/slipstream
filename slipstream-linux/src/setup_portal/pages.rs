@@ -58,7 +58,7 @@ async fn shell(slot: Slot<'_>) -> Result<impl View> {
                 <h1>"slipstream setup"</h1>
                 <nav>
                     <a href="/">"Status"</a>
-                    <a href="/unit">"Head unit"</a>
+                    <a href="/device">"Device"</a>
                     <a href="/wifi">"WiFi"</a>
                     <a href="/password">"Password"</a>
                 </nav>
@@ -76,15 +76,15 @@ async fn index() -> Result<impl View> {
         .unwrap_or_default();
 
     Ok(view! {
-        <h2>"Head unit"</h2>
+        <h2>"Device"</h2>
         if configured.is_empty() {
             <p>"Not set. slipstream has nothing to connect to."</p>
         } else if configured == "auto" {
-            <p>"Set to " <strong>"auto"</strong> " - whichever CarPlay unit is in range."</p>
+            <p>"Set to " <strong>"auto"</strong> " - whichever CarPlay device is in range."</p>
         } else {
             <p>"Set to " <strong>(configured)</strong> "."</p>
         }
-        <p><a href="/unit">"Change the head unit"</a></p>
+        <p><a href="/device">"Change the device"</a></p>
 
         <h2>"WiFi"</h2>
         <p class="muted">
@@ -96,23 +96,23 @@ async fn index() -> Result<impl View> {
 }
 
 #[derive(Deserialize)]
-struct UnitChoice {
+struct DeviceChoice {
     device: String,
 }
 
 /// Streamed, so the page shows while the scan runs, without client script.
-#[page("/unit")]
-async fn unit(cx: &Cx) -> Result<impl View> {
+#[page("/device")]
+async fn device(cx: &Cx) -> Result<impl View> {
     let state: &Arc<PortalState> = app_context(cx);
     let adapter = state.adapter.clone();
 
     Ok(view! {
-        <h2>"Head unit"</h2>
+        <h2>"Device"</h2>
         (live! {
-            emit! { <p class="scanning">"Scanning for head units..."</p> }?;
+            emit! { <p class="scanning">"Scanning for devices..."</p> }?;
 
-            let units = scan::head_units(&adapter).await.unwrap_or_else(|e| {
-                tracing::warn!(?e, "Head unit scan failed");
+            let devices = scan::carplay_devices(&adapter).await.unwrap_or_else(|e| {
+                tracing::warn!(?e, "Device scan failed");
                 Vec::new()
             });
             let current = StoredSettings::load()
@@ -121,25 +121,25 @@ async fn unit(cx: &Cx) -> Result<impl View> {
                 .unwrap_or_default();
 
             emit! {
-                <form method="post" action="/unit">
+                <form method="post" action="/device">
                     <label>
                         <input type="radio" name="device" value="auto" checked=(current == "auto" || current.is_empty())>
                         <strong>" Automatic"</strong>
                         <div class="muted">
-                            "Connect to whichever CarPlay unit is in range. Picks the strongest, so it \
+                            "Connect to whichever CarPlay device is in range. Picks the strongest, so it \
                              takes the one in this car."
                         </div>
                     </label>
-                    for found in &units {
+                    for found in &devices {
                         <label>
                             <input type="radio" name="device" value=(&found.address) checked=(current == found.address)>
                             " " (&found.name)
                             <div class="muted">(&found.address) " - signal " (found.rssi) " dBm"</div>
                         </label>
                     }
-                    if units.is_empty() {
+                    if devices.is_empty() {
                         <p class="muted">
-                            "No CarPlay head units answered. Automatic will keep looking every time \
+                            "No CarPlay devices answered. Automatic will keep looking every time \
                              slipstream starts a session, so it is the safe choice here."
                         </p>
                     }
@@ -150,13 +150,13 @@ async fn unit(cx: &Cx) -> Result<impl View> {
     })
 }
 
-#[page(POST "/unit")]
-async fn save_unit(Form(choice): Form<UnitChoice>) -> Result<impl View> {
+#[page(POST "/device")]
+async fn save_device(Form(choice): Form<DeviceChoice>) -> Result<impl View> {
     let saved = Target::parse(&choice.device);
     let message = match &saved {
         None => String::from("Nothing selected."),
         Some(target) => match StoredSettings::set_bluetooth_device(&target.to_string()) {
-            Ok(()) => format!("Head unit set to {target}."),
+            Ok(()) => format!("Device set to {target}."),
             Err(e) => format!("Could not save: {e}"),
         },
     };

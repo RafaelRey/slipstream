@@ -21,9 +21,9 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * Joins the accessory's AP and binds this process to it. With shell access it becomes the primary
- * network, keeping the radio on one channel; other traffic stays on mobile data. Otherwise it's a
- * local-only second network.
+ * Joins the accessory's AP and binds this process to it. Where the shell may switch networks it
+ * becomes the primary network, keeping the radio on one channel; other traffic stays on mobile
+ * data. Otherwise it's a local-only second network, which Android asks the user to approve.
  */
 class AccessoryWifi(context: Context, private val handler: Handler) {
     interface Result {
@@ -46,7 +46,7 @@ class AccessoryWifi(context: Context, private val handler: Handler) {
 
         /** A crashed session may have left network switching locked. */
         fun reset() {
-            SHELL.execute { Variant.leavePrimary(null) }
+            SHELL.execute { Shell.leavePrimary(null) }
         }
 
         /** The accessory's AirPlay may be on IPv4 or IPv6 link-local. */
@@ -54,26 +54,31 @@ class AccessoryWifi(context: Context, private val handler: Handler) {
             it.address is Inet4Address || it.address.isLinkLocalAddress
         }
 
-        /** Randomised per network. */
-        private fun mac(iface: String, info: WifiInfo?): String {
-            try {
-                val mac = File("/sys/class/net/$iface/address").readText(Charsets.US_ASCII).trim()
-                if (mac.isNotEmpty()) return mac.uppercase()
-            } catch (ignored: IOException) {
-            } catch (ignored: SecurityException) {
-            }
-            val reported = info?.macAddress
-            if (reported != null && reported != HIDDEN_MAC) return reported.uppercase()
-            try {
-                val hw = NetworkInterface.getByName(iface)?.hardwareAddress
-                if (hw != null && hw.size == 6) {
-                    return hw.joinToString(":") { "%02X".format(it) }
-                }
-            } catch (ignored: SocketException) {
-            }
-            Variant.interfaceMac(iface)?.let { return it.uppercase() }
-            Log.w(TAG, "No MAC address for $iface")
-            return HIDDEN_MAC
+        /** Randomised per network. The WiFi service only answers the shell for the phone's main one. */
+        private fun mac(iface: String, info: WifiInfo?, ssid: String?, primary: Boolean): String {
+            val lookup = MacLookup.through(
+                "sysfs" to { sysfsMac(iface) },
+                "app" to { info?.macAddress },
+                "interface" to { hardwareMac(iface) },
+                "service" to { Shell.wifiMac(ssid.takeUnless { primary }) },
+                "dump" to { Shell.interfaceMac(iface) },
+            )
+            Reports.log("Phone's WiFi address, ${if (primary) "primary" else "second"} network: ${lookup.summary()}")
+            return lookup.real ?: HIDDEN_MAC
+        }
+
+        private fun sysfsMac(iface: String): String? = try {
+            File("/sys/class/net/$iface/address").readText(Charsets.US_ASCII).trim()
+        } catch (ignored: IOException) {
+            null
+        } catch (ignored: SecurityException) {
+            null
+        }
+
+        private fun hardwareMac(iface: String): String? = try {
+            NetworkInterface.getByName(iface)?.hardwareAddress?.joinToString(":") { "%02X".format(it) }
+        } catch (ignored: SocketException) {
+            null
         }
     }
 
@@ -83,32 +88,36 @@ class AccessoryWifi(context: Context, private val handler: Handler) {
     private var locks = emptyList<WifiManager.WifiLock>()
     private var callback: ConnectivityManager.NetworkCallback? = null
     private var pending: Result? = null
+    private var joining: String? = null
     private var primarySsid: String? = null
 
     /** [result] is called once, on the handler. */
     fun join(ssid: String, passphrase: String?, bssid: String?, result: Result) {
         leave()
         pending = result
+        joining = ssid
         @Suppress("DEPRECATION")
         if (!wifi.isWifiEnabled) wifi.isWifiEnabled = true
         SHELL.execute {
-            val primary = Variant.joinPrimary(ssid, passphrase)
+            val primary = Shell.joinPrimary(ssid, passphrase)
             handler.post {
                 if (pending !== result) {
-                    if (primary == true) SHELL.execute { Variant.leavePrimary(ssid) }
-                } else if (primary == false) {
-                    answer(null, "the accessory's WiFi did not come up")
-                } else if (primary == true) {
-                    primarySsid = ssid
-                    Log.i(TAG, "Switched the phone's WiFi over to $ssid")
-                    request(
-                        NetworkRequest.Builder()
-                            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                            .build(),
-                    )
-                } else {
-                    joinLocalOnly(ssid, passphrase, bssid)
+                    if (primary == PrimaryJoin.JOINED) SHELL.execute { Shell.leavePrimary(ssid) }
+                    return@post
+                }
+                when (primary) {
+                    PrimaryJoin.JOINED -> {
+                        primarySsid = ssid
+                        Log.i(TAG, "Switched the phone's WiFi over to $ssid")
+                        request(
+                            NetworkRequest.Builder()
+                                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                                .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                                .build(),
+                        )
+                    }
+                    PrimaryJoin.TIMED_OUT -> answer(null, "the accessory's WiFi did not come up")
+                    PrimaryJoin.UNAVAILABLE -> joinLocalOnly(ssid, passphrase, bssid)
                 }
             }
         }
@@ -174,7 +183,7 @@ class AccessoryWifi(context: Context, private val handler: Handler) {
         locks = listOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF).map { mode ->
             wifi.createWifiLock(mode, "slipstream").apply { setReferenceCounted(false); acquire() }
         }
-        answer(iface, mac(iface, caps.transportInfo as? WifiInfo))
+        answer(iface, mac(iface, caps.transportInfo as? WifiInfo, joining, primarySsid != null))
     }
 
     private fun answer(iface: String?, detail: String) {
@@ -201,7 +210,7 @@ class AccessoryWifi(context: Context, private val handler: Handler) {
         callback = null
         primarySsid?.let { ssid ->
             primarySsid = null
-            SHELL.execute { Variant.leavePrimary(ssid) }
+            SHELL.execute { Shell.leavePrimary(ssid) }
         }
     }
 }

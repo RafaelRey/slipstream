@@ -258,7 +258,7 @@ pub async fn run_video_stream(
         dpi: _,
     } = conn;
 
-    // Before the screen stream, or the unit tears the session down when video arrives.
+    // Before the screen stream, or the accessory tears the session down when video arrives.
     let mut modes = ResourceController::from_change_modes(&tx.info_cached().modes);
     take_screen(&mut modes);
     tx.assert_modes(modes.serialize_to_state()).await?;
@@ -285,7 +285,7 @@ pub async fn run_video_stream(
 
     let latency = Duration::from_millis(100);
 
-    // Units give up if SETUP doesn't follow promptly.
+    // Accessories give up if SETUP doesn't follow promptly.
     let mut screen_guard = tx.setup_screen(latency).await?;
 
     let first_frame = wait_for_first_keyframe(&mut video_rx, &keyframe_tx).await?;
@@ -305,7 +305,7 @@ pub async fn run_video_stream(
     const MAX_QUEUED_FRAMES: usize = 3;
 
     // Evenly spaced PTS for smooth playback (`respect_timestamps`), re-anchored when it drifts
-    // into the past, which units reject, or too far ahead.
+    // into the past, which accessories reject, or too far ahead.
     let fps = if max_fps == 0 { 30 } else { max_fps };
     let frame_dur = Duration::from_nanos(1_000_000_000 / fps as u64);
     const AHEAD_LIMIT: Duration = Duration::from_millis(200);
@@ -409,7 +409,7 @@ pub async fn run_video_stream(
 
 const FIRST_KEYFRAME_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// RECORD starts the unit's watchdog, so it waits for this.
+/// RECORD starts the accessory's watchdog, so it waits for this.
 async fn wait_for_first_keyframe(
     video_rx: &mut mpsc::Receiver<EncodedFrame>,
     keyframe_tx: &mpsc::Sender<()>,
@@ -566,10 +566,10 @@ async fn handle_accessory_commands(
                 continue;
             }
             Command::RequestSiri(siri) => {
-                // Some units send only prewarm and up, so prewarm counts as the press.
+                // Some accessories send only prewarm and up, so prewarm counts as the press.
                 let down = !matches!(siri.siri_action, SiriAction::ButtonUp);
                 tracing::info!(action = ?siri.siri_action, "Accessory voice button");
-                // From the unit's own screen: a press brings CarPlay back, holding also opens the assistant.
+                // From the accessory's UI: a press brings CarPlay back, holding also opens the assistant.
                 if modes.screen.entity() != EntityEnum::Controller {
                     cmd.respond_ok();
                     take_screen(&mut modes);

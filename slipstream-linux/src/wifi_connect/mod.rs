@@ -73,8 +73,8 @@ where
         .await
 }
 
-/// Stable per machine but locally administered: units ignore a WiFi MAC that nearly matches our
-/// Bluetooth address, as the hardware one often does. `SLIPSTREAM_WIFI_MAC` overrides it.
+/// Stable per machine but locally administered: devices ignore a WiFi MAC that nearly matches
+/// our Bluetooth address, as the hardware one often does. `SLIPSTREAM_WIFI_MAC` overrides it.
 fn announced_wifi_mac(permanent: &str) -> String {
     if let Ok(mac) = std::env::var("SLIPSTREAM_WIFI_MAC") {
         tracing::warn!(%mac, "Announcing an overridden WiFi MAC");

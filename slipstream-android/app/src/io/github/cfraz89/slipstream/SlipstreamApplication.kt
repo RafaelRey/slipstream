@@ -11,7 +11,10 @@ class SlipstreamApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         Reports.apply(this)
-        Server.onConnected = { LogFiles.applySystem(this) }
+        Server.onConnected = {
+            LogFiles.applySystem(this)
+            BlockAndroidAutoSwitch.serverConnected(this)
+        }
         Wallpapers.phoneFramed = Shell::framedWallpaper
         AppRepository.bringOver = Shell::bringOver
         // The launcher isn't a ProfileEditor, so a preview passes its profile explicitly.

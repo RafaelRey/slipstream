@@ -7,7 +7,7 @@ import org.json.JSONObject
 /**
  * A device Slipstream has seen, with [name] as last seen and [label] as the user named it. [icon]
  * is the user's pick; [identity] is how it identified itself over iAP2. [screen] is its view's size as
- * last streamed to. [androidAuto] is null until seen or set.
+ * last streamed to. [androidAuto]: seen to take it.
  */
 data class KnownDevice(
     val address: String,
@@ -17,8 +17,7 @@ data class KnownDevice(
     val icon: DeviceIcon? = null,
     val identity: String? = null,
     val screen: Pair<Int, Int>? = null,
-    val androidAuto: Boolean? = null,
-    val suppressAndroidAuto: Boolean = true,
+    val androidAuto: Boolean = false,
 ) {
     val title: String get() = label ?: name
     val shownIcon: DeviceIcon get() = icon ?: DeviceIcon.guess(listOfNotNull(name, identity).joinToString(" "))
@@ -67,21 +66,14 @@ object Devices {
     }
 
     fun androidAuto(context: Context, address: String): Boolean =
-        read(context).any { it.address.equals(address, ignoreCase = true) && it.androidAuto == true }
+        read(context).any { it.address.equals(address, ignoreCase = true) && it.androidAuto }
 
-    /** Marks a listed device as taking Android Auto, unless the user has said otherwise. */
+    /** Marks a listed device as taking Android Auto. */
     fun sawAndroidAuto(context: Context, address: String, how: String) {
         val device = read(context).firstOrNull { it.address.equals(address, ignoreCase = true) } ?: return
-        if (device.androidAuto != null) return
+        if (device.androidAuto) return
         Log.i(TAG, "${device.name} supports Android Auto: $how")
         update(context, address) { it!!.copy(androidAuto = true) }
-    }
-
-    /** A device not yet listed may take Android Auto the moment it pairs. */
-    fun suppressesAndroidAuto(context: Context, address: String?): Boolean {
-        val device = address?.let { a -> read(context).firstOrNull { it.address.equals(a, ignoreCase = true) } }
-            ?: return true
-        return device.androidAuto == true && device.suppressAndroidAuto
     }
 
     fun streamed(context: Context, address: String, name: String, width: Int, height: Int) {
@@ -117,8 +109,7 @@ object Devices {
                     DeviceIcon.entries.firstOrNull { it.name == d.optString("icon") },
                     d.optString("identity").ifEmpty { null },
                     if (d.has("width") && d.has("height")) d.getInt("width") to d.getInt("height") else null,
-                    if (d.has("android_auto")) d.getBoolean("android_auto") else null,
-                    d.optBoolean("suppress_android_auto", true),
+                    d.optBoolean("android_auto"),
                 )
             }.toList()
         } catch (e: Exception) {
@@ -148,7 +139,7 @@ object Devices {
         for (d in devices) {
             val json = JSONObject().put("name", d.name).put("enabled", d.enabled).put("label", d.label)
                 .put("icon", d.icon?.name).put("identity", d.identity)
-                .put("android_auto", d.androidAuto).put("suppress_android_auto", d.suppressAndroidAuto)
+                .put("android_auto", d.androidAuto)
             d.screen?.let { (w, h) -> json.put("width", w).put("height", h) }
             o.put(d.address, json)
         }

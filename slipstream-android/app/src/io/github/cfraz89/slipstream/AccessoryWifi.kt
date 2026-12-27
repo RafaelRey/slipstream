@@ -54,26 +54,31 @@ class AccessoryWifi(context: Context, private val handler: Handler) {
             it.address is Inet4Address || it.address.isLinkLocalAddress
         }
 
-        /** Randomised per network. */
-        private fun mac(iface: String, info: WifiInfo?): String {
-            try {
-                val mac = File("/sys/class/net/$iface/address").readText(Charsets.US_ASCII).trim()
-                if (mac.isNotEmpty()) return mac.uppercase()
-            } catch (ignored: IOException) {
-            } catch (ignored: SecurityException) {
-            }
-            val reported = info?.macAddress
-            if (reported != null && reported != HIDDEN_MAC) return reported.uppercase()
-            try {
-                val hw = NetworkInterface.getByName(iface)?.hardwareAddress
-                if (hw != null && hw.size == 6) {
-                    return hw.joinToString(":") { "%02X".format(it) }
-                }
-            } catch (ignored: SocketException) {
-            }
-            Shell.interfaceMac(iface)?.let { return it.uppercase() }
-            Log.w(TAG, "No MAC address for $iface")
-            return HIDDEN_MAC
+        /** Randomised per network. The WiFi service only answers the shell for the phone's main one. */
+        private fun mac(iface: String, info: WifiInfo?, ssid: String?, primary: Boolean): String {
+            val lookup = MacLookup.through(
+                "sysfs" to { sysfsMac(iface) },
+                "app" to { info?.macAddress },
+                "interface" to { hardwareMac(iface) },
+                "service" to { Shell.wifiMac(ssid.takeUnless { primary }) },
+                "dump" to { Shell.interfaceMac(iface) },
+            )
+            Reports.log("Phone's WiFi address, ${if (primary) "primary" else "second"} network: ${lookup.summary()}")
+            return lookup.real ?: HIDDEN_MAC
+        }
+
+        private fun sysfsMac(iface: String): String? = try {
+            File("/sys/class/net/$iface/address").readText(Charsets.US_ASCII).trim()
+        } catch (ignored: IOException) {
+            null
+        } catch (ignored: SecurityException) {
+            null
+        }
+
+        private fun hardwareMac(iface: String): String? = try {
+            NetworkInterface.getByName(iface)?.hardwareAddress?.joinToString(":") { "%02X".format(it) }
+        } catch (ignored: SocketException) {
+            null
         }
     }
 
@@ -83,12 +88,14 @@ class AccessoryWifi(context: Context, private val handler: Handler) {
     private var locks = emptyList<WifiManager.WifiLock>()
     private var callback: ConnectivityManager.NetworkCallback? = null
     private var pending: Result? = null
+    private var joining: String? = null
     private var primarySsid: String? = null
 
     /** [result] is called once, on the handler. */
     fun join(ssid: String, passphrase: String?, bssid: String?, result: Result) {
         leave()
         pending = result
+        joining = ssid
         @Suppress("DEPRECATION")
         if (!wifi.isWifiEnabled) wifi.isWifiEnabled = true
         SHELL.execute {
@@ -176,7 +183,7 @@ class AccessoryWifi(context: Context, private val handler: Handler) {
         locks = listOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF).map { mode ->
             wifi.createWifiLock(mode, "slipstream").apply { setReferenceCounted(false); acquire() }
         }
-        answer(iface, mac(iface, caps.transportInfo as? WifiInfo))
+        answer(iface, mac(iface, caps.transportInfo as? WifiInfo, joining, primarySsid != null))
     }
 
     private fun answer(iface: String?, detail: String) {

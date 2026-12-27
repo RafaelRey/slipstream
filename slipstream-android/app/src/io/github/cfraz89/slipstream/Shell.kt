@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
+import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
@@ -214,6 +215,9 @@ object Shell {
     fun interfaceMac(iface: String): String? =
         withService(null) { s -> s.interfaceMac(iface)?.takeIf { MAC.matches(it) } }
 
+    /** Null too where the primary WiFi isn't [ssid], if given. */
+    fun wifiMac(ssid: String?): String? = withService(null) { it.wifiMac(ssid) }
+
     /** Blocks up to ~30 s. */
     fun joinPrimary(ssid: String, passphrase: String?): PrimaryJoin =
         withService(PrimaryJoin.UNAVAILABLE) { PrimaryJoin.valueOf(it.joinPrimary(ssid, passphrase)) }
@@ -288,6 +292,14 @@ object Shell {
         }
     }
 
+    fun holdAppOp(pkg: String, op: String, holder: IBinder): Boolean = withService(false) { s ->
+        try {
+            s.holdAppOp(pkg, op, holder)
+        } catch (e: RuntimeException) {
+            false
+        }
+    }
+
     fun setSystemLog(on: Boolean, fileKb: Int) = withService(Unit) { s ->
         try {
             s.setSystemLog(on, fileKb)
@@ -332,8 +344,9 @@ object Shell {
         }
     }
 
-    fun bluetoothAddress(): String? =
-        withService(null) { s -> s.bluetoothAddress()?.takeIf { MAC.matches(it) } }
+    fun bluetoothAddress(): String? = withService(null) { it.bluetoothAddress() }
+
+    fun adapterAddress(): String? = withService(null) { it.adapterAddress() }
 
     /** Grants permissions without prompting. Blocks. */
     fun setUp(pkg: String, permissions: Array<String>, notificationListener: String?) {

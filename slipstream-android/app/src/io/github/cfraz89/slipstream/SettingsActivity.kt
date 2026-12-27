@@ -381,9 +381,15 @@ class SettingsActivity : ComponentActivity(), ProfileEditor {
     @Composable
     private fun ColumnScope.TabContent(shown: SettingsTab, devices: List<KnownDevice>) {
         when (shown) {
-            SettingsTab.DEVICES -> if (devices.isEmpty()) NoDevices() else {
-                TabNote("Devices that we have paired with. Pair a new device from the home screen.")
-                SegmentedList { DevicesList(devices) { openDevice(it) } }
+            SettingsTab.DEVICES -> {
+                if (devices.isEmpty()) NoDevices() else {
+                    TabNote("Devices that we have paired with. Pair a new device from the home screen.")
+                    SegmentedList { DevicesList(devices) { openDevice(it) } }
+                }
+                if (AndroidAuto.installed(this@SettingsActivity)) {
+                    Spacer(Modifier.height(24.dp))
+                    SegmentedList { BlockAndroidAutoRow(this@SettingsActivity) }
+                }
             }
             SettingsTab.PROFILES -> {
                 TabNote("The settings used for assigned devices.")

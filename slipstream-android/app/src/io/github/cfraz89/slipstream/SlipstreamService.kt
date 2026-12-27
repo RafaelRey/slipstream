@@ -155,6 +155,7 @@ class SlipstreamService : Service() {
             .setActions(stopAction)
         startForeground(NOTIFICATION_ID, notification.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         running = true
+        BlockAndroidAutoSwitch.refresh(this)
         storeStatus(WAITING, false)
 
         Native.init(File(filesDir, "homekit.bin").path, Reports.CORE)
@@ -170,8 +171,6 @@ class SlipstreamService : Service() {
                 return@setOnDeviceLinked
             }
             if (held()) return@setOnDeviceLinked
-            // Before Android Auto's wireless setup takes a channel to it.
-            AndroidAutoSwitch.update(this, device.address)
             // The watch doesn't run while the phone sleeps, so this may be the first check since it left.
             if (holdsOff(device)) disconnected(disconnected?.next(now(), false, GONE_MS))
             if (holdsOff(device)) return@setOnDeviceLinked
@@ -449,12 +448,7 @@ class SlipstreamService : Service() {
             if (bluetooth.paused) offered.forEach { getSystemService(NotificationManager::class.java).cancel(it, OFFER_ID) }
             show()
             val device = bluetooth.candidate()
-            AndroidAutoSwitch.update(
-                this@SlipstreamService,
-                device?.address?.takeIf {
-                    session != null || (bluetooth.isLinked(device) && Profiles.accepts(this@SlipstreamService, it))
-                },
-            )
+            BlockAndroidAutoSwitch.refresh(this@SlipstreamService)
             if (session != null) return
             disconnected?.let { disconnected(it.next(now(), bluetooth.hasLink(it.address), GONE_MS)) }
             // Linked before the service started, or before it was disabled.
@@ -540,9 +534,15 @@ class SlipstreamService : Service() {
         holdScanning()
         status("Connecting to ${shown(device)}")
         Profiles.connecting(this, device.address, name(device))
+        val address = BluetoothAddress.read(this)
+        Reports.log("Phone's Bluetooth address: ${address.summary()}")
         val started = Session(this, handler, socket, wifi, { status(it) }, ::promote) { ended ->
             if (session !== ended) return@Session
-            val unauthenticated = "${shown(device)} failed CarPlay authentication".takeIf { ended.unauthenticated }
+            val unauthenticated = when {
+                !ended.unauthenticated -> null
+                address.real == null -> "${shown(device)} refused CarPlay: couldn't read this phone's Bluetooth address"
+                else -> "${shown(device)} failed CarPlay authentication"
+            }
             if (!ended.streamed && ended.error != null && ended.error != STOPPED) {
                 PhoneRemoteActivity.failed(unauthenticated ?: ended.failure ?: "Couldn't connect to ${shown(device)}")
             }
@@ -571,7 +571,7 @@ class SlipstreamService : Service() {
         sessionDevice = device
         show()
         try {
-            started.start(bluetooth.name(), bluetooth.address(), codec())
+            started.start(bluetooth.name(), address.real ?: bluetooth.placeholderAddress(), codec())
         } catch (e: IOException) {
             Log.e(TAG, "Could not start a session", e)
             PhoneRemoteActivity.failed("Couldn't connect to ${shown(device)}")
@@ -642,7 +642,7 @@ class SlipstreamService : Service() {
             if (stopping != null) Profiles.disconnected(this)
             stopping?.stop()
             bluetooth.stop()
-            AndroidAutoSwitch.update(this, null)
+            BlockAndroidAutoSwitch.refresh(this)
             wifi.leave()
             // After the WiFi is released.
             exitUnlessShown()

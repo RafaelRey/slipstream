@@ -1,5 +1,6 @@
 package io.github.cfraz89.slipstream
 
+import android.app.AppOpsManager
 import android.app.WallpaperManager
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
@@ -23,11 +24,14 @@ import io.github.cfraz89.slipstream.hidden.HiddenBluetoothDevice
 import io.github.cfraz89.slipstream.hidden.HiddenInputEvent
 import io.github.cfraz89.slipstream.hidden.HiddenWallpaperManager
 import io.github.cfraz89.slipstream.hidden.IActivityTaskManager
+import io.github.cfraz89.slipstream.hidden.IWifiManager
 import io.github.cfraz89.slipstream.hidden.IWindowManager
 import io.github.cfraz89.slipstream.hidden.InputManagerGlobal
 import io.github.cfraz89.slipstream.hidden.RootTaskInfo
 import io.github.cfraz89.slipstream.hidden.WindowContainerTransaction
+import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import android.os.RemoteException
 import android.os.SystemClock
 import android.system.Os
 import android.util.Log
@@ -102,6 +106,8 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         const val DEVICE_DROP_MS = 10_000L
         /** Lets the device reconnect first, as it would on its own. */
         const val DEVICE_SETTLE_MS = 2_000L
+        const val OP_LINGER_MS = 60_000L
+        const val OP_RESTORE_MS = 250L
         val MAC = Regex("MAC: ([0-9a-fA-F:]{17})")
 
         /** The IME defaults to the phone's display. Needs INTERNAL_SYSTEM_WINDOW and a trusted display. */
@@ -789,7 +795,54 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         return Hidden.new(BluetoothManager::class.java, ctx).adapter
     }
 
-    override fun setAppOp(pkg: String, op: String, allowed: Boolean): Boolean {
+    /** Android resets a runtime permission's op as it syncs permissions, mostly after a boot or an install. */
+    private inner class OpHold(val pkg: String, val op: String) : AppOpsManager.OnOpChangedListener {
+        override fun onOpChanged(op: String?, packageName: String?) {
+            repeater.schedule({ restore(this) }, OP_RESTORE_MS, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private val opLock = Any()
+    private var opHold: OpHold? = null
+    private val appOps by lazy { context?.getSystemService(AppOpsManager::class.java) }
+
+    override fun setAppOp(pkg: String, op: String, allowed: Boolean): Boolean = synchronized(opLock) {
+        val set = writeAppOp(pkg, op, allowed)
+        if (set && allowed && opHold?.pkg == pkg && opHold?.op == op) hold(null)
+        set
+    }
+
+    private fun hold(next: OpHold?) {
+        opHold?.let { appOps?.stopWatchingMode(it) }
+        opHold = next
+        next?.let { appOps?.startWatchingMode("android:${it.op.lowercase()}", it.pkg, it) }
+    }
+
+    private fun restore(hold: OpHold) = synchronized(opLock) {
+        if (opHold !== hold) return
+        val ignored = "ignore" in run("appops", "get", "--user", "current", "--uid", hold.pkg, hold.op).lineSequence().first()
+        if (!ignored) writeAppOp(hold.pkg, hold.op, false)
+    }
+
+    override fun holdAppOp(pkg: String, op: String, holder: IBinder): Boolean = synchronized(opLock) {
+        if (!writeAppOp(pkg, op, false)) return false
+        val hold = OpHold(pkg, op)
+        hold(hold)
+        // Late enough for a restarted app to hold it again first.
+        val died = IBinder.DeathRecipient { repeater.schedule({ letGo(hold) }, OP_LINGER_MS, TimeUnit.MILLISECONDS) }
+        try {
+            holder.linkToDeath(died, 0)
+        } catch (e: RemoteException) {
+            died.binderDied()
+        }
+        true
+    }
+
+    private fun letGo(hold: OpHold) = synchronized(opLock) {
+        if (opHold === hold) setAppOp(hold.pkg, hold.op, true)
+    }
+
+    private fun writeAppOp(pkg: String, op: String, allowed: Boolean): Boolean {
         val mode = if (allowed) "allow" else "ignore"
         // Runtime permissions' ops are checked by uid.
         val out = run("appops", "set", "--user", "current", "--uid", pkg, op, mode).trim()
@@ -835,8 +888,24 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     override fun bluetoothAddress(): String =
         run("settings", "get", "secure", "bluetooth_address").trim()
 
+    override fun adapterAddress(): String? = try {
+        shellAdapter()?.address
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "Couldn't read the adapter's address", e)
+        null
+    }
+
     override fun grant(pkg: String, permissions: Array<String>) {
         for (permission in permissions) run("pm", "grant", pkg, permission)
+    }
+
+    override fun wifiMac(ssid: String?): String? = try {
+        Hidden.service<IWifiManager>("wifi", "android.net.wifi.IWifiManager").getConnectionInfo(SHELL, null)
+            ?.takeIf { ssid == null || it.ssid == "\"$ssid\"" }
+            ?.macAddress
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "Couldn't read the WiFi's address", e)
+        null
     }
 
     /** Parsed from dumpsys wifi, since sysfs is closed to the shell. */
@@ -972,6 +1041,7 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
 
     override fun destroy() {
         release()
+        synchronized(opLock) { opHold?.let(::letGo) }
         systemLog?.destroy()
         System.exit(0)
     }

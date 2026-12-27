@@ -244,16 +244,13 @@ fun DeviceSettings(
             SegmentedList { DeviceDisplaySettings(context, device) }
         }
         SegmentedList {
-            AndroidAutoRows(context, device, onChange)
-        }
-        SegmentedList {
             SwitchgearRow(context, device)
         }
     }
 }
 
 @Composable
-private fun AndroidAutoRows(context: Context, device: KnownDevice, onChange: () -> Unit) {
+fun BlockAndroidAutoRow(context: Context) {
     val icon = remember {
         try {
             context.packageManager.getApplicationIcon(AndroidAuto.PACKAGE)
@@ -261,28 +258,14 @@ private fun AndroidAutoRows(context: Context, device: KnownDevice, onChange: () 
             null
         }
     }
-    val supports = device.androidAuto == true
-    val suppressing = supports && device.suppressAndroidAuto
+    var blocking by remember { mutableStateOf(BlockAndroidAutoSwitch.isOn(context)) }
     var explaining by remember { mutableStateOf(false) }
     ListItem(
-        checked = supports,
+        checked = blocking,
         onCheckedChange = {
-            Devices.edit(context, device.address, device.name) { d -> d.copy(androidAuto = it) }
-            AndroidAutoSwitch.refresh(context)
-            onChange()
+            BlockAndroidAutoSwitch.setOn(context, it)
+            blocking = it
         },
-        leadingContent = { PictureBadge(icon) },
-        trailingContent = { RowSwitch(supports) },
-        shapes = ListItemDefaults.segmentShapes(), colors = ListItemDefaults.segmentColors(),
-    ) { Text("Supports Android Auto") }
-    ListItem(
-        checked = suppressing,
-        onCheckedChange = {
-            Devices.edit(context, device.address, device.name) { d -> d.copy(suppressAndroidAuto = it) }
-            AndroidAutoSwitch.refresh(context)
-            onChange()
-        },
-        enabled = supports,
         leadingContent = {
             Box(Modifier.size(40.dp)) {
                 PictureBadge(icon)
@@ -307,26 +290,27 @@ private fun AndroidAutoRows(context: Context, device: KnownDevice, onChange: () 
                 }
             }
         },
-        supportingContent = { Text("Disable Android Auto during connection") },
+        supportingContent = { Text("While Slipstream is on") },
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { explaining = true }) {
                     Icon(painterResource(UiR.drawable.ic_sl_info), "Why")
                 }
-                RowSwitch(suppressing, enabled = supports)
+                RowSwitch(blocking)
             }
         },
         shapes = ListItemDefaults.segmentShapes(), colors = ListItemDefaults.segmentColors(),
-    ) { Text("Suppress Android Auto") }
+    ) { Text("Block wireless Android Auto") }
     if (explaining) {
         AlertDialog(
             onDismissRequest = { explaining = false },
-            title = { Text("Suppress Android Auto") },
+            title = { Text("Block wireless Android Auto") },
             text = {
                 Text(
                     "Devices that support both CarPlay and Android Auto can latch onto Android Auto " +
-                        "and stop offering CarPlay. Turning Android Auto off while Slipstream connects keeps " +
-                        "CarPlay connecting reliably. It's turned back on once the connection ends.",
+                        "and stop offering CarPlay. Blocking it keeps CarPlay connecting reliably. Wireless " +
+                        "Android Auto won't connect to any device until Slipstream is disabled, or in " +
+                        "Android Auto mode.",
                 )
             },
             confirmButton = { TextButton(onClick = { explaining = false }) { Text("Close") } },

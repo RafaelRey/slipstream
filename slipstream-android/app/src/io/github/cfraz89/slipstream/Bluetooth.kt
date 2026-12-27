@@ -169,6 +169,7 @@ class Bluetooth(
         if (SystemClock.elapsedRealtime() - sightedAt < SIGHTING_MS) return null
         val now = System.currentTimeMillis()
         held?.let { val next = it.next(now, projecting, HOLD_MS); if (next != it) hold(next) }
+        if (BlockAndroidAutoSwitch.active(context)) return null
         val candidates = pausable(links.toList(), held?.address) { Devices.disabled(context, it) }
         return candidates.map(adapter::getRemoteDevice).firstOrNull {
             it.address != unpaused && (Devices.androidAuto(context, it.address) || advertisesAndroidAuto(it.uuids))
@@ -318,10 +319,8 @@ class Bluetooth(
 
     fun name(): String? = adapter.name
 
-    fun address(): String? = BluetoothAddress.read(context) ?: run {
-        Log.w(TAG, "No Bluetooth address from the shell server; the device gets a placeholder")
-        adapter.address
-    }
+    /** What apps get for the phone's address. */
+    fun placeholderAddress(): String? = adapter.address
 
     /** Re-registers whenever the adapter comes back. */
     private fun listen(uuid: UUID, name: String, onAccept: (BluetoothSocket) -> Unit) {

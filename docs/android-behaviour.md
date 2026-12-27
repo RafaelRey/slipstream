@@ -156,12 +156,25 @@ The process restart check does not exercise a phone reboot.
 
 - [x] The waiting card offers every nearby disabled or unpaired device. Disabled devices have
   distinct notification identities and connect actions. [NearbyDevicesTest], [DeviceNoticeTest]
+- [x] With Block wireless Android Auto on, as by default, Android Auto can't use Bluetooth while
+  Slipstream listens in Slipstream mode, linked or not, even after Android resets its permissions. It
+  can again a minute after Slipstream dies or is uninstalled. [BlockAndroidAutoTest]
+- [ ] **Android Auto unblocked** Android Auto can use Bluetooth again once Slipstream is disabled, the
+  switch is off or the profile is in Android Auto mode.
+- [ ] **Android Auto allowed** With the block off, a linked disabled device that takes Android Auto is
+  left to it, and Slipstream pauses.
 - [x] A paused device stays eligible until its hold expires. Projection renews the hold and
   the stored hold survives an app restart. [HoldTest], [HoldStoreTest]
 - [x] Session notices offer Disconnect. Failures offer retry and stop. [NoticeTest]
 - [ ] **Device that can't sign** A device that answers the authentication challenge with an empty
   signature still connects if it sends its Wi-Fi details. After 10 s without them, or if it drops
   the link, the failed authentication error shows and it isn't reconnected until Retry.
+- [x] The device is told the phone's real Bluetooth address, from the Bluetooth service, the
+  settings or the last one read, whichever has it. A placeholder counts as not having it.
+  [PhoneAddressTest]
+- [ ] Without a real address, a failed authentication says the address couldn't be read.
+- [x] The device is told the phone's real Wi-Fi address on its network, from the first source that
+  has it. A placeholder counts as not having it. [MacLookupTest]
 - [x] The phone's Wi-Fi switches over to the device's. Where Android won't let the shell do that, as
   on 13 and 14, Slipstream joins alongside the phone's network and Android asks to approve it.
   [PrimaryJoinTest], [AccessoryWifiTest]
@@ -185,6 +198,7 @@ The process restart check does not exercise a phone reboot.
   Check the session display turns off between connections. Repeat after a phone reboot.
 
 [AttemptsTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/AttemptsTest.kt
+[BlockAndroidAutoTest]: ../slipstream-android/app/scenarios/io/github/cfraz89/slipstream/scenarios/BlockAndroidAutoTest.kt
 [BarModulesTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/BarModulesTest.kt
 [FrameRateTest]: ../slipstream-android/app/android-test/io/github/cfraz89/slipstream/FrameRateTest.kt
 [NavbarTouchTest]: ../slipstream-android/app/android-test/io/github/cfraz89/slipstream/NavbarTouchTest.kt
@@ -204,6 +218,7 @@ The process restart check does not exercise a phone reboot.
 [HomeStateTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/HomeStateTest.kt
 [AaPictureTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/aa/AaPictureTest.kt
 [LoadableTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/LoadableTest.kt
+[MacLookupTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/MacLookupTest.kt
 [NavbarLookTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/NavbarLookTest.kt
 [NearbyDevicesTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/NearbyDevicesTest.kt
 [NoticeTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/NoticeTest.kt
@@ -214,6 +229,7 @@ The process restart check does not exercise a phone reboot.
 [PressesTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/PressesTest.kt
 [RefreshedTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/RefreshedTest.kt
 [RemoteDimTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/RemoteDimTest.kt
+[PhoneAddressTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/PhoneAddressTest.kt
 [RemoteScreenTest]: ../slipstream-android/app/android-test/io/github/cfraz89/slipstream/RemoteScreenTest.kt
 [ServerTest]: ../slipstream-android/app/scenarios/io/github/cfraz89/slipstream/scenarios/ServerTest.kt
 [SetupTest]: ../slipstream-android/app/scenarios/io/github/cfraz89/slipstream/scenarios/SetupTest.kt

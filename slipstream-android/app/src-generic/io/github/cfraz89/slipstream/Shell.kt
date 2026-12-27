@@ -276,6 +276,16 @@ object Shell {
         }
     }
 
+    /** Null without the server, or where it can't capture. Blocks. */
+    fun captureAudio(sampleRate: Int, channels: Int): ParcelFileDescriptor? = withService(null) { s ->
+        try {
+            s.captureAudio(sampleRate, channels)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Couldn't capture audio", e)
+            null
+        }
+    }
+
     fun setAppOp(pkg: String, op: String, allowed: Boolean): Boolean = withService(false) { s ->
         try {
             s.setAppOp(pkg, op, allowed)

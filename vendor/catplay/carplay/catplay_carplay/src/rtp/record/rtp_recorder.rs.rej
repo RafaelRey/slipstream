@@ -1,0 +1,12 @@
+--- vendor/catplay/carplay/catplay_carplay/src/rtp/record/rtp_recorder.rs	2026-12-23 09:06:38.794213713 +0000
++++ vendor/catplay/carplay/catplay_carplay/src/rtp/record/rtp_recorder.rs	2026-12-23 09:06:38.796333659 +0000
+@@ -177,6 +177,9 @@
+                 let buffer = &mut batch[packets_prepared];
+ 
+                 let marker = marker_pending && i == 0;
++                if marker {
++                    log::info!("First audio packet after RECORD: ts={} seq={} marker set", ts.0, seq.0);
++                }
+                 Self::prepare_packet(&mut self.cipher, &mut self.encoder, frames, buffer, self.stream_type as _, ts, seq, marker)?;
+                 let ts_jump = packet_samples / self.frame_size_in_samples.get();
+                 ts = ts + ModSeq(ts_jump as u32);

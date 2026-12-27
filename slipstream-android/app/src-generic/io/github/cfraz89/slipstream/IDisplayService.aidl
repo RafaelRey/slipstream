@@ -135,6 +135,9 @@ interface IDisplayService {
     /** Keys go to docked {@code app}, or home if it's Slipstream; null for the top app. */
     void keysTo(String app) = 51;
 
+    /** The phone's audio output as PCM16, to read until closed; null if it can't be captured. */
+    ParcelFileDescriptor captureAudio(int sampleRate, int channels) = 52;
+
     /** Shizuku's teardown call. */
     void destroy() = 16777114;
 }

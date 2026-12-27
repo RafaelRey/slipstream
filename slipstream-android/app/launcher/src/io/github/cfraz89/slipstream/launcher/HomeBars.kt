@@ -26,7 +26,7 @@ object HomeBars {
         val grip: Rect? = null,
         val collapsed: State<Boolean> = mutableStateOf(false),
         val touchable: Boolean = true,
-        val content: @Composable () -> Unit,
+        val content: @Composable (showGrip: Boolean) -> Unit,
     )
 
     /** What the d-pad has on home. */

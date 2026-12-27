@@ -1,0 +1,52 @@
+--- vendor/catplay/carplay/catplay_carplay/src/carplay_tx/client.rs	2026-12-23 09:06:38.793094021 +0000
++++ vendor/catplay/carplay/catplay_carplay/src/carplay_tx/client.rs	2026-12-23 09:06:38.795309571 +0000
+@@ -8,11 +8,11 @@
+         SetupResponse, TeardownPayload,
+     },
+     pairing::{PairingErrorTx, PairingHelperTx},
+-    rtsp_frame::{HttpHeader, RtspError, RtspFuture, RtspMethod, RtspQueue, RtspRequest, RtspResult},
++    rtsp_frame::{HttpHeader, RtspError, RtspFuture, RtspMethod, RtspQueue, RtspRequest, RtspResponse, RtspResult},
+     rtsp_session::RtspTransmitterHandle,
+ };
+ use catplay_hap::{HomekitStorageRef, auth_setup::MfiSapSuccess};
+-use log::debug;
++use log::{debug, info};
+ use uuid::Uuid;
+ 
+ #[derive(Clone)]
+@@ -53,9 +53,11 @@
+     pub async fn setup(&self, req: Setup) -> RtspResult<SetupResponse> {
+         let mut req = RtspRequest::with_plist(RtspMethod::Setup, "/", req)?;
+         req.set_header(HttpHeader::UserAgent, AIRPLAY_TX_SDK_USER_AGENT);
+-        let resp = self.rtsp.request_timeout(req, self.timeout).await?.ok_payload()?;
++        let resp = self.rtsp.request_timeout(req, self.timeout).await?.ok()?;
++        log_headers("SETUP", &resp);
++        let parsed: SetupResponse = resp.get_plist()?;
+ 
+-        Ok(resp)
++        Ok(parsed)
+     }
+ 
+     pub async fn info(&self) -> RtspResult<InfoMessageResponse> {
+@@ -81,7 +83,9 @@
+         let mut req = RtspRequest::new(RtspMethod::Record, "/");
+         req.set_header(HttpHeader::UserAgent, AIRPLAY_TX_SDK_USER_AGENT);
+         req.set_header(HttpHeader::RTPInfo, format!("seq={seq};rtptime={rtptime}"));
+-        let _resp = self.rtsp.request_timeout(req, self.timeout).await?.ok()?;
++        info!("RECORD sent with RTP-Info seq={seq};rtptime={rtptime}");
++        let resp = self.rtsp.request_timeout(req, self.timeout).await?.ok()?;
++        log_headers("RECORD", &resp);
+ 
+         Ok(())
+     }
+@@ -146,3 +150,10 @@
+         Ok(())
+     }
+ }
++
++/// Every header of a unit response, so what the unit reports (e.g. Audio-Jack-Status,
++/// Audio-Latency) shows in the logs.
++fn log_headers(request: &str, resp: &RtspResponse) {
++    let headers: Vec<String> = resp.headers.iter().map(|(h, v)| format!("{h}: {v}")).collect();
++    info!("{request} response headers: {}", headers.join(" | "));
++}

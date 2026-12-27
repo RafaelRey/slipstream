@@ -12,6 +12,7 @@ import io.github.cfraz89.slipstream.launcher.HomeBars
 import io.github.cfraz89.slipstream.launcher.HomeBars.Focus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -106,6 +107,23 @@ class HomeKeysTest {
     }
 
     @Test
+    fun backLeavesHomeOpen() {
+        val bars = requireNotNull(HomeBars.current)
+        val widget = bars.split[1].rect
+        val touch = DeviceDisplay.touch(0, 0, HomeDisplay.WIDTH, HomeDisplay.HEIGHT)
+        // Focus follows a touch only once the server has made home focusable.
+        home.waitFor("home to take keys") {
+            for (action in listOf(Touch.DOWN, Touch.UP)) {
+                touch.touch(action, 0, widget.exactCenterX() + bars.view.left, widget.exactCenterY() + bars.view.top)
+            }
+            home.hasKeys(APP_ID)
+        }
+        DeviceDisplay.key(home.context, KEYCODE_BACK)
+        Thread.sleep(CLOSE_MS)
+        assertTrue("home closed", home.taskVisible(HomeDisplay.LAUNCHER))
+    }
+
+    @Test
     fun selectEntersTheAppPane() = enterFirstPane()
 
     @Test
@@ -193,5 +211,6 @@ class HomeKeysTest {
         const val HOLD_MS = 900L
         /** Past the navbar's 8 s idle. */
         const val NAVBAR_IDLE_MS = 8_500L
+        const val CLOSE_MS = 1_500L
     }
 }

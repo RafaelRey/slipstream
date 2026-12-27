@@ -30,6 +30,7 @@ class DockTest {
     fun theDockedAppClosedWithBackReopensInItsPane() {
         val docked = home.awaitDocked()
         Shell.keysTo(DOCKED)
+        home.awaitKeys(DOCKED)
         // Settings may have a page open over its first.
         var nextBack = 0L
         home.waitFor("$DOCKED to close") {
@@ -53,8 +54,13 @@ class DockTest {
         val page = "$DOCKED/$DOCKED.Settings\$NetworkDashboardActivity"
         // NEW_TASK | MULTIPLE_TASK, fullscreen.
         home.sh("am start --display ${Shell.displayId} --windowingMode 1 -f 0x18000000 -n '$page'")
-        home.waitFor(page) { home.taskVisible(page) }
-        home.awaitDocked()
+        try {
+            home.waitFor(page) { home.taskVisible(page) }
+            home.awaitDocked()
+        } finally {
+            // Leaves the next test one task to focus.
+            home.closeTasks(page)
+        }
     }
 
     /** Any one within the gap will do, as the device may be slow. */

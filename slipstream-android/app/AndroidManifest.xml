@@ -55,8 +55,10 @@
         <package android:name="com.google.android.projection.gearhead" />
     </queries>
 
+    <!-- Before Android 16, back callbacks are ignored without enableOnBackInvokedCallback. -->
     <application
         android:name=".SlipstreamApplication"
+        android:enableOnBackInvokedCallback="true"
         android:label="Slipstream"
         android:theme="@style/SlipstreamApp"
         android:icon="@mipmap/ic_sl_launcher"

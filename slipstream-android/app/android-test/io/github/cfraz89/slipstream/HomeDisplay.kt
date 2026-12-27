@@ -58,6 +58,22 @@ class HomeDisplay : ExternalResource() {
         it.contains("$component ") && "visible=true" in it
     }
 
+    fun closeTasks(component: String) = waitFor("$component to close") {
+        val tasks = sh("am stack list").lineSequence().filter { "$component " in it }
+            .mapNotNull { TASK_ID.find(it)?.groupValues?.get(1) }.toList()
+        tasks.forEach { sh("am stack remove $it") }
+        tasks.isEmpty()
+    }
+
+    /** Android kills an app that's sent keys while it has no focused window. */
+    fun awaitKeys(pkg: String) = waitFor("$pkg to take keys") { hasKeys(pkg) }
+
+    fun hasKeys(pkg: String): Boolean {
+        val focus = sh("dumpsys window displays").substringAfter("mDisplayId=${Shell.displayId} ", "")
+            .lineSequence().firstOrNull { "mCurrentFocus=" in it }
+        return focus != null && " $pkg/" in focus
+    }
+
     fun awaitDocked(timeoutMs: Long = 20_000): Rect {
         var bounds: Rect? = null
         waitFor("$DOCKED in its dock", timeoutMs) { bounds(DOCKED)?.also { bounds = it }?.let(::inLeftPane) == true }
@@ -172,6 +188,7 @@ class HomeDisplay : ExternalResource() {
         val frames = AtomicInteger()
         const val DOCKED = "com.android.settings"
         const val LAUNCHER = "io.github.cfraz89.slipstream/io.github.cfraz89.slipstream.launcher.HomeActivity"
+        val TASK_ID = Regex("""taskId=(\d+)""")
         val BOUNDS = Regex("""bounds=\[(-?\d+),(-?\d+)]\[(-?\d+),(-?\d+)]""")
         private var display: Runnable? = null
         private var bars: Runnable? = null

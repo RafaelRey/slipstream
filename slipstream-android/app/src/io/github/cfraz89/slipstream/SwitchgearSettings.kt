@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -230,6 +231,23 @@ private fun PadDrawing(
     pad: Pad,
     onInputClick: ((Input, String) -> Unit)? = null,
 ) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        PadRing(mapping, pad, onInputClick)
+        // The centre circle only has room for the action.
+        if (listOf(mapping.doublePress, mapping.longPress).any { (it[pad.centre] ?: Action.NONE) != Action.NONE }) {
+            Text(
+                "Centre",
+                Modifier.padding(top = 12.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            GestureLabels(mapping, pad.centre)
+        }
+    }
+}
+
+@Composable
+private fun PadRing(mapping: Mapping, pad: Pad, onInputClick: ((Input, String) -> Unit)?) {
     val line = MaterialTheme.colorScheme.onSurface
     Box(Modifier.size(PAD_RING * 2 + PAD_LABEL * 2 + 8.dp, PAD_RING * 2 + 112.dp)) {
         Canvas(Modifier.align(Alignment.Center).size(PAD_RING * 2)) {
@@ -254,7 +272,7 @@ private fun PadDrawing(
         PadLabel(mapping, pad.down, Modifier.align(Alignment.BottomCenter).width(PAD_RING * 2))
         PadLabel(mapping, pad.left, Modifier.align(Alignment.CenterStart).width(PAD_LABEL))
         PadLabel(mapping, pad.right, Modifier.align(Alignment.CenterEnd).width(PAD_LABEL))
-        PadLabel(mapping, pad.centre, Modifier.align(Alignment.Center).width(PAD_CENTRE * 2 - 8.dp))
+        ActionLabel(mapping, pad.centre, Modifier.align(Alignment.Center).width(PAD_CENTRE * 2 - 8.dp))
         if (onInputClick != null) {
             val offset = (PAD_RING + PAD_CENTRE) / 2
             PadInputTarget(pad.up, "Up", Modifier.align(Alignment.Center).offset(y = -offset), onInputClick)
@@ -288,21 +306,38 @@ private fun SideButton(mapping: Mapping, input: Input, onInputClick: ((Input, St
 
 @Composable
 private fun PadLabel(mapping: Mapping, input: Input, modifier: Modifier) {
-    val colors = MaterialTheme.colorScheme
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        ActionLabel(mapping, input)
+        GestureLabels(mapping, input)
+    }
+}
+
+@Composable
+private fun ActionLabel(mapping: Mapping, input: Input, modifier: Modifier = Modifier) {
+    Text(
+        mapping.action(input).title,
+        modifier,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        textAlign = TextAlign.Center,
+        maxLines = 2,
+    )
+}
+
+@Composable
+private fun GestureLabels(mapping: Mapping, input: Input) {
+    val labels = listOfNotNull(
+        mapping.doublePress[input]?.takeIf { it != Action.NONE }?.let { "2× ${it.title}" },
+        mapping.longPress[input]?.takeIf { it != Action.NONE }?.let { "Hold: ${it.title}" },
+    )
+    for (label in labels) {
         Text(
-            mapping.action(input).title,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
             textAlign = TextAlign.Center,
             maxLines = 2,
         )
-        mapping.doublePress[input]?.let {
-            Text("2× ${it.title}", style = MaterialTheme.typography.labelSmall, color = colors.primary, textAlign = TextAlign.Center, maxLines = 1)
-        }
-        mapping.longPress[input]?.let {
-            Text("Hold: ${it.title}", style = MaterialTheme.typography.labelSmall, color = colors.primary, textAlign = TextAlign.Center, maxLines = 1)
-        }
     }
 }
 
@@ -337,10 +372,10 @@ private fun MappingEditor(editing: Editing, pad: Pad, onSave: (Mapping) -> Unit,
                 pad = pad,
             )
             if (selectedInput == null) {
-                Heading("Physical controls")
-                Text("Tap a button to set its actions")
-                SectionCard(MaterialTheme.colorScheme.surfaceContainer) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                Heading("Physical controls", Modifier.padding(top = 24.dp, bottom = 2.dp))
+                HeadingNote("Tap a button to set its actions")
+                SectionCard(MaterialTheme.colorScheme.surfaceContainer, padding = PaddingValues(vertical = 16.dp)) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
                         PadDrawing(preview, pad) { input, title -> selectedInput = input to title }
                         if (pad.buttons.isNotEmpty()) {
                             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -353,8 +388,8 @@ private fun MappingEditor(editing: Editing, pad: Pad, onSave: (Mapping) -> Unit,
                 }
             } else {
                 val (input, title) = selectedInput!!
-                Heading("$title button")
-                Text("Input received: ${input.title}")
+                Heading("$title button", Modifier.padding(top = 24.dp, bottom = 2.dp))
+                HeadingNote("Input received: ${input.title}", Modifier)
                 Heading("Action on screen")
                 SegmentedList {
                     for (press in Press.entries) {

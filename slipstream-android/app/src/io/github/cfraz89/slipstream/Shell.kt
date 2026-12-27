@@ -292,9 +292,27 @@ object Shell {
         }
     }
 
-    fun holdAppOp(pkg: String, op: String, holder: IBinder): Boolean = withService(false) { s ->
+    /** The way Android allows; null without the server. */
+    fun androidAutoBlock(): AndroidAutoBlock? = withService(null) { s ->
         try {
-            s.holdAppOp(pkg, op, holder)
+            AndroidAutoBlock.named(s.androidAutoBlock())
+        } catch (e: RuntimeException) {
+            null
+        }
+    }
+
+    /** Null where the server went away, maybe having done it. */
+    fun blockAndroidAuto(how: AndroidAutoBlock, holder: IBinder): Boolean? = withService(null) { s ->
+        try {
+            s.blockAndroidAuto(how.name, holder)
+        } catch (e: RuntimeException) {
+            false
+        }
+    }
+
+    fun unblockAndroidAuto(how: AndroidAutoBlock): Boolean = withService(false) { s ->
+        try {
+            s.unblockAndroidAuto(how.name)
         } catch (e: RuntimeException) {
             false
         }

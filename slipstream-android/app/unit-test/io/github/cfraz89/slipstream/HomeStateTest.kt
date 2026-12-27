@@ -100,6 +100,11 @@ class HomeStateTest {
     }
 
     @Test
+    fun refusedBlockOnlyWarns() {
+        assertEquals(state(), state(setup = Loadable.Loaded(SetupIssue.blocking(listOf(SetupIssue.BLOCK_REFUSED)))))
+    }
+
+    @Test
     fun pausedOffersResume() {
         val home = state(paused = true)
         assertEquals(HomeMode.PAUSED, home.mode)

@@ -159,9 +159,17 @@ The process restart check does not exercise a phone reboot.
   distinct notification identities and connect actions. [NearbyDevicesTest], [DeviceNoticeTest]
 - [x] With Block wireless Android Auto on, as by default, Android Auto can't use Bluetooth while
   Slipstream listens in Slipstream mode, linked or not, even after Android resets its permissions. It
-  can again a minute after Slipstream dies or is uninstalled. [BlockAndroidAutoTest]
-- [ ] **Android Auto unblocked** Android Auto can use Bluetooth again once Slipstream is disabled, the
-  switch is off or the profile is in Android Auto mode.
+  can again as soon as Slipstream is disabled, or a minute after it dies or is uninstalled.
+  [BlockAndroidAutoTest]
+- [x] Where Android denies the shell MANAGE_APP_OPS_MODES, Android Auto is disabled as an app instead,
+  so it doesn't work over USB either until unblocked. The setting says so. Android Auto that someone
+  else disabled stays disabled. [AndroidAutoBlockTest], [ShellBlockTest]
+- [x] Where Android refuses both, home warns that wireless Android Auto can't be blocked and still
+  says Ready to connect. Turning the setting off hides it. [AndroidAutoBlockTest], [HomeStateTest]
+- [ ] **ColorOS phone** With permission monitoring on, Android Auto is disabled while Slipstream
+  listens, or the warning shows. With Disable permission monitoring on, only its Bluetooth is blocked.
+- [ ] **Android Auto unblocked** Android Auto can use Bluetooth again once the switch is off or the
+  profile is in Android Auto mode.
 - [ ] **Android Auto allowed** With the block off, a linked disabled device that takes Android Auto is
   left to it, and Slipstream pauses.
 - [x] A paused device stays eligible until its hold expires. Projection renews the hold and
@@ -198,6 +206,8 @@ The process restart check does not exercise a phone reboot.
 - [ ] **Phone and device** Connect, verify live video and input, disconnect and reconnect.
   Check the session display turns off between connections. Repeat after a phone reboot.
 
+[AndroidAutoBlockTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/AndroidAutoBlockTest.kt
+[ShellBlockTest]: ../slipstream-android/app/android-test/io/github/cfraz89/slipstream/ShellBlockTest.kt
 [AttemptsTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/AttemptsTest.kt
 [BlockAndroidAutoTest]: ../slipstream-android/app/scenarios/io/github/cfraz89/slipstream/scenarios/BlockAndroidAutoTest.kt
 [BarModulesTest]: ../slipstream-android/app/unit-test/io/github/cfraz89/slipstream/BarModulesTest.kt

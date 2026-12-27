@@ -1,6 +1,8 @@
 package io.github.cfraz89.slipstream.scenarios
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.StaleObjectException
 import io.github.cfraz89.slipstream.scenarios.Device.PKG
 import io.github.cfraz89.slipstream.scenarios.Device.awaitLog
 import io.github.cfraz89.slipstream.scenarios.Device.connectedServer
@@ -9,6 +11,7 @@ import io.github.cfraz89.slipstream.scenarios.Device.mark
 import io.github.cfraz89.slipstream.scenarios.Device.ok
 import io.github.cfraz89.slipstream.scenarios.Device.openApp
 import io.github.cfraz89.slipstream.scenarios.Device.sh
+import io.github.cfraz89.slipstream.scenarios.Device.ui
 import io.github.cfraz89.slipstream.scenarios.Device.waitFor
 import org.junit.After
 import org.junit.Assert.assertFalse
@@ -42,6 +45,27 @@ class BlockAndroidAutoTest : Scenario() {
         sh("pm uninstall $PKG")
         awaitLog("$ANDROID_AUTO's BLUETOOTH_CONNECT to allow", LINGER_MS)
         assertFalse("still blocked", blocked())
+    }
+
+    /** Well before the server would lift it for a dead app. */
+    @Test
+    fun unblockedWhileDisabled() {
+        connectedServer()
+        openApp()
+        waitFor("Android Auto blocked") { blocked() }
+        toggleSlipstream()
+        waitFor("Android Auto unblocked", 10_000) { !blocked() }
+        openApp()
+        toggleSlipstream()
+        waitFor("Android Auto blocked again") { blocked() }
+    }
+
+    private fun toggleSlipstream() = waitFor("the Enabled switch") {
+        try {
+            ui.findObject(By.desc("Enabled"))?.click() != null
+        } catch (_: StaleObjectException) {
+            false
+        }
     }
 
     /** As Android does when it syncs permissions. */

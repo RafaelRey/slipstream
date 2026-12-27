@@ -8,9 +8,8 @@ import java.util.concurrent.Executors
 /** Keeps Android Auto off Bluetooth while Slipstream listens, as it takes a device the moment it links. */
 object BlockAndroidAutoSwitch {
     private const val PREF = "block_android_auto"
-    /** Set while Android Auto may be blocked, which outlives the app. */
-    private const val LEFT_BLOCKED = "android_auto_blocked"
-    private const val OP = "BLUETOOTH_CONNECT"
+    /** The [AndroidAutoBlock] that may be in place, which outlives the app. */
+    private const val LEFT_BLOCKED = "android_auto_block"
 
     /** The server lifts the block once this dies. */
     private val holder = Binder()
@@ -28,6 +27,10 @@ object BlockAndroidAutoSwitch {
     /** Android Auto mode needs it working. */
     fun active(context: Context) = SlipstreamService.running && SlipstreamMode.isOn(context) && isOn(context)
 
+    /** On, but Android won't let the shell block it. Blocks. */
+    fun refused(context: Context) =
+        isOn(context) && AndroidAuto.enabled(context) && Shell.androidAutoBlock() == AndroidAutoBlock.REFUSED
+
     fun refresh(context: Context) {
         val app = context.applicationContext
         worker.execute { apply(app) }
@@ -44,14 +47,30 @@ object BlockAndroidAutoSwitch {
     }
 
     private fun apply(context: Context) {
-        val prefs = Profiles.global(context)
-        if (active(context)) {
-            if (held || !AndroidAuto.installed(context)) return
-            prefs.edit().putBoolean(LEFT_BLOCKED, true).commit()
-            held = Shell.holdAppOp(AndroidAuto.PACKAGE, OP, holder)
-        } else if (prefs.getBoolean(LEFT_BLOCKED, false) && Shell.setAppOp(AndroidAuto.PACKAGE, OP, true)) {
-            held = false
-            prefs.edit().putBoolean(LEFT_BLOCKED, false).apply()
+        val left = AndroidAutoBlock.named(Profiles.global(context).getString(LEFT_BLOCKED, null))
+        if (!active(context)) {
+            if (left != null) unblock(context, left)
+        } else if (!held && AndroidAuto.installed(context)) {
+            val how = Shell.androidAutoBlock() ?: return
+            if (left != null && left != how && !unblock(context, left)) return
+            // Someone else disabled it, so it isn't Slipstream's to enable again.
+            if (how == AndroidAutoBlock.REFUSED || (left != how && !AndroidAuto.enabled(context))) return
+            keepLeft(context, how)
+            val blocked = Shell.blockAndroidAuto(how, holder)
+            held = blocked == true
+            if (blocked == false) keepLeft(context, null)
         }
+    }
+
+    private fun unblock(context: Context, left: AndroidAutoBlock): Boolean {
+        if (!Shell.unblockAndroidAuto(left)) return false
+        held = false
+        keepLeft(context, null)
+        return true
+    }
+
+    /** Written before blocking, in case the app dies meanwhile. */
+    private fun keepLeft(context: Context, how: AndroidAutoBlock?) {
+        Profiles.global(context).edit().putString(LEFT_BLOCKED, how?.name).commit()
     }
 }

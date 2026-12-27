@@ -101,6 +101,19 @@ object SetupHelp {
         ),
     )
 
+    val blockRefused = Help(
+        "Let Slipstream block Android Auto",
+        "This phone stops Slipstream from blocking wireless Android Auto, which can take the device before " +
+            "CarPlay connects. Slipstream still connects where it doesn't.",
+        listOf(
+            "Tap Open to open Developer options.",
+            "On realme, OPPO and OnePlus, turn on Disable permission monitoring.",
+            "On Xiaomi, turn on USB debugging (Security settings).",
+            "If this warning stays, restart the phone.",
+            "To do without, turn off Block wireless Android Auto in Settings, under General.",
+        ),
+    )
+
     val bluetooth = Help(
         "Bluetooth",
         "The device finds the phone, and starts each session, over Bluetooth.",

@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Point
 import android.graphics.Rect
+import io.github.cfraz89.slipstream.aa.AndroidAuto
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.view.Display
@@ -108,6 +109,7 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         const val DEVICE_SETTLE_MS = 2_000L
         const val OP_LINGER_MS = 60_000L
         const val OP_RESTORE_MS = 250L
+        const val BLOCKED_OP = "BLUETOOTH_CONNECT"
         val MAC = Regex("MAC: ([0-9a-fA-F:]{17})")
 
         /** The IME defaults to the phone's display. Needs INTERNAL_SYSTEM_WINDOW and a trusted display. */
@@ -137,8 +139,10 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         }
 
         /** HyperOS and MIUI deny the shell this until Developer options' "USB debugging (Security settings)" is on. */
-        private fun mayInject() = ActivityManager.getService()
-            .checkPermission("android.permission.INJECT_EVENTS", Os.getpid(), Os.getuid()) == PackageManager.PERMISSION_GRANTED
+        private fun mayInject() = shellHas("android.permission.INJECT_EVENTS")
+
+        private fun shellHas(permission: String) = ActivityManager.getService()
+            .checkPermission(permission, Os.getpid(), Os.getuid()) == PackageManager.PERMISSION_GRANTED
 
         fun injectionBlocked() = refusedRegardless || !mayInject()
 
@@ -796,37 +800,47 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
     }
 
     /** Android resets a runtime permission's op as it syncs permissions, mostly after a boot or an install. */
-    private inner class OpHold(val pkg: String, val op: String) : AppOpsManager.OnOpChangedListener {
+    private inner class BlockHold(val how: AndroidAutoBlock) : AppOpsManager.OnOpChangedListener {
         override fun onOpChanged(op: String?, packageName: String?) {
             repeater.schedule({ restore(this) }, OP_RESTORE_MS, TimeUnit.MILLISECONDS)
         }
     }
 
-    private val opLock = Any()
-    private var opHold: OpHold? = null
+    private val blockLock = Any()
+    private var blockHold: BlockHold? = null
+    /** Refused although the shell has the permission. */
+    private var refusedBlocks = emptySet<AndroidAutoBlock>()
     private val appOps by lazy { context?.getSystemService(AppOpsManager::class.java) }
 
-    override fun setAppOp(pkg: String, op: String, allowed: Boolean): Boolean = synchronized(opLock) {
-        val set = writeAppOp(pkg, op, allowed)
-        if (set && allowed && opHold?.pkg == pkg && opHold?.op == op) hold(null)
-        set
+    override fun androidAutoBlock(): String = synchronized(blockLock) {
+        fun may(how: AndroidAutoBlock, permission: String) = how !in refusedBlocks && shellHas(permission)
+        AndroidAutoBlock.of(
+            maySetOps = may(AndroidAutoBlock.BLUETOOTH, "android.permission.MANAGE_APP_OPS_MODES"),
+            mayDisable = may(AndroidAutoBlock.DISABLE, "android.permission.CHANGE_COMPONENT_ENABLED_STATE"),
+        ).name
     }
 
-    private fun hold(next: OpHold?) {
-        opHold?.let { appOps?.stopWatchingMode(it) }
-        opHold = next
-        next?.let { appOps?.startWatchingMode("android:${it.op.lowercase()}", it.pkg, it) }
+    private fun hold(next: BlockHold?) {
+        blockHold?.let { appOps?.stopWatchingMode(it) }
+        blockHold = next
+        if (next?.how == AndroidAutoBlock.BLUETOOTH) {
+            appOps?.startWatchingMode("android:${BLOCKED_OP.lowercase()}", AndroidAuto.PACKAGE, next)
+        }
     }
 
-    private fun restore(hold: OpHold) = synchronized(opLock) {
-        if (opHold !== hold) return
-        val ignored = "ignore" in run("appops", "get", "--user", "current", "--uid", hold.pkg, hold.op).lineSequence().first()
-        if (!ignored) writeAppOp(hold.pkg, hold.op, false)
+    private fun restore(hold: BlockHold) = synchronized(blockLock) {
+        if (blockHold !== hold) return
+        val op = run("appops", "get", "--user", "current", "--uid", AndroidAuto.PACKAGE, BLOCKED_OP)
+        if ("ignore" !in op.lineSequence().first()) setBlocked(hold.how, true)
     }
 
-    override fun holdAppOp(pkg: String, op: String, holder: IBinder): Boolean = synchronized(opLock) {
-        if (!writeAppOp(pkg, op, false)) return false
-        val hold = OpHold(pkg, op)
+    override fun blockAndroidAuto(how: String, holder: IBinder): Boolean = synchronized(blockLock) {
+        val block = AndroidAutoBlock.valueOf(how)
+        if (!setBlocked(block, true)) {
+            refusedBlocks += block
+            return false
+        }
+        val hold = BlockHold(block)
         hold(hold)
         // Late enough for a restarted app to hold it again first.
         val died = IBinder.DeathRecipient { repeater.schedule({ letGo(hold) }, OP_LINGER_MS, TimeUnit.MILLISECONDS) }
@@ -838,11 +852,31 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
         true
     }
 
-    private fun letGo(hold: OpHold) = synchronized(opLock) {
-        if (opHold === hold) setAppOp(hold.pkg, hold.op, true)
+    override fun unblockAndroidAuto(how: String): Boolean = synchronized(blockLock) {
+        val block = AndroidAutoBlock.valueOf(how)
+        val done = setBlocked(block, false)
+        if (done && blockHold?.how == block) hold(null)
+        done
     }
 
-    private fun writeAppOp(pkg: String, op: String, allowed: Boolean): Boolean {
+    private fun letGo(hold: BlockHold) = synchronized(blockLock) {
+        if (blockHold === hold) unblockAndroidAuto(hold.how.name)
+    }
+
+    private fun setBlocked(how: AndroidAutoBlock, blocked: Boolean): Boolean = when (how) {
+        AndroidAutoBlock.BLUETOOTH -> setAppOp(AndroidAuto.PACKAGE, BLOCKED_OP, !blocked)
+        AndroidAutoBlock.DISABLE -> setDisabled(AndroidAuto.PACKAGE, blocked)
+        AndroidAutoBlock.REFUSED -> false
+    }
+
+    private fun setDisabled(pkg: String, disabled: Boolean): Boolean {
+        val out = run("pm", if (disabled) "disable-user" else "default-state", "--user", "current", pkg).trim()
+        val set = "new state" in out
+        if (set) Log.i(TAG, out) else Log.e(TAG, "Couldn't ${if (disabled) "disable" else "enable"} $pkg: $out")
+        return set
+    }
+
+    override fun setAppOp(pkg: String, op: String, allowed: Boolean): Boolean {
         val mode = if (allowed) "allow" else "ignore"
         // Runtime permissions' ops are checked by uid.
         val out = run("appops", "set", "--user", "current", "--uid", pkg, op, mode).trim()
@@ -1041,7 +1075,7 @@ class DisplayService(private val context: Context?) : IDisplayService.Stub() {
 
     override fun destroy() {
         release()
-        synchronized(opLock) { opHold?.let(::letGo) }
+        synchronized(blockLock) { blockHold?.let(::letGo) }
         systemLog?.destroy()
         System.exit(0)
     }

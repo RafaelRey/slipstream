@@ -109,8 +109,17 @@ interface IDisplayService {
     /** Sets {@code pkg}'s app op {@code op} to allow or ignore, leaving the app running. False on failure. */
     boolean setAppOp(String pkg, String op, boolean allowed) = 40;
 
-    /** Ignores the op until {@link #setAppOp} allows it, or a while after {@code holder} dies. */
-    boolean holdAppOp(String pkg, String op, in IBinder holder) = 55;
+    /** The AndroidAutoBlock Android allows, by name. */
+    String androidAutoBlock() = 56;
+
+    /**
+     * Blocks Android Auto by the AndroidAutoBlock {@code how}, until {@link #unblockAndroidAuto} or
+     * a while after {@code holder} dies. False on failure.
+     */
+    boolean blockAndroidAuto(String how, in IBinder holder) = 55;
+
+    /** Undoes the AndroidAutoBlock {@code how}, whichever server made it. False on failure. */
+    boolean unblockAndroidAuto(String how) = 57;
 
     /** Force-stops {@code pkg}. */
     void forceStop(String pkg) = 47;

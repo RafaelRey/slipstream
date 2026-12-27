@@ -78,6 +78,9 @@ object SetupActions {
         SetupIssue.INPUT_BLOCKED -> SetupStep(issue, "Open", SetupHelp.inputBlocked) {
             open(activity, Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
         }
+        SetupIssue.BLOCK_REFUSED -> SetupStep(issue, "Open", SetupHelp.blockRefused) {
+            open(activity, Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+        }
         SetupIssue.BLUETOOTH_OFF -> SetupStep(
             issue, "Turn on", SetupHelp.bluetooth,
             busy = System.currentTimeMillis() - bluetoothTappedAt < BLUETOOTH_MS,

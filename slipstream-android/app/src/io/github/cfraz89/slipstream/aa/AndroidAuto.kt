@@ -68,9 +68,15 @@ object AndroidAuto {
     fun settings(): Intent = Intent("$PACKAGE.SETTINGS").setPackage(PACKAGE)
 
     fun installed(context: Context) = try {
-        // Disabled while connecting to CarPlay.
+        // Blocking can disable it.
         context.packageManager.getPackageInfo(PACKAGE, PackageManager.MATCH_DISABLED_COMPONENTS)
         true
+    } catch (e: PackageManager.NameNotFoundException) {
+        false
+    }
+
+    fun enabled(context: Context) = try {
+        context.packageManager.getApplicationInfo(PACKAGE, 0).enabled
     } catch (e: PackageManager.NameNotFoundException) {
         false
     }

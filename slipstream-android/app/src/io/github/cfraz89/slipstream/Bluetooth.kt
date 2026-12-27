@@ -169,7 +169,7 @@ class Bluetooth(
         if (SystemClock.elapsedRealtime() - sightedAt < SIGHTING_MS) return null
         val now = System.currentTimeMillis()
         held?.let { val next = it.next(now, projecting, HOLD_MS); if (next != it) hold(next) }
-        if (BlockAndroidAutoSwitch.active(context)) return null
+        if (BlockAndroidAutoSwitch.blocking(context)) return null
         val candidates = pausable(links.toList(), held?.address) { Devices.disabled(context, it) }
         return candidates.map(adapter::getRemoteDevice).firstOrNull {
             it.address != unpaused && (Devices.androidAuto(context, it.address) || advertisesAndroidAuto(it.uuids))

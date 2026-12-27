@@ -17,6 +17,7 @@ enum class SetupIssue(val text: String, val blocks: Boolean = true) {
     SERVER_STOPPED("Slipstream's service not running"),
     USB_DEBUGGING("USB debugging off"),
     INPUT_BLOCKED("Touch and buttons blocked", blocks = false),
+    BLOCK_REFUSED("Can't block wireless Android Auto", blocks = false),
     ANDROID_AUTO_MISSING("Android Auto not installed"),
     ANDROID_AUTO_SERVER("Android Auto server not running"),
     PERMISSIONS("Slipstream needs permissions"),
@@ -60,6 +61,7 @@ enum class SetupIssue(val text: String, val blocks: Boolean = true) {
             val pm = context.packageManager
             if (SlipstreamMode.isOn(context)) {
                 if (served && Shell.inputBlocked()) issues += INPUT_BLOCKED
+                if (served && BlockAndroidAutoSwitch.refused(context)) issues += BLOCK_REFUSED
             } else {
                 if (!AndroidAuto.installed(context)) {
                     issues += ANDROID_AUTO_MISSING

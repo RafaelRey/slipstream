@@ -1,8 +1,9 @@
 # Slipstream built in slipstream-android/Containerfile, signed with the release key and published as a
 # GitHub release, where the app's update check picks it up. Started by pushing a slipstream-v<versionName> tag:
-# `just slipstream-release`. A push to main replaces the slipstream-dev pre-release; `just slipstream-beta`
-# rebuilds a dev build as a <version>-beta.<n> pre-release, keeping its build number. Run by hand,
-# it only builds, the APK kept as the run's artifact.
+# `just slipstream-release stable`. A push to main replaces the slipstream-dev pre-release; the `beta` stream
+# rebuilds a dev build as a <version>-beta.<n> pre-release, keeping its build number. Any other stream
+# publishes a pushed commit as a pre-release the app never offers, without the emulator tests. Run by
+# hand, it only builds, the APK kept as the run's artifact.
 #
 # Secrets: SLIPSTREAM_KEYSTORE (release.jks, base64), SLIPSTREAM_KEYSTORE_PASS, SENTRY_DSN, and
 # SENTRY_AUTH_TOKEN for native symbols (optional).
@@ -10,7 +11,7 @@ name: Slipstream release
 
 on:
   push:
-    tags: ["slipstream-v*"]
+    tags: ["slipstream-v*", "slipstream-test-*"]
     branches: [main]
     paths:
       - "slipstream-android/**"
@@ -29,12 +30,14 @@ concurrency:
 
 jobs:
   tests:
+    if: ${{ !startsWith(github.ref, 'refs/tags/slipstream-test-') }}
     permissions:
       contents: read
     uses: ./.github/workflows/slipstream-emulator-tests.yml
 
   release:
     needs: tests
+    if: ${{ !cancelled() && (needs.tests.result == 'success' || startsWith(github.ref, 'refs/tags/slipstream-test-')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -49,9 +52,14 @@ jobs:
           dev=false
           # Set when the build's version isn't versionName.
           override=""
-          # The versionCode; above the versionCodes from before build numbers.
+          # The versionCode. The 100 clears the hand-set ones, up to 20; Android refuses a lower one than installed.
           build=$((100 + GITHUB_RUN_NUMBER))
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
+          if [[ "$GITHUB_REF" == refs/tags/slipstream-test-* ]]; then
+            name=${GITHUB_REF_NAME#slipstream-test-}
+            [[ "$name" =~ ^[a-z0-9-]+\.[0-9]+$ ]] || { echo "$GITHUB_REF_NAME isn't slipstream-test-<name>.<n>" >&2; exit 1; }
+            version=$base-$name
+            override=$version
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
             tagged=${GITHUB_REF_NAME#slipstream-v}
             if [[ "$tagged" =~ ^"$base"-beta\.[0-9]+$ ]]; then
               override=$tagged
@@ -162,7 +170,7 @@ jobs:
           path: target/Slipstream-${{ steps.version.outputs.version }}.apk
 
       - name: Publish
-        if: github.ref_type == 'tag'
+        if: startsWith(github.ref, 'refs/tags/slipstream-v')
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
@@ -184,6 +192,20 @@ jobs:
           # The app reads the version and build from the title.
           gh release create "$tag" target/Slipstream.apk --verify-tag \
             --title "Slipstream $VERSION (build $BUILD)" --notes "$notes" $prerelease
+
+      - name: Publish test
+        if: startsWith(github.ref, 'refs/tags/slipstream-test-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.version.outputs.build }}
+        run: |
+          tag=$GITHUB_REF_NAME
+          # Fetched again, as checkout leaves the tag lightweight.
+          git fetch -q --force origin "+refs/tags/$tag:refs/tags/$tag"
+          cp target/Slipstream-$VERSION.apk target/Slipstream.apk
+          gh release create "$tag" target/Slipstream.apk --verify-tag --prerelease \
+            --title "Slipstream $VERSION (build $BUILD)" --notes "$(git tag -l --format='%(contents)' "$tag")"
 
       - name: Publish dev
         if: steps.version.outputs.dev == 'true'

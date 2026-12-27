@@ -80,6 +80,7 @@ AI attribution trailers.
 - `just slipstream`: the Android app, into `target/Slipstream.apk`.
 - `just slipstream-release <stream>`: `stable`, `beta [build]`, or `<name> <notes file>` for a test build of
   the pushed HEAD for someone to try. Never publish an APK by hand: CI numbers the builds.
+  A strict improvement goes to main, and so the dev build, rather than a test build.
 - `just lint`: clippy and detekt. Keep it clean on every change.
 - Missing build dependencies on the host: `TOOLBOX_BUILD=true` runs the cargo rules in a toolbox or
   the `slipstream-dev` distrobox. Install what's missing there, and never skip a check for it.

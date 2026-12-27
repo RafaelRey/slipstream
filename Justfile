@@ -136,7 +136,9 @@ _gradle +tasks:
     fi
     if [ -z "${SLIPSTREAM_VERSION:-}" ]; then
         version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' slipstream-android/gradle/slipstream/build.gradle.kts)
-        export SLIPSTREAM_VERSION=${version%%-*}-local
+        branch=$(git branch --show-current)
+        # Sentry's versions can't have a slash.
+        export SLIPSTREAM_VERSION=${version%%-*}-local${branch:+-${branch##*/}}
     fi
     keys=~/.config/slipstream
     mkdir -p ~/.gradle ~/.cargo
@@ -144,6 +146,7 @@ _gradle +tasks:
         -v {{justfile_directory()}}:/src -w /src/slipstream-android \
         -v ~/.gradle:/gradle -e GRADLE_USER_HOME=/gradle -v ~/.cargo:/cargo -e CARGO_HOME=/cargo \
         $([ -d $keys ] && echo "-v $keys:/keys:ro -e SLIPSTREAM_KEYS=/keys") -e SENTRY_DSN -e SLIPSTREAM_BUILD -e SLIPSTREAM_VERSION \
+        -e GITHUB_SHA="$(git rev-parse HEAD)" \
         localhost/slipstream-android-build gradle --no-daemon -q {{tasks}}
     # Symbols for Sentry's native crash reports, where sentry-cli is set up (~/.sentryclirc).
     if [[ "{{tasks}}" == *assembleRelease* ]] && command -v sentry-cli >/dev/null && [ -f ~/.sentryclirc ]; then

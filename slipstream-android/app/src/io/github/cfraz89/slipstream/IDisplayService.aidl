@@ -159,7 +159,7 @@ interface IDisplayService {
     String workload() = 52;
 
     /** The phone's audio output as PCM16, to read until closed; null if it can't be captured. */
-    ParcelFileDescriptor captureAudio(int sampleRate, int channels) = 53;
+    ParcelFileDescriptor captureAudio(int sampleRate, int channels) = 58;
 
     /** Shizuku's teardown call. */
     void destroy() = 16777114;

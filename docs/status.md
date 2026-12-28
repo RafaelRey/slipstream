@@ -13,7 +13,6 @@ which also silences the phone), and it goes to the unit as AAC-LC 44.1 kHz on `M
   took RTP, but its feedback stayed at `sample_time: 0` and nothing was heard.
 - The controller takes `mainAudio`, which this unit otherwise owns.
 - The RTP payload type is the stream type (102). `SET_PARAMETER volume` is refused.
-- catplay needs an AAC encoder, which the pinned revision lacks.
 
 Not handled yet: releasing `mainAudio` when paused, stopping when the unit borrows it (calls,
 voice), and capture on the platform and Linux builds.

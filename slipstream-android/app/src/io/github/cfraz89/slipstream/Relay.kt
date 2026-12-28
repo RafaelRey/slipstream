@@ -167,7 +167,8 @@ void main() { gl_FragColor = texture2D(cue, uv) * alpha; }
         val version = IntArray(2)
         EGL14.eglInitialize(eglDisplay, version, 0, version, 1)
         val attribs = intArrayOf(
-            EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
+            // Alpha for an RGBA ImageReader, which throws on RGBX buffers.
+            EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
             EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
             EGLExt.EGL_RECORDABLE_ANDROID, 1, EGL14.EGL_NONE,
         )
